@@ -1,0 +1,4 @@
+# Format rules for `cargo fmt`. Set explicitly so that a bare `rustfmt` call and
+# editor integrations use the same style as `cargo fmt`.
+edition = "2024"
+style_edition = "2024"

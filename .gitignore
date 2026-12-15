@@ -1,5 +1,8 @@
 # Rust build output
 /target/
+# Nix build output links
+/result
+/result-*
 **/*.rs.bk
 
 # Profiling and coverage output
@@ -15,6 +18,9 @@
 !.env.*.enc
 !.env.example
 !.env.*.example
+# direnv config is tracked; its cache is not
+!.envrc
+/.direnv/
 
 # Local captures and downloaded archives
 /data/
