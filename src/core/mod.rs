@@ -1,0 +1,12 @@
+//! Provider-neutral aviation domain types.
+//!
+//! Nothing here performs I/O or knows about a particular data provider.
+//! Provider modules convert their wire formats into these types.
+
+mod aircraft;
+mod geo;
+mod units;
+
+pub use aircraft::{AircraftCategory, Callsign, Icao24, ParseIcao24Error, ParseSquawkError, Squawk};
+pub use geo::{BoundingBox, GeoError, Latitude, Longitude, Position};
+pub use units::{Heading, Meters, MetersPerSecond};
