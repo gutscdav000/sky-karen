@@ -9,10 +9,15 @@
 /tarpaulin-report.html
 
 # Local environment files; encrypted files can be tracked
-.env
-.env.*
+.env*
+*.env
+*.env.*
 !.env.*.enc
 !.env.example
+!.env.*.example
+
+# Local captures and downloaded archives
+/data/
 
 # Operating system files
 .DS_Store

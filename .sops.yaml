@@ -1,0 +1,3 @@
+creation_rules:
+  - path_regex: '(^|/)\.env\.[^.]+\.enc$'
+    age: age1u5tsss9uj25lgkj4g6sf55n5sz2wy5pmr5mj98sf3nl4u9ykcetsgvze8s
