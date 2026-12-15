@@ -57,8 +57,8 @@ test-live:
 # Offline tests, then live tests
 test-all: test test-live
 
-# Everything CI should run: format, lint, offline tests
-ci: fmt-check lint test
+# Everything CI should run: format, lint, offline tests, sops script tests
+ci: fmt-check lint test test-sops
 
 # Mutation testing: shows which injected bugs the tests miss (slow)
 mutants *args:
@@ -86,25 +86,28 @@ track icao24:
     @just _require-credentials
     cargo run -q -- opensky track {{ icao24 }}
 
-# ---- Production credentials (sops) -----------------------------------------
+# ---- Encrypted environments (sops) -----------------------------------------
 
-# Run the CLI with credentials decrypted from .env.prd.enc (never written to disk)
+# Run the CLI with credentials from .env.prd.enc (decrypted in memory only)
 run-prd *args:
-    set -a; source <(sops --decrypt --input-type dotenv --output-type dotenv .env.prd.enc); set +a; \
-    cargo run -q -- {{ args }}
+    scripts/sops-exec.sh prd cargo run -q -- {{ args }}
 
-# Live OpenSky checks with production credentials
+# Live OpenSky checks with credentials from .env.prd.enc
 test-live-prd:
-    set -a; source <(sops --decrypt --input-type dotenv --output-type dotenv .env.prd.enc); set +a; \
-    cargo test --test opensky_live -- --ignored
+    scripts/sops-exec.sh prd cargo test --test opensky_live -- --ignored
 
-# Decrypt .env.prd.enc to .env.prd (git-ignored) for editing
-env-decrypt:
-    umask 077 && sops --decrypt --input-type dotenv --output-type dotenv --output .env.prd .env.prd.enc
+# Decrypt .env.<env>.enc into git-ignored .env.<env>
+env-decrypt env="prd":
+    scripts/sops-decrypt.sh {{ env }}
 
-# Re-encrypt .env.prd into .env.prd.enc after editing
-env-encrypt:
-    sops --encrypt --filename-override .env.prd.enc --input-type dotenv --output-type dotenv --output .env.prd.enc .env.prd
+# Encrypt .env.<env> into committable .env.<env>.enc
+env-encrypt env="prd":
+    scripts/sops-encrypt.sh {{ env }}
+
+# Tests for the sops scripts (needs sops and age-keygen)
+test-sops:
+    bash scripts/sops-decrypt.test.sh
+    bash scripts/sops-roundtrip.test.sh
 
 # ---- Internal --------------------------------------------------------------
 
