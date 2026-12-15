@@ -70,7 +70,7 @@ impl Client {
     /// # Errors
     /// [`Error::TimeOutOfRange`] for a moment outside the last hour (checked
     /// before sending), plus the errors described on [`Error`].
-    #[tracing::instrument(skip(self), fields(cost = query.cost()))]
+    #[tracing::instrument(skip(self, query), fields(cost = query.cost()))]
     pub async fn states(&self, query: &StatesQuery) -> Result<Snapshot, Error> {
         let mut params = vec![("extended", "1".to_owned())];
         if let Area::Region(bbox) = query.area {
