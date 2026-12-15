@@ -7,6 +7,8 @@ mod aircraft;
 mod geo;
 mod units;
 
-pub use aircraft::{AircraftCategory, Callsign, Icao24, ParseIcao24Error, ParseSquawkError, Squawk};
+pub use aircraft::{
+    AircraftCategory, Callsign, Icao24, ParseIcao24Error, ParseSquawkError, Squawk,
+};
 pub use geo::{BoundingBox, GeoError, Latitude, Longitude, Position};
 pub use units::{Heading, Meters, MetersPerSecond};

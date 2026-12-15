@@ -61,7 +61,12 @@ pub struct Position {
 
 impl fmt::Display for Position {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:.4},{:.4}", self.latitude.degrees(), self.longitude.degrees())
+        write!(
+            f,
+            "{:.4},{:.4}",
+            self.latitude.degrees(),
+            self.longitude.degrees()
+        )
     }
 }
 
@@ -142,7 +147,9 @@ pub enum GeoError {
     #[error("the southern edge must be below the northern edge")]
     EmptyLatitudeRange,
     /// The western edge is not below the eastern edge; boxes may not cross the antimeridian.
-    #[error("the western edge must be below the eastern edge (boxes cannot cross the antimeridian)")]
+    #[error(
+        "the western edge must be below the eastern edge (boxes cannot cross the antimeridian)"
+    )]
     EmptyLongitudeRange,
 }
 

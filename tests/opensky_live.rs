@@ -54,7 +54,7 @@ async fn live_track_of_an_airborne_aircraft_decodes() {
     // OpenSky may not have built a track yet for a just-detected flight.
     if let Some(track) = client.live_track(airborne.icao24).await.unwrap() {
         assert_eq!(track.icao24, airborne.icao24);
-        assert!(!track.waypoints.is_empty());
+        assert_ne!(track.waypoints, []);
         assert!(track.started_at <= track.ended_at);
     }
     assert!(client.remaining_credits(Bucket::Tracks).is_some());
