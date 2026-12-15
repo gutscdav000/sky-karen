@@ -1,0 +1,20 @@
+# Rust build output
+/target/
+**/*.rs.bk
+
+# Profiling and coverage output
+*.profraw
+*.profdata
+/coverage/
+/tarpaulin-report.html
+
+# Local environment files; encrypted files can be tracked
+.env
+.env.*
+!.env.*.enc
+!.env.example
+
+# Operating system files
+.DS_Store
+
+# Keep Cargo.lock tracked for reproducible application builds.
