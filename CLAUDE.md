@@ -1,0 +1,7 @@
+# Project instructions
+
+- Do not create or commit Markdown files under `docs/` to record plans.
+- Present plans and implementation walkthroughs in the chat. Create documentation
+  files only when the user explicitly requests them.
+- Keep plaintext environment files and private encryption keys out of Git.
+  Production credentials belong in the SOPS-encrypted `.env.prd.enc` file.
