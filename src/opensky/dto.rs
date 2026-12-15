@@ -465,6 +465,47 @@ mod tests {
     }
 
     #[test]
+    fn every_documented_code_maps_to_its_meaning() {
+        use AircraftCategory as C;
+        let categories = [
+            (0, None),
+            (1, None),
+            (2, Some(C::Light)),
+            (3, Some(C::Small)),
+            (4, Some(C::Large)),
+            (5, Some(C::HighVortexLarge)),
+            (6, Some(C::Heavy)),
+            (7, Some(C::HighPerformance)),
+            (8, Some(C::Rotorcraft)),
+            (9, Some(C::Glider)),
+            (10, Some(C::LighterThanAir)),
+            (11, Some(C::Parachutist)),
+            (12, Some(C::Ultralight)),
+            (13, None),
+            (14, Some(C::Unmanned)),
+            (15, Some(C::Space)),
+            (16, Some(C::EmergencySurfaceVehicle)),
+            (17, Some(C::ServiceSurfaceVehicle)),
+            (18, Some(C::PointObstacle)),
+            (19, Some(C::ClusterObstacle)),
+            (20, Some(C::LineObstacle)),
+        ];
+        for (code, expected) in categories {
+            assert_eq!(category(code), expected, "category code {code}");
+        }
+
+        let sources = [
+            (0, Some(PositionSource::AdsB)),
+            (1, Some(PositionSource::Asterix)),
+            (2, Some(PositionSource::Mlat)),
+            (3, Some(PositionSource::Flarm)),
+        ];
+        for (code, expected) in sources {
+            assert_eq!(position_source(code), expected, "position source {code}");
+        }
+    }
+
+    #[test]
     fn unknown_codes_become_absent() {
         let snapshot = snapshot_of(&[with(with(row(), 16, json!(9)), 17, json!(13))]);
         assert_eq!(snapshot.states[0].position_source, None);

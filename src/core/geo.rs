@@ -167,6 +167,14 @@ mod tests {
         ]
     }
 
+    #[test]
+    fn area_is_span_times_span_anywhere_on_the_globe() {
+        let bbox = BoundingBox::new(38.0, -77.0, 43.0, -72.0).unwrap();
+        assert!((bbox.area_square_degrees() - 25.0).abs() < 1e-9);
+        let southern = BoundingBox::new(-40.0, 140.0, -30.0, 150.0).unwrap();
+        assert!((southern.area_square_degrees() - 100.0).abs() < 1e-9);
+    }
+
     proptest! {
         #[test]
         fn bounding_box_accepts_exactly_the_valid_inputs(

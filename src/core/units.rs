@@ -56,6 +56,14 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
+    #[test]
+    fn heading_wraps_into_a_single_turn() {
+        let degrees = |d: f64| Heading::from_degrees(d).unwrap().degrees();
+        assert!((degrees(-90.0) - 270.0).abs() < 1e-9);
+        assert!((degrees(450.0) - 90.0).abs() < 1e-9);
+        assert!((degrees(115.0) - 115.0).abs() < 1e-9);
+    }
+
     proptest! {
         #[test]
         fn heading_is_always_within_a_full_turn(degrees in proptest::num::f64::ANY) {

@@ -170,6 +170,7 @@ mod tests {
         #[test]
         fn icao24_display_round_trips_through_parse(value in 0..=Icao24::MAX) {
             let address = Icao24::new(value).unwrap();
+            prop_assert_eq!(address.value(), value);
             let shown = address.to_string();
             prop_assert_eq!(shown.len(), 6);
             prop_assert_eq!(shown.to_lowercase(), shown.clone());

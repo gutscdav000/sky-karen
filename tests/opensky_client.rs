@@ -196,6 +196,42 @@ async fn rejected_credentials_stop_before_any_api_call() {
 }
 
 #[tokio::test]
+async fn malformed_token_request_is_a_credentials_error_with_the_keycloak_code() {
+    let server = MockServer::start().await;
+    Mock::given(path("/token"))
+        .respond_with(
+            ResponseTemplate::new(400)
+                .set_body_json(serde_json::json!({ "error": "unauthorized_client" })),
+        )
+        .mount(&server)
+        .await;
+
+    let error = client(&server).states(&new_york()).await.unwrap_err();
+    match error {
+        Error::CredentialsRejected { status, message } => {
+            assert_eq!(status, 400);
+            assert_eq!(message, "unauthorized_client");
+        }
+        other => panic!("unexpected error: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn token_endpoint_outage_is_not_mistaken_for_bad_credentials() {
+    let server = MockServer::start().await;
+    Mock::given(path("/token"))
+        .respond_with(ResponseTemplate::new(503).set_body_string("maintenance"))
+        .mount(&server)
+        .await;
+
+    let error = client(&server).states(&new_york()).await.unwrap_err();
+    assert!(
+        matches!(error, Error::Provider { status: 503, .. }),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
 async fn exhausted_credits_report_the_bucket_and_wait() {
     let server = MockServer::start().await;
     mount_token(&server, "t1", 1).await;
@@ -207,6 +243,7 @@ async fn exhausted_credits_report_the_bucket_and_wait() {
         .await;
 
     let error = client(&server).states(&new_york()).await.unwrap_err();
+    assert_eq!(error.to_string(), "OpenSky states credits are exhausted");
     match error {
         Error::RateLimited {
             bucket,
@@ -235,6 +272,23 @@ async fn history_beyond_an_hour_is_rejected_before_sending() {
     };
     let error = client(&server).states(&query).await.unwrap_err();
     assert!(matches!(error, Error::TimeOutOfRange { requested: r } if r == requested));
+}
+
+#[tokio::test]
+async fn future_times_are_rejected_before_sending() {
+    let server = MockServer::start().await;
+    Mock::given(path("/api/states/all"))
+        .respond_with(states_ok())
+        .expect(0)
+        .mount(&server)
+        .await;
+
+    let query = StatesQuery {
+        area: Area::Global,
+        at: At::Time(Timestamp::now() + SignedDuration::from_mins(10)),
+    };
+    let error = client(&server).states(&query).await.unwrap_err();
+    assert!(matches!(error, Error::TimeOutOfRange { .. }), "{error:?}");
 }
 
 #[tokio::test]
