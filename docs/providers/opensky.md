@@ -57,6 +57,7 @@ provider can change them without notice.
 | No compression | Responses are not compressed, even with `Accept-Encoding: gzip`. A global `/states/all` response was about 1.4 MB. | Not described. |
 | Callsign padding | Callsigns are right-padded with spaces to 8 characters (for example `"N411EP  "`), in state vectors, tracks and flights. | Say 8 characters; padding is implied. |
 | Track field name | Responses use `callsign`. | The docs spell it `calllsign`. |
+| Float timestamps | Time fields are usually integers but sometimes arrive as floats: a live track returned `startTime` as `1797365725.0`. Decode every time field as a number that may have a fractional part. | Document Unix seconds as integers. |
 | Extended state vectors | `extended=1` returns 18 columns. Without it, rows have 17. | Consistent. |
 
 ## Token details
