@@ -1,0 +1,35 @@
+[package]
+name = "sky-karen"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+description = "Real-time and historical flight tracking"
+
+[dependencies]
+jiff = "1.1.1"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "form", "query"] }
+secrecy = { version = "0.10.3", features = ["serde"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.21"
+tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "sync", "time"] }
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter", "json"] }
+url = "2.5.9"
+
+[dev-dependencies]
+proptest = "1.12.0"
+tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "sync", "time", "test-util"] }
+wiremock = "0.6.5"
+
+[lints.rust]
+missing_docs = "warn"
+unreachable_pub = "warn"
+unsafe_code = "forbid"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+# Module paths such as `opensky::OpenSkyError` would be redundant; we avoid them,
+# but the lint also fires on unavoidable cases like `core::geo::GeoError`.
+module_name_repetitions = "allow"

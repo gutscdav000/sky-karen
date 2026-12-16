@@ -1,0 +1,2 @@
+# Proper nouns clippy would otherwise want in backticks.
+doc-valid-idents = ["OpenSky", "OAuth2", ".."]
