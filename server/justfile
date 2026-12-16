@@ -46,10 +46,11 @@ lint:
 test *args:
     cargo test {{ args }}
 
-# Live OpenSky checks. Spends ~1 states and up to 8 tracks credits.
+# Live provider checks. Spends ~2 OpenSky states and up to 8 tracks credits,
+# plus 3 ADSB.lol requests.
 test-live:
     @just _require-credentials
-    cargo test --test opensky_live -- --ignored
+    cargo test --test opensky_live --test adsblol_live -- --ignored
 
 # Offline tests, then live tests
 test-all: test test-live
@@ -75,9 +76,9 @@ run:
 run-prd:
     scripts/sops-exec.sh prd cargo run -q
 
-# Live OpenSky checks with credentials from .env.prd.enc
+# Live provider checks with credentials from .env.prd.enc
 test-live-prd:
-    scripts/sops-exec.sh prd cargo test --test opensky_live -- --ignored
+    scripts/sops-exec.sh prd cargo test --test opensky_live --test adsblol_live -- --ignored
 
 # Decrypt .env.<env>.enc into git-ignored .env.<env>
 env-decrypt env="prd":

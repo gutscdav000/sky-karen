@@ -32,6 +32,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let app = setup(Config::from_env()?)?;
     tracing::info!(
         opensky = ?app.opensky,
+        adsblol = ?app.adsblol,
         "configuration loaded and dependencies built; no server to start yet",
     );
     Ok(())

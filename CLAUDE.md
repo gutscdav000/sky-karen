@@ -15,6 +15,8 @@
   `server/target/`.
   - `src/domain/`: provider-neutral aviation types. No I/O, no serde.
   - `src/opensky/`: the OpenSky API client. Its JSON shapes stay private.
+  - `src/adsblol/`: the ADSB.lol client, for flight history only. Its JSON
+    shapes stay private.
   - `src/main.rs`, `config.rs`, `setup.rs`: the binary only, not the library.
   - `tests/`: integration tests; fixtures in `tests/fixtures/`.
 - `client/`: the frontend, a Vite + TypeScript app (three.js, d3-geo). Run

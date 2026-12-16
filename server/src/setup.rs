@@ -7,6 +7,7 @@ use std::error::Error as StdError;
 use thiserror::Error;
 
 use crate::config::{Config, LogFormat, LoggingConfig, OpenSkyConfig};
+use sky_karen::adsblol;
 use sky_karen::opensky::{self, Client};
 
 /// The constructed application: every dependency, ready to use.
@@ -14,6 +15,8 @@ use sky_karen::opensky::{self, Client};
 pub(crate) struct App {
     /// The OpenSky Network client.
     pub opensky: Client,
+    /// The ADSB.lol client, for history.
+    pub adsblol: adsblol::Client,
 }
 
 /// Why [`setup`] failed.
@@ -26,6 +29,10 @@ pub(crate) enum SetupError {
     /// The OpenSky client could not be built.
     #[error("could not build the OpenSky client")]
     OpenSky(#[from] opensky::Error),
+
+    /// The ADSB.lol client could not be built.
+    #[error("could not build the ADSB.lol client")]
+    AdsbLol(#[from] adsblol::Error),
 }
 
 /// Installs logging and constructs the application from `config`.
@@ -38,6 +45,7 @@ pub(crate) fn setup(config: Config) -> Result<App, SetupError> {
     init_logging(config.logging)?;
     Ok(App {
         opensky: build_opensky(config.opensky)?,
+        adsblol: adsblol::Client::new(config.adsblol)?,
     })
 }
 
