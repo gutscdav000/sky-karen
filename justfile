@@ -6,9 +6,6 @@
 set dotenv-load
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
-# Default New York region: 5° × 5°, so 1 states credit per snapshot.
-nyc := "38,-77,43,-72"
-
 # List recipes
 default:
     @just --list --unsorted
@@ -65,32 +62,18 @@ mutants *args:
     command -v cargo-mutants >/dev/null || cargo install --locked cargo-mutants
     cargo mutants {{ args }}
 
-# ---- Run with dev credentials (.env) -----------------------------------------
+# ---- Run ---------------------------------------------------------------------
 
-# Run the CLI with arbitrary arguments, e.g. `just run --help`
-run *args:
-    cargo run -q -- {{ args }}
-
-# Aircraft in a region (default: New York, 1 credit). Extra args: --limit N, --at T
-snapshot bbox=nyc *args:
+# Run the server with dev credentials from .env
+run:
     @just _require-credentials
-    cargo run -q -- opensky snapshot --bbox={{ bbox }} {{ args }}
-
-# Aircraft worldwide (4 credits). Extra args: --limit N, --at T
-snapshot-global *args:
-    @just _require-credentials
-    cargo run -q -- opensky snapshot --global {{ args }}
-
-# An aircraft's path on its current flight (4 credits)
-track icao24:
-    @just _require-credentials
-    cargo run -q -- opensky track {{ icao24 }}
+    cargo run -q
 
 # ---- Encrypted environments (sops) -----------------------------------------
 
-# Run the CLI with credentials from .env.prd.enc (decrypted in memory only)
-run-prd *args:
-    scripts/sops-exec.sh prd cargo run -q -- {{ args }}
+# Run the server with credentials from .env.prd.enc (decrypted in memory only)
+run-prd:
+    scripts/sops-exec.sh prd cargo run -q
 
 # Live OpenSky checks with credentials from .env.prd.enc
 test-live-prd:
