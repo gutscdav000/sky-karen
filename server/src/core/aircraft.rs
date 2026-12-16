@@ -122,6 +122,7 @@ pub struct ParseSquawkError(String);
 ///
 /// "No information" is not a category: model it as `Option::None`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum AircraftCategory {
     /// Under 15,500 lbs.
     Light,

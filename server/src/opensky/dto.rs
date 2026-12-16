@@ -14,10 +14,9 @@ use serde::Deserialize;
 use serde::de::{self, Deserializer, Expected, IgnoredAny, SeqAccess, Visitor};
 use serde_json::Value;
 
-use super::types::{PositionSource, Snapshot, StateVector, Track, Waypoint};
 use crate::core::{
-    AircraftCategory, Callsign, Heading, Icao24, Latitude, Longitude, Meters, MetersPerSecond,
-    Position,
+    AircraftCategory, AircraftState, Callsign, Heading, Icao24, Latitude, Longitude, Meters,
+    MetersPerSecond, Position, PositionSource, Snapshot, Track, Waypoint,
 };
 
 /// Decodes a `/states/all` response body.
@@ -26,7 +25,7 @@ pub(super) fn decode_snapshot(body: &[u8]) -> Result<Snapshot, serde_json::Error
     let time = timestamp(response.time)
         .ok_or_else(|| de::Error::custom(format!("invalid snapshot time {}", response.time)))?;
     let states = convert_rows(response.states.unwrap_or_default(), "state vector", |row| {
-        state_vector(StateRow::deserialize(row).map_err(|e| e.to_string())?)
+        aircraft_state(StateRow::deserialize(row).map_err(|e| e.to_string())?)
     });
     Ok(Snapshot { time, states })
 }
@@ -228,11 +227,11 @@ fn convert_rows<T>(
     converted
 }
 
-fn state_vector(row: StateRow) -> Result<StateVector, String> {
-    Ok(StateVector {
+fn aircraft_state(row: StateRow) -> Result<AircraftState, String> {
+    Ok(AircraftState {
         icao24: row.icao24.parse::<Icao24>().map_err(|e| e.to_string())?,
         callsign: row.callsign.as_deref().and_then(Callsign::new),
-        origin_country: row.origin_country,
+        origin_country: Some(row.origin_country).filter(|country| !country.is_empty()),
         last_position_at: row.time_position.and_then(timestamp),
         last_contact_at: timestamp(row.last_contact)
             .ok_or_else(|| format!("invalid last_contact {}", row.last_contact))?,
@@ -462,6 +461,16 @@ mod tests {
     fn blank_callsign_is_absent() {
         let snapshot = snapshot_of(&[with(row(), 1, json!("        "))]);
         assert_eq!(snapshot.states[0].callsign, None);
+    }
+
+    #[test]
+    fn empty_origin_country_is_absent() {
+        let snapshot = snapshot_of(&[row(), with(row(), 2, json!(""))]);
+        assert_eq!(
+            snapshot.states[0].origin_country.as_deref(),
+            Some("United States")
+        );
+        assert_eq!(snapshot.states[1].origin_country, None);
     }
 
     #[test]

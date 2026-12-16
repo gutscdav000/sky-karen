@@ -1,5 +1,7 @@
 # Rust build output
 /server/target/
+# Build output from cargo runs at the repo root
+/target/
 # Nix build output links
 /result
 /result-*

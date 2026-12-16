@@ -11,8 +11,8 @@ use reqwest::{StatusCode, Url};
 use super::auth::{AccessToken, Credentials, TokenProvider};
 use super::dto;
 use super::error::{Error, truncate};
-use super::types::{Area, At, Bucket, Snapshot, StatesQuery, Track};
-use crate::core::Icao24;
+use super::types::{Area, At, Bucket, StatesQuery};
+use crate::core::{Icao24, Snapshot, Track};
 
 const DEFAULT_API_BASE_URL: &str = "https://opensky-network.org/api/";
 const DEFAULT_TOKEN_URL: &str =
@@ -65,6 +65,9 @@ impl Client {
 
     /// Aircraft states for an area, now or up to one hour back.
     ///
+    /// An aircraft's `last_position_at` is `None` when OpenSky received no
+    /// position in the 15 seconds before the snapshot.
+    ///
     /// Costs [`StatesQuery::cost`] credits from [`Bucket::States`].
     ///
     /// # Errors
@@ -106,6 +109,10 @@ impl Client {
 
     /// The path an aircraft has flown on its current flight, or `None` if
     /// OpenSky has no live track for it.
+    ///
+    /// Waypoints are sparse: OpenSky adds one when the track turns by more than
+    /// 2.5°, the altitude changes by more than 100 m, the on-ground state
+    /// changes, or 15 minutes pass.
     ///
     /// Costs 4 credits from [`Bucket::Tracks`].
     ///
