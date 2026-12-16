@@ -1,3 +1,4 @@
+import type { createLocal, Status } from "./basemap/local.ts";
 import * as T from "three";
 import { flights, progress, type Flight } from "../data.ts";
 import { earthPoint, flightPoint, OrbitCamera } from "./camera/orbit.ts";
@@ -21,8 +22,23 @@ export function createScene(
   host: HTMLElement,
   overlay: HTMLCanvasElement,
   getBounds: () => Bounds | undefined,
+  container: HTMLDivElement,
+  report: (status: Status) => void,
 ) {
   const orbit = new OrbitCamera();
+  let local: ReturnType<typeof createLocal> | undefined;
+  let requested = false,
+    disposed = false;
+  function requestLocal() {
+    if (requested) return;
+    requested = true;
+    report("loading");
+    import("./basemap/local.ts")
+      .then(({ createLocal }) => {
+        if (!disposed) local = createLocal(container, orbit, report);
+      })
+      .catch(() => report("unavailable"));
+  }
   let style: Style = "blue-hour";
   let stars: string | undefined;
 
@@ -230,6 +246,7 @@ export function createScene(
   };
   const ray = new T.Raycaster();
   function hit(x: number, y: number) {
+    if (!chase && orbit.local) return local?.hit(x, y);
     ray.setFromCamera(
       new T.Vector2((x / innerWidth) * 2 - 1, 1 - (y / innerHeight) * 2),
       camera,
@@ -241,6 +258,16 @@ export function createScene(
     return flights[markers.findIndex((m) => m === obj && m.visible)];
   }
   function render(t: number, f: Flight) {
+    const tilt = chase ? 0 : orbit.apply(camera);
+    const detailed = !chase && orbit.local;
+    renderer.domElement.style.display = detailed ? "none" : "block";
+    container.style.visibility = detailed ? "visible" : "hidden";
+    if (detailed) {
+      requestLocal();
+      if (local) local.draw(context, t, f, style, glyph);
+      else context.clearRect(0, 0, innerWidth, innerHeight);
+      return tilt;
+    }
     if (current !== f) rebuild(f);
     const p = progress(f, t),
       pos = location(f, p),
@@ -254,7 +281,6 @@ export function createScene(
     );
     model.position.copy(pos);
 
-    let tilt = 0;
     if (chase) {
       const horizontal = front
         .clone()
@@ -271,7 +297,6 @@ export function createScene(
       camera.lookAt(pos);
       sun.position.copy(up).addScaledVector(side, 1.2);
     } else {
-      tilt = orbit.apply(camera);
       sun.position
         .copy(camera.position)
         .normalize()
@@ -304,6 +329,8 @@ export function createScene(
   }
 
   function dispose() {
+    disposed = true;
+    local?.dispose();
     scene.traverse((object) => {
       if (
         object instanceof T.Mesh ||

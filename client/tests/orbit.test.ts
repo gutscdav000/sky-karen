@@ -119,3 +119,17 @@ test("Fusion swipes rotate independently and slow down at higher zoom", () => {
   orbit.drag(35, 0);
   assert.ok(Math.abs(orbit.pose.lon - before) < Math.abs(delta));
 });
+
+test("airport zoom keeps the TPA center and returns to the globe on framing", () => {
+  const { orbit } = setup(390, 844);
+  orbit.focus([-82.5332475, 27.9754694]);
+  const initial = orbit.localView(390, 844);
+  assert.ok(initial.zoom > 11 && initial.zoom < 14);
+  assert.ok(Math.abs(initial.center[0] + 82.5332475) < 1e-8);
+  orbit.zoom(2);
+  assert.ok(Math.abs(orbit.localView(390, 844).zoom - initial.zoom - 1) < 1e-8);
+  orbit.drag(25, 10);
+  assert.ok(orbit.localView(390, 844).center[0] < initial.center[0]);
+  orbit.frame(flights[0], false);
+  assert.equal(orbit.local, false);
+});

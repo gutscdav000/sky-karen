@@ -30,11 +30,27 @@
   </div>
   <div class="detail">
     <div class="route">
-      <div><b>{f.from}</b><small>{city(f.from)}</small></div>
+      <div>
+        <button
+          class="port"
+          title="Zoom to {city(f.from)}"
+          onclick={() => app.airport(f.from)}
+        >
+          <b>{f.from}</b>
+        </button><small>{city(f.from)}</small>
+      </div>
       <div class="track">
         <div style:width={phase * 100 + "%"}><Plane size={18} /></div>
       </div>
-      <div><b>{f.to}</b><small>{city(f.to)}</small></div>
+      <div>
+        <button
+          class="port"
+          title="Zoom to {city(f.to)}"
+          onclick={() => app.airport(f.to)}
+        >
+          <b>{f.to}</b>
+        </button><small>{city(f.to)}</small>
+      </div>
     </div>
     <div class="stats">
       <div>
@@ -49,6 +65,14 @@
 </article>
 
 <style>
+  .port {
+    width: auto;
+    height: auto;
+    display: inline-flex;
+    text-decoration: underline;
+    text-decoration-color: var(--line);
+    text-underline-offset: 4px;
+  }
   h2 {
     font-size: 20px;
     line-height: 1.25;

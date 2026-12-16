@@ -67,5 +67,7 @@
         size={18}
       />Chase{/if}
   </button>
-  <small>Height ×{app.chasing ? 12 : 60}</small>
+  <small hidden={app.local && app.compact}>
+    {app.local ? "Ground track" : "Height ×" + (app.chasing ? 12 : 60)}
+  </small>
 </div>

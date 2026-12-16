@@ -128,6 +128,40 @@ export class OrbitCamera {
     camera.lookAt(up);
     return this.pose.tilt / rad;
   }
+  get local() {
+    return this.pose.range <= 0.22;
+  }
+  focus([lon, lat]: Point) {
+    this.manual();
+    // Fit about six kilometres across the shorter usable screen axis.
+    const pixels = Math.max(110, 2 * Math.min(this.halfWidth, this.halfHeight));
+    this.pose = {
+      lon: lon * rad,
+      lat: lat * rad,
+      range: (6 * this.focal) / (6371 * pixels),
+      tilt: 0,
+    };
+  }
+  localView(width: number, height: number) {
+    const { lon, lat, range, tilt } = this.pose;
+    // Match pixels per radian at the globe target to Mercator's 512px world.
+    const zoom = Math.log2(
+      (2 * Math.PI * Math.cos(lat) * this.focal) / (512 * range),
+    );
+    const dx = 2 * this.x - width,
+      dy = 2 * this.y - height;
+    return {
+      center: [wrap(lon) / rad, lat / rad] as Point,
+      zoom,
+      pitch: tilt / rad,
+      padding: {
+        left: Math.max(0, dx),
+        right: Math.max(0, -dx),
+        top: Math.max(0, dy),
+        bottom: Math.max(0, -dy),
+      },
+    };
+  }
   private manual() {
     this.transition = undefined;
     this.framed = undefined;
@@ -173,9 +207,9 @@ export class OrbitCamera {
     this.manual();
     // Rotate each axis independently, including swipes outside the globe.
     const step = Math.min(this.pose.range / this.focal, 0.007);
-    this.pose.lon -= dx * step;
+    this.pose.lon -= (dx * step) / (this.local ? Math.cos(this.pose.lat) : 1);
     this.pose.lat = MathUtils.clamp(
-      this.pose.lat + dy * step,
+      this.pose.lat + (dy * step) / (this.local ? Math.cos(this.pose.tilt) : 1),
       -82 * rad,
       82 * rad,
     );
@@ -185,10 +219,12 @@ export class OrbitCamera {
     const before = this.surface(x, y);
     this.pose.range = MathUtils.clamp(
       this.pose.range / factor,
-      0.22,
+      (2 * Math.PI * Math.cos(this.pose.lat) * this.focal) / (512 * 2 ** 19),
       Math.max(6, this.pose.range),
     );
     const after = this.surface(x, y);
     if (before && after) this.anchor(before, after);
+    if (this.local)
+      this.pose.lat = MathUtils.clamp(this.pose.lat, -82 * rad, 82 * rad);
   }
 }

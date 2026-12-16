@@ -1,4 +1,4 @@
-import { flights, start, advance, type Flight } from "../data.ts";
+import { coord, flights, start, advance, type Flight } from "../data.ts";
 import type { Style } from "../rendering/themes/styles.ts";
 import type { Scene } from "../rendering/scene.ts";
 export class Explorer {
@@ -22,13 +22,29 @@ export class Explorer {
   seek(t: number) {
     this.second = this.time = t;
   }
-  select(f?: Flight) {
+  local = $state(false);
+  previewTampa() {
+    // The simulated arrival crosses the airport in seconds. Start on both aircraft.
+    this.playing = false;
+    this.seek(start);
+    this.airport("TPA");
+  }
+  airport(code: string) {
+    if (this.chasing) this.chase(false);
+    this.collapsed = this.compact;
+    if (this.selected.from !== code && this.selected.to !== code) {
+      const arrival = flights.find((f) => f.to === code);
+      if (arrival) this.select(arrival, true);
+    }
+    this.scene?.orbit.focus(coord(code));
+  }
+  select(f?: Flight, keepView = false) {
     this.open = true;
     if (!f) return;
     this.collapsed = this.compact;
     this.selected = f;
     if (this.chasing) this.scene?.orbit.frame(f, false);
-    else this.frameRoute();
+    else if (!keepView) this.frameRoute();
   }
   chase(active: boolean) {
     this.chasing = active;
