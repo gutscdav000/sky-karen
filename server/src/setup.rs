@@ -7,18 +7,18 @@ use std::error::Error as StdError;
 use thiserror::Error;
 
 use crate::config::{Config, LogFormat, LoggingConfig, OpenSkyConfig};
-use crate::opensky::{self, Client, ClientBuilder};
+use sky_karen::opensky::{self, Client, ClientBuilder};
 
 /// The constructed application: every dependency, ready to use.
 #[derive(Debug)]
-pub struct App {
+pub(crate) struct App {
     /// The OpenSky Network client.
     pub opensky: Client,
 }
 
 /// Why [`setup`] failed.
 #[derive(Debug, Error)]
-pub enum SetupError {
+pub(crate) enum SetupError {
     /// The global log subscriber could not be installed.
     #[error("could not initialize logging")]
     Logging(#[source] Box<dyn StdError + Send + Sync>),
@@ -34,7 +34,7 @@ pub enum SetupError {
 ///
 /// Returns [`SetupError`] if logging is already initialized or a dependency
 /// rejects its configuration.
-pub fn setup(config: Config) -> Result<App, SetupError> {
+pub(crate) fn setup(config: Config) -> Result<App, SetupError> {
     init_logging(config.logging)?;
     Ok(App {
         opensky: build_opensky(config.opensky)?,
