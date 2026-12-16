@@ -133,3 +133,49 @@ test("airport zoom keeps the TPA center and returns to the globe on framing", ()
   orbit.frame(flights[0], false);
   assert.equal(orbit.local, false);
 });
+
+test("zoom prepares tiles before the globe texture loses regional detail", () => {
+  for (const [width, height] of [
+    [390, 844],
+    [1440, 900],
+    [844, 390],
+  ]) {
+    const { orbit } = setup(width, height);
+    const flight = flights.find((f) => f.id === "DL420")!;
+    orbit.overview(flight);
+    assert.equal(orbit.local, false);
+    assert.equal(orbit.prepareMap, false);
+    orbit.frame(flight, false);
+    assert.equal(orbit.local, false);
+    assert.equal(orbit.prepareMap, true);
+    orbit.zoom(1.25);
+    assert.equal(orbit.local, true);
+    orbit.zoom(0.8);
+    assert.equal(orbit.local, false);
+    orbit.pose.range = 0.4;
+    assert.equal(orbit.local, true);
+  }
+});
+
+test("JFK regional view reaches vector detail before tile handoff, even while loading", () => {
+  for (const [w, h] of [
+    [1334, 1286],
+    [390, 844],
+    [1440, 900],
+  ]) {
+    const { orbit, camera } = setup(w, h);
+    orbit.overview(flights[0]);
+    assert.equal(orbit.regionBlend, 0);
+    orbit.region([-73.78, 40.64]);
+    assert.equal(orbit.regionBlend, 1);
+    assert.equal(orbit.local, false);
+    assert.ok(Math.abs(orbit.localView(w, h).center[0] + 73.78) < 1e-8);
+    orbit.zoom(1.15);
+    assert.equal(orbit.local, true);
+    orbit.apply(camera, 0, true);
+    const hold = camera.position.length();
+    orbit.zoom(4);
+    orbit.apply(camera, 0, true);
+    assert.ok(Math.abs(camera.position.length() - hold) < 1e-7);
+  }
+});

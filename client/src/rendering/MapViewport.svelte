@@ -47,6 +47,23 @@
         app.scene = scene;
         scene.resize();
         scene.reset(app.chasing, app.selected);
+        const params = new URLSearchParams(location.search);
+        const endpoint = params.get("region");
+        if (
+          endpoint &&
+          [app.selected.from, app.selected.to].includes(endpoint)
+        ) {
+          const style = params.get("style");
+          if (
+            style === "altitude" ||
+            style === "orbit" ||
+            style === "blue-hour"
+          )
+            app.style = style;
+          scene.orbit.region(
+            app.selected.path(endpoint === app.selected.from ? 0 : 1),
+          );
+        }
         const detach = gestures(host, scene, (f) => app.select(f, app.local));
         const observer = new ResizeObserver(() => scene.resize());
         observer.observe(host);

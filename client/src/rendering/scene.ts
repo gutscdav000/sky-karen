@@ -29,6 +29,7 @@ export function createScene(
   let local: ReturnType<typeof createLocal> | undefined;
   let requested = false,
     disposed = false;
+  let mapVisible = false;
   function requestLocal() {
     if (requested) return;
     requested = true;
@@ -58,6 +59,26 @@ export function createScene(
     new T.SphereGeometry(1, 192, 128),
     night,
   );
+  let region:
+    ReturnType<typeof import("./globe/region.ts").regionLayer> | undefined;
+  let preparing = false;
+  function regionalSurface(blend: number) {
+    if (!preparing && blend > 0) {
+      preparing = true;
+      import("./globe/region.ts")
+        .then(({ regionLayer }) => {
+          if (disposed) return;
+          region = regionLayer();
+          scene.add(region.outlines);
+        })
+        .catch((error) => {
+          console.warn("Regional outlines unavailable", error);
+        });
+    }
+    region?.update(earth.material, style, blend);
+    renderer.domElement.dataset.surface =
+      region && blend === 1 ? "regional" : "globe";
+  }
   scene.add(earth, new T.AmbientLight(0xffffff, 1.9));
   const sun = new T.DirectionalLight(0xfff6e2, 2.2);
   scene.add(sun);
@@ -264,13 +285,26 @@ export function createScene(
         "void main() { if(along>progress && fract(along*32.)>.52)discard;",
       );
   }
-  routePaint.onBeforeCompile = (shader) => dashRoute(shader, "uv.x");
+  // Keep the curve in 3D, but cap its diameter at three CSS pixels.
+  const pixelScale = { value: 0 };
+  routePaint.onBeforeCompile = (shader) => {
+    dashRoute(shader, "uv.x");
+    shader.uniforms.pixelScale = pixelScale;
+    shader.vertexShader =
+      "uniform float pixelScale;\n" +
+      shader.vertexShader.replace(
+        "#include <begin_vertex>",
+        `vec3 axis=position-normal*0.003;
+       float depth=-(modelViewMatrix*vec4(axis,1.)).z;
+       vec3 transformed=axis+normal*min(0.003,depth*pixelScale);`,
+      );
+  };
   chasePaint.onBeforeCompile = (shader) =>
     dashRoute(shader, "routeFraction", "attribute float routeFraction;\n");
   const ray = new T.Raycaster();
   function hit(x: number, y: number) {
     if (chase) return;
-    if (orbit.local) return local?.hit(x, y);
+    if (mapVisible) return local?.hit(x, y);
     ray.setFromCamera(
       new T.Vector2((x / innerWidth) * 2 - 1, 1 - (y / innerHeight) * 2),
       camera,
@@ -282,16 +316,23 @@ export function createScene(
     return flights[markers.findIndex((m) => m === obj && m.visible)];
   }
   function render(t: number, f: Flight) {
-    const tilt = chase ? 0 : orbit.apply(camera);
-    const detailed = !chase && orbit.local;
-    renderer.domElement.style.display = detailed ? "none" : "block";
-    if (detailed) {
-      container.dataset.mode = "map";
+    const tilt = chase
+      ? 0
+      : orbit.apply(camera, performance.now(), !local?.loaded);
+    mapVisible = false;
+    if (!chase && orbit.prepareMap) {
       requestLocal();
-      if (local) local.draw(context, t, f, style, glyph);
-      else context.clearRect(0, 0, innerWidth, innerHeight);
+      local?.prepare(style);
+      mapVisible = orbit.local && !!local?.loaded;
+    }
+    renderer.domElement.style.display = mapVisible ? "none" : "block";
+    if (mapVisible && local) {
+      container.dataset.mode = "map";
+      local.draw(context, t, f, style, glyph);
       return tilt;
     }
+    pixelScale.value =
+      (3 * Math.tan(T.MathUtils.degToRad(camera.fov / 2))) / innerHeight;
     if (current !== f) rebuild(f);
     const p = progress(f, t),
       point = f.path(p),
@@ -400,7 +441,8 @@ export function createScene(
     });
     routeProgress.value = style === "blue-hour" ? p : 1;
     if (style !== "orbit") earth.material = globeMaterial(style) ?? night;
-    if (!chase) annotate(context, camera, style, f, t);
+    regionalSurface(chase ? 0 : orbit.regionBlend);
+    if (!chase) annotate(context, camera, style, f, t, orbit.regionBlend);
     renderer.render(scene, camera);
     return tilt;
   }
@@ -408,6 +450,7 @@ export function createScene(
   function dispose() {
     disposed = true;
     local?.dispose();
+    region?.dispose();
     scene.traverse((object) => {
       if (
         object instanceof T.Mesh ||
