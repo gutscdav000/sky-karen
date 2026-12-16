@@ -31,7 +31,12 @@ if [[ "$(<.env.prd)" != 'previous=configuration' ]]; then
   echo "failed decryption replaced the existing plaintext file" >&2
   exit 1
 fi
-if compgen -G '.env.prd.tmp.*' >/dev/null; then
+# A glob, not `compgen -G`: the Nix dev shell's bash has no compgen builtin,
+# and a missing command would make this check pass silently.
+shopt -s nullglob
+leftovers=(.env.prd.tmp.*)
+shopt -u nullglob
+if (( ${#leftovers[@]} > 0 )); then
   echo "failed decryption left a plaintext temporary file" >&2
   exit 1
 fi

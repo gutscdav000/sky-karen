@@ -1,0 +1,7 @@
+# The one place that pins the Rust toolchain. Nix (flake.nix, via rust-overlay)
+# and rustup both read this file, so every machine and CI use the same rustc,
+# clippy and rustfmt. Keep `rust-version` in Cargo.toml at or below `channel`.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["clippy", "rustfmt", "rust-src", "rust-analyzer"]
