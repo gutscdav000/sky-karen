@@ -9,12 +9,6 @@ body {
   font:
     14px "Manrope Variable",
     sans-serif;
-  --accent: #63e2ff;
-  --muted: #9cacbf;
-  --line: #b1cee925;
-  --bg: #0b1626ed;
-  --pad: 28px;
-  --mono: "IBM Plex Mono", monospace;
 }
 button,
 input {
@@ -52,7 +46,7 @@ button:focus-visible {
   outline: 2px solid var(--accent);
 }
 #map,
-canvas {
+#map > canvas {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -168,16 +162,6 @@ kbd {
   border-radius: 5px;
   padding: 2px 6px;
 }
-#results {
-  display: none;
-  overflow: auto;
-  max-height: 46vh;
-  border-top: 1px solid var(--line);
-  padding: 8px;
-}
-.search:focus-within #results {
-  display: block;
-}
 .search:focus-within + article {
   display: none;
 }
@@ -215,12 +199,6 @@ article {
   height: 25px;
   fill: currentColor;
   stroke-width: 1;
-}
-h2 {
-  font-size: 20px;
-  line-height: 1.25;
-  margin: 0;
-  letter-spacing: -0.4px;
 }
 small {
   font-size: 12px;
@@ -337,16 +315,6 @@ time {
   font: 16px var(--mono);
   padding: 0 6px 0 18px;
   border-left: 1px solid var(--line);
-}
-#timeline {
-  flex: 1;
-  min-width: 0;
-}
-#ticks {
-  display: flex;
-  justify-content: space-between;
-  color: var(--muted);
-  font: 10px var(--mono);
 }
 input[type="range"] {
   width: 100%;
@@ -543,37 +511,6 @@ body #style-picker {
 #style-toggle[aria-expanded="true"] svg:last-child {
   transform: rotate(180deg);
 }
-#style-choices {
-  border-top: 1px solid var(--line);
-  padding-top: 4px;
-  margin-top: 4px;
-}
-#style-choices span {
-  border-radius: 50%;
-  width: 24px;
-  height: 24px;
-  background: center/cover url("/night.jpg");
-  box-shadow:
-    inset -4px -4px 8px #0009,
-    0 0 0 1px var(--line);
-}
-#style-choices [data-style="blue-hour"] span {
-  background-image:
-    linear-gradient(135deg, #339bff9c, #092aa04a), url("/night.jpg");
-}
-#style-choices [data-style="altitude"] span {
-  background-color: #50738c;
-  background-image: url("/terrain.png");
-  background-blend-mode: screen;
-}
-#style-choices button[aria-pressed="true"] {
-  background: #90cfff14;
-  color: var(--accent);
-}
-#style-choices button[aria-pressed="true"]:after {
-  content: "✓";
-  margin-left: auto;
-}
 #style-toggle {
   min-width: 150px;
 }
@@ -697,7 +634,6 @@ button {
     display: block;
     margin: 0;
   }
-  #ticks,
   #reset,
   kbd {
     display: none;
@@ -914,6 +850,9 @@ body[data-style="orbit"] {
     font-size: 0;
     padding: 0;
     border: 0;
+  }
+  #orbit-controls small[hidden] {
+    display: none;
   }
   #orbit-controls:not(.chasing) small:after {
     content: "×60";
