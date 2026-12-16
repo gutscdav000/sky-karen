@@ -1,10 +1,12 @@
 //! Public query types for the OpenSky client.
 
-use std::fmt;
+use jiff::{SignedDuration, Timestamp};
 
-use jiff::Timestamp;
-
+use super::error::Error;
 use crate::domain::BoundingBox;
+
+/// How far back OpenSky serves state history.
+const HISTORY_WINDOW: SignedDuration = SignedDuration::from_hours(1);
 
 /// Where to look for aircraft.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -25,7 +27,7 @@ pub enum At {
     Time(Timestamp),
 }
 
-/// A request for aircraft state vectors.
+/// A request for aircraft states.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StatesQuery {
     /// Where to look.
@@ -44,7 +46,7 @@ impl StatesQuery {
         }
     }
 
-    /// Credits this query will consume from the [`Bucket::States`] budget.
+    /// Credits this query will consume from the [`Bucket::States`](super::Bucket::States) budget.
     ///
     /// Regions cost 1 credit up to 25 square degrees, 2 up to 100, 3 up to 400,
     /// and 4 beyond that; a global query costs 4.
@@ -60,23 +62,32 @@ impl StatesQuery {
             },
         }
     }
-}
 
-/// An OpenSky credit budget. Each bucket has its own daily allowance.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Bucket {
-    /// Spent by [`Client::states`](super::Client::states).
-    States,
-    /// Spent by [`Client::live_track`](super::Client::live_track).
-    Tracks,
-}
+    /// Rejects a past moment OpenSky would not serve, before spending credits.
+    pub(super) fn check_window(&self, now: Timestamp) -> Result<(), Error> {
+        match self.at {
+            At::Time(requested) if requested > now || requested < now - HISTORY_WINDOW => {
+                Err(Error::TimeOutOfRange { requested })
+            }
+            _ => Ok(()),
+        }
+    }
 
-impl fmt::Display for Bucket {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::States => "states",
-            Self::Tracks => "tracks",
-        })
+    /// The query string. Categories (`extended=1`) are always requested.
+    pub(super) fn params(&self) -> Vec<(&'static str, String)> {
+        let mut params = vec![("extended", "1".to_owned())];
+        if let Area::Region(bbox) = self.area {
+            params.extend([
+                ("lamin", bbox.south().degrees().to_string()),
+                ("lomin", bbox.west().degrees().to_string()),
+                ("lamax", bbox.north().degrees().to_string()),
+                ("lomax", bbox.east().degrees().to_string()),
+            ]);
+        }
+        if let At::Time(requested) = self.at {
+            params.push(("time", requested.as_second().to_string()));
+        }
+        params
     }
 }
 
@@ -89,6 +100,24 @@ mod tests {
         StatesQuery::latest(Area::Region(
             BoundingBox::new(0.0, 0.0, lat_span, lon_span).unwrap(),
         ))
+    }
+
+    fn at(requested: Timestamp) -> StatesQuery {
+        StatesQuery {
+            area: Area::Global,
+            at: At::Time(requested),
+        }
+    }
+
+    #[test]
+    fn history_window_is_the_last_hour_inclusive() {
+        let now: Timestamp = "2026-12-16T12:00:00Z".parse().unwrap();
+        let ok = |t: Timestamp| at(t).check_window(now).is_ok();
+        assert!(ok(now));
+        assert!(ok(now - HISTORY_WINDOW));
+        assert!(!ok(now - HISTORY_WINDOW - SignedDuration::from_secs(1)));
+        assert!(!ok(now + SignedDuration::from_secs(1)));
+        assert!(StatesQuery::latest(Area::Global).check_window(now).is_ok());
     }
 
     #[test]

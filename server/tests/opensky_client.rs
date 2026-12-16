@@ -356,6 +356,25 @@ async fn missing_live_track_is_none() {
 }
 
 #[tokio::test]
+async fn states_not_found_is_a_provider_error_not_an_empty_snapshot() {
+    let server = MockServer::start().await;
+    mount_token(&server, "t1", 1).await;
+    Mock::given(path("/api/states/all"))
+        .respond_with(ResponseTemplate::new(404).set_body_string("not here"))
+        .mount(&server)
+        .await;
+
+    let error = client(&server)
+        .states(&StatesQuery::latest(Area::Global))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, Error::Provider { status: 404, ref message } if message == "not here"),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
 async fn malformed_body_is_a_decode_error() {
     let server = MockServer::start().await;
     mount_token(&server, "t1", 1).await;

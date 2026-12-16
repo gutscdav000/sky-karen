@@ -13,11 +13,14 @@
 
 mod auth;
 mod client;
+mod credits;
 mod dto;
 mod error;
+mod http;
 mod types;
 
 pub use auth::Credentials;
 pub use client::{Client, ClientBuilder};
+pub use credits::Bucket;
 pub use error::Error;
-pub use types::{Area, At, Bucket, StatesQuery};
+pub use types::{Area, At, StatesQuery};
