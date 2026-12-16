@@ -1,0 +1,362 @@
+//! Process configuration, read from environment variables.
+//!
+//! Every variable is read once, up front, by [`Config::from_env`]. All
+//! problems are collected and reported together, and nothing else in the
+//! program reads the environment.
+//!
+//! | Variable | Required | Meaning |
+//! |---|---|---|
+//! | `OPENSKY_CLIENT_ID` | yes | OpenSky API client ID |
+//! | `OPENSKY_CLIENT_SECRET` | yes | OpenSky API client secret |
+//! | `OPENSKY_API_BASE_URL` | no | Override the OpenSky API base URL |
+//! | `OPENSKY_TOKEN_URL` | no | Override the OpenSky OAuth2 token URL |
+//! | `OPENSKY_TIMEOUT_SECS` | no | Per-request timeout, a positive integer |
+//! | `LOG_FORMAT` | no | `text` (default) or `json` |
+//! | `RUST_LOG` | no | Log filter directives (default `warn`) |
+
+use std::env::VarError;
+use std::fmt;
+use std::time::Duration;
+
+use thiserror::Error;
+use tracing_subscriber::EnvFilter;
+
+use crate::opensky::Credentials;
+
+const DEFAULT_LOG_FILTER: &str = "warn";
+
+/// Everything the program reads from its environment.
+#[derive(Debug)]
+pub struct Config {
+    /// How to reach OpenSky.
+    pub opensky: OpenSkyConfig,
+    /// How to log.
+    pub logging: LoggingConfig,
+}
+
+/// Settings for the OpenSky client.
+///
+/// `None` means "use the client's own default".
+#[derive(Debug)]
+pub struct OpenSkyConfig {
+    /// The API client ID and secret.
+    pub credentials: Credentials,
+    /// Replacement for the production API base URL.
+    pub api_base_url: Option<String>,
+    /// Replacement for the production OAuth2 token URL.
+    pub token_url: Option<String>,
+    /// Replacement for the default per-request timeout.
+    pub timeout: Option<Duration>,
+}
+
+/// Settings for log output. Logs always go to stderr.
+#[derive(Debug)]
+pub struct LoggingConfig {
+    /// How each event is rendered.
+    pub format: LogFormat,
+    /// Which events are kept.
+    pub filter: EnvFilter,
+}
+
+/// How log events are rendered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogFormat {
+    /// Human-readable lines.
+    Text,
+    /// One JSON object per event.
+    Json,
+}
+
+/// One variable that is missing or unusable.
+#[derive(Debug, Error, PartialEq, Eq)]
+#[error("{variable}: {problem}")]
+pub struct Problem {
+    /// The variable's name.
+    pub variable: &'static str,
+    /// What is wrong with it. Never contains a secret value.
+    pub problem: String,
+}
+
+/// Every problem found in the environment.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ConfigError {
+    /// At least one problem, in the order the variables are documented.
+    pub problems: Vec<Problem>,
+}
+
+impl fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "invalid configuration")?;
+        for problem in &self.problems {
+            write!(f, "\n  - {problem}")?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for ConfigError {}
+
+impl Config {
+    /// Reads the process environment.
+    ///
+    /// # Errors
+    ///
+    /// Returns every missing or invalid variable at once.
+    pub fn from_env() -> Result<Self, ConfigError> {
+        Self::from_lookup(|name| std::env::var(name))
+    }
+
+    /// Reads variables through `lookup`, which has the signature of
+    /// [`std::env::var`]. Empty values count as missing.
+    ///
+    /// # Errors
+    ///
+    /// Returns every missing or invalid variable at once.
+    pub fn from_lookup(
+        lookup: impl Fn(&str) -> Result<String, VarError>,
+    ) -> Result<Self, ConfigError> {
+        let mut reader = Reader {
+            lookup,
+            problems: Vec::new(),
+        };
+
+        let client_id = reader.required("OPENSKY_CLIENT_ID");
+        let client_secret = reader.required("OPENSKY_CLIENT_SECRET");
+        let api_base_url = reader.optional("OPENSKY_API_BASE_URL");
+        let token_url = reader.optional("OPENSKY_TOKEN_URL");
+        let timeout = reader.optional_parsed("OPENSKY_TIMEOUT_SECS", parse_timeout);
+        let format = reader
+            .optional_parsed("LOG_FORMAT", parse_log_format)
+            .unwrap_or(LogFormat::Text);
+        let filter = reader.optional("RUST_LOG");
+        let filter = match filter {
+            Some(value) => reader.parsed("RUST_LOG", &value, parse_filter),
+            None => Some(EnvFilter::new(DEFAULT_LOG_FILTER)),
+        };
+
+        match (client_id, client_secret, filter, reader.problems) {
+            (Some(id), Some(secret), Some(filter), problems) if problems.is_empty() => Ok(Self {
+                opensky: OpenSkyConfig {
+                    credentials: Credentials::new(id, secret),
+                    api_base_url,
+                    token_url,
+                    timeout,
+                },
+                logging: LoggingConfig { format, filter },
+            }),
+            (.., problems) => Err(ConfigError { problems }),
+        }
+    }
+}
+
+fn parse_timeout(value: &str) -> Result<Duration, String> {
+    match value.parse::<u64>() {
+        Ok(secs) if secs > 0 => Ok(Duration::from_secs(secs)),
+        _ => Err(format!("expected a positive integer, got {value:?}")),
+    }
+}
+
+fn parse_log_format(value: &str) -> Result<LogFormat, String> {
+    match value {
+        "text" => Ok(LogFormat::Text),
+        "json" => Ok(LogFormat::Json),
+        _ => Err(format!("expected \"text\" or \"json\", got {value:?}")),
+    }
+}
+
+fn parse_filter(value: &str) -> Result<EnvFilter, String> {
+    EnvFilter::try_new(value).map_err(|e| format!("invalid filter {value:?}: {e}"))
+}
+
+struct Reader<F> {
+    lookup: F,
+    problems: Vec<Problem>,
+}
+
+impl<F: Fn(&str) -> Result<String, VarError>> Reader<F> {
+    fn problem(&mut self, variable: &'static str, problem: impl Into<String>) {
+        self.problems.push(Problem {
+            variable,
+            problem: problem.into(),
+        });
+    }
+
+    /// The variable's value; `None` if unset or empty. A value that is not
+    /// UTF-8 is recorded as a problem and also yields `None`.
+    fn read(&mut self, name: &'static str) -> Option<String> {
+        match (self.lookup)(name) {
+            Ok(value) if !value.is_empty() => Some(value),
+            Ok(_) | Err(VarError::NotPresent) => None,
+            Err(VarError::NotUnicode(_)) => {
+                self.problem(name, "value is not valid UTF-8");
+                None
+            }
+        }
+    }
+
+    fn required(&mut self, name: &'static str) -> Option<String> {
+        let before = self.problems.len();
+        let value = self.read(name);
+        if value.is_none() && self.problems.len() == before {
+            self.problem(name, "is required but not set");
+        }
+        value
+    }
+
+    fn optional(&mut self, name: &'static str) -> Option<String> {
+        self.read(name)
+    }
+
+    /// `None` when absent or invalid (the latter is recorded as a problem).
+    fn optional_parsed<T>(
+        &mut self,
+        name: &'static str,
+        parse: impl FnOnce(&str) -> Result<T, String>,
+    ) -> Option<T> {
+        let value = self.read(name)?;
+        self.parsed(name, &value, parse)
+    }
+
+    fn parsed<T>(
+        &mut self,
+        name: &'static str,
+        value: &str,
+        parse: impl FnOnce(&str) -> Result<T, String>,
+    ) -> Option<T> {
+        parse(value)
+            .map_err(|reason| self.problem(name, reason))
+            .ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::ffi::OsString;
+
+    use super::*;
+
+    const SECRET: &str = "s3cr3t-value";
+
+    fn load(vars: &[(&str, &str)]) -> Result<Config, ConfigError> {
+        let vars: HashMap<String, String> = vars
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+        Config::from_lookup(|name| vars.get(name).cloned().ok_or(VarError::NotPresent))
+    }
+
+    fn required() -> Vec<(&'static str, &'static str)> {
+        vec![
+            ("OPENSKY_CLIENT_ID", "my-client"),
+            ("OPENSKY_CLIENT_SECRET", SECRET),
+        ]
+    }
+
+    fn variables(error: &ConfigError) -> Vec<&'static str> {
+        error.problems.iter().map(|p| p.variable).collect()
+    }
+
+    #[test]
+    fn reads_every_variable() {
+        let mut vars = required();
+        vars.extend([
+            ("OPENSKY_API_BASE_URL", "http://localhost:1/api/"),
+            ("OPENSKY_TOKEN_URL", "http://localhost:1/token"),
+            ("OPENSKY_TIMEOUT_SECS", "5"),
+            ("LOG_FORMAT", "json"),
+            ("RUST_LOG", "sky_karen=debug"),
+        ]);
+        let config = load(&vars).unwrap();
+
+        assert_eq!(
+            config.opensky.api_base_url.as_deref(),
+            Some("http://localhost:1/api/")
+        );
+        assert_eq!(
+            config.opensky.token_url.as_deref(),
+            Some("http://localhost:1/token")
+        );
+        assert_eq!(config.opensky.timeout, Some(Duration::from_secs(5)));
+        assert_eq!(config.logging.format, LogFormat::Json);
+        assert_eq!(config.logging.filter.to_string(), "sky_karen=debug");
+    }
+
+    #[test]
+    fn optional_variables_default_when_absent() {
+        let config = load(&required()).unwrap();
+
+        assert_eq!(config.opensky.api_base_url, None);
+        assert_eq!(config.opensky.token_url, None);
+        assert_eq!(config.opensky.timeout, None);
+        assert_eq!(config.logging.format, LogFormat::Text);
+        assert_eq!(config.logging.filter.to_string(), DEFAULT_LOG_FILTER);
+    }
+
+    #[test]
+    fn reports_every_problem_at_once() {
+        let error = load(&[
+            ("OPENSKY_TIMEOUT_SECS", "0"),
+            ("LOG_FORMAT", "xml"),
+            ("RUST_LOG", "sky_karen=loud"),
+        ])
+        .unwrap_err();
+
+        assert_eq!(
+            variables(&error),
+            [
+                "OPENSKY_CLIENT_ID",
+                "OPENSKY_CLIENT_SECRET",
+                "OPENSKY_TIMEOUT_SECS",
+                "LOG_FORMAT",
+                "RUST_LOG"
+            ]
+        );
+        let message = error.to_string();
+        for name in variables(&error) {
+            assert!(message.contains(name), "{name} missing from: {message}");
+        }
+    }
+
+    #[test]
+    fn invalid_values_are_reported_even_with_credentials_present() {
+        let mut vars = required();
+        vars.extend([("OPENSKY_TIMEOUT_SECS", "soon"), ("LOG_FORMAT", "xml")]);
+        let error = load(&vars).unwrap_err();
+
+        assert_eq!(variables(&error), ["OPENSKY_TIMEOUT_SECS", "LOG_FORMAT"]);
+        assert!(!error.to_string().contains(SECRET));
+    }
+
+    #[test]
+    fn empty_value_counts_as_missing() {
+        let error =
+            load(&[("OPENSKY_CLIENT_ID", ""), ("OPENSKY_CLIENT_SECRET", SECRET)]).unwrap_err();
+        assert_eq!(variables(&error), ["OPENSKY_CLIENT_ID"]);
+
+        let mut vars = required();
+        vars.extend([("LOG_FORMAT", ""), ("OPENSKY_TIMEOUT_SECS", "")]);
+        let config = load(&vars).unwrap();
+        assert_eq!(config.logging.format, LogFormat::Text);
+        assert_eq!(config.opensky.timeout, None);
+    }
+
+    #[test]
+    fn non_utf8_value_is_invalid() {
+        let error = Config::from_lookup(|name| match name {
+            "OPENSKY_CLIENT_ID" => Err(VarError::NotUnicode(OsString::from("x"))),
+            "OPENSKY_CLIENT_SECRET" => Ok(SECRET.to_owned()),
+            _ => Err(VarError::NotPresent),
+        })
+        .unwrap_err();
+
+        assert_eq!(error.problems.len(), 1);
+        assert!(error.problems[0].problem.contains("UTF-8"));
+    }
+
+    #[test]
+    fn debug_output_hides_the_secret() {
+        let config = load(&required()).unwrap();
+        assert!(!format!("{config:?}").contains(SECRET));
+    }
+}
