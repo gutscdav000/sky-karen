@@ -1,3 +1,4 @@
+import { region } from "./region.mjs";
 import { airport } from "./airport.mjs";
 import { mobile } from "./mobile.mjs";
 import { chromium } from "playwright-core";
@@ -66,6 +67,7 @@ try {
   assert.ok(await chase.isVisible());
   assert.equal(await p.getByTitle("Map style").textContent(), "Altitude");
   await airport(p);
+  await region(p);
   assert.deepEqual(errors, []);
   console.log(
     "Fusion, Chase, styles, mobile layout, pinch, selection and playback passed",

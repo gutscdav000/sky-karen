@@ -156,3 +156,26 @@ test("zoom prepares tiles before the globe texture loses regional detail", () =>
     assert.equal(orbit.local, true);
   }
 });
+
+test("JFK regional view reaches vector detail before tile handoff, even while loading", () => {
+  for (const [w, h] of [
+    [1334, 1286],
+    [390, 844],
+    [1440, 900],
+  ]) {
+    const { orbit, camera } = setup(w, h);
+    orbit.overview(flights[0]);
+    assert.equal(orbit.regionBlend, 0);
+    orbit.region([-73.78, 40.64]);
+    assert.equal(orbit.regionBlend, 1);
+    assert.equal(orbit.local, false);
+    assert.ok(Math.abs(orbit.localView(w, h).center[0] + 73.78) < 1e-8);
+    orbit.zoom(1.15);
+    assert.equal(orbit.local, true);
+    orbit.apply(camera, 0, true);
+    const hold = camera.position.length();
+    orbit.zoom(4);
+    orbit.apply(camera, 0, true);
+    assert.ok(Math.abs(camera.position.length() - hold) < 1e-7);
+  }
+});

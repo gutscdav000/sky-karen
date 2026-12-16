@@ -7,7 +7,14 @@ import {
   type PerspectiveCamera,
 } from "three";
 import { drawGeography, pixels } from "./map.ts";
-import { altitude, flights, progress, type Flight } from "../../data.ts";
+import {
+  city,
+  coord,
+  altitude,
+  flights,
+  progress,
+  type Flight,
+} from "../../data.ts";
 import { earthPoint, flightPoint } from "../camera/orbit.ts";
 
 import type { Style } from "../themes/styles.ts";
@@ -76,12 +83,16 @@ function project(v: Vector3, camera: PerspectiveCamera) {
     y: ((1 - pt.y) * innerHeight) / 2,
   };
 }
+const airports = [...new Set(flights.flatMap((f) => [f.from, f.to]))].map(
+  (code) => ({ code, point: earthPoint(coord(code)) }),
+);
 export function annotate(
   ctx: CanvasRenderingContext2D,
   camera: PerspectiveCamera,
   style: Style,
   f: Flight,
   t: number,
+  regionBlend: number,
 ) {
   ctx.clearRect(0, 0, innerWidth, innerHeight);
   const amber = style === "altitude";
@@ -128,6 +139,31 @@ export function annotate(
     ctx.fillStyle = accent;
     ctx.fillText(code, x, y + 28);
     labels.push({ x, y: y + 24 });
+  }
+  if (regionBlend > 0) {
+    ctx.save();
+    ctx.globalAlpha = regionBlend;
+    ctx.font = '600 12px "Manrope Variable",sans-serif';
+    ctx.lineWidth = 3;
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = "#071423";
+    ctx.fillStyle = "#cbdeee";
+    for (const { code, point } of airports) {
+      if (code === f.from || code === f.to) continue;
+      const xy = project(point, camera);
+      if (!xy) continue;
+      const { x, y } = xy;
+      if (labels.some((l) => Math.abs(x - l.x) < 94 && Math.abs(y - l.y) < 36))
+        continue;
+      ctx.beginPath();
+      ctx.arc(x, y, 2, 0, 2 * Math.PI);
+      ctx.stroke();
+      ctx.fill();
+      ctx.strokeText(city(code), x, y + 16);
+      ctx.fillText(city(code), x, y + 16);
+      labels.push({ x, y: y + 12 });
+    }
+    ctx.restore();
   }
   if (!amber) return;
   ctx.font = '11px "IBM Plex Mono"';

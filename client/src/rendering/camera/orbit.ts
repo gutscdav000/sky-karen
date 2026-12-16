@@ -148,6 +148,20 @@ export class OrbitCamera {
       0.95,
     );
   }
+  get regionBlend() {
+    return (
+      1 - MathUtils.smoothstep(this.pose.range / this.detailRange, 1.1, 1.85)
+    );
+  }
+  region([lon, lat]: Point) {
+    this.manual();
+    this.pose = {
+      lon: lon * rad,
+      lat: lat * rad,
+      range: this.detailRange * 1.08,
+      tilt: 0,
+    };
+  }
   get prepareMap() {
     return this.pose.range <= this.detailRange * 1.6;
   }
