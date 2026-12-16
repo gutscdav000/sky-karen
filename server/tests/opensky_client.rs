@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
-use sky_karen::core::{BoundingBox, Icao24};
+use sky_karen::domain::{BoundingBox, Icao24};
 use sky_karen::opensky::{Area, At, Bucket, Client, Credentials, Error, StatesQuery};
 use wiremock::matchers::{body_string_contains, header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};

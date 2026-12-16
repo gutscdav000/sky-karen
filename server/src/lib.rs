@@ -1,12 +1,12 @@
 //! sky-karen: flight tracking.
 //!
-//! - [`core`] holds provider-neutral aviation types.
+//! - [`domain`] holds provider-neutral aviation types.
 //! - [`opensky`] is the OpenSky Network client for real-time tracking.
 //! - [`config`] reads the environment into typed settings.
 //! - [`setup`] builds the application's dependencies from that configuration.
 
 pub mod config;
-pub mod core;
+pub mod domain;
 pub mod opensky;
 pub mod setup;
 

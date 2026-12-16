@@ -14,7 +14,7 @@ use serde::Deserialize;
 use serde::de::{self, Deserializer, Expected, IgnoredAny, SeqAccess, Visitor};
 use serde_json::Value;
 
-use crate::core::{
+use crate::domain::{
     AircraftCategory, AircraftState, Callsign, Heading, Icao24, Latitude, Longitude, Meters,
     MetersPerSecond, Position, PositionSource, Snapshot, Track, Waypoint,
 };

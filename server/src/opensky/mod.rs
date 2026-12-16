@@ -7,7 +7,7 @@
 //!   flight ([`Client::live_track`]).
 //!
 //! Everything shaped like OpenSky's JSON stays private to this module. Results
-//! are the provider-neutral types in [`crate::core`]; only the query and error
+//! are the provider-neutral types in [`crate::domain`]; only the query and error
 //! types here are OpenSky's own. Provider quirks are recorded in
 //! `docs/providers/opensky.md`.
 

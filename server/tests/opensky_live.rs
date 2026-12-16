@@ -7,7 +7,7 @@
 //! These confirm OpenSky still behaves the way our fixtures and
 //! `docs/providers/opensky.md` assume.
 
-use sky_karen::core::{BoundingBox, Icao24};
+use sky_karen::domain::{BoundingBox, Icao24};
 use sky_karen::opensky::{Area, Bucket, Client, Credentials, StatesQuery};
 
 fn client() -> Client {

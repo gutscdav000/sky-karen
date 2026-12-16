@@ -12,7 +12,7 @@ use super::auth::{AccessToken, Credentials, TokenProvider};
 use super::dto;
 use super::error::{Error, truncate};
 use super::types::{Area, At, Bucket, StatesQuery};
-use crate::core::{Icao24, Snapshot, Track};
+use crate::domain::{Icao24, Snapshot, Track};
 
 const DEFAULT_API_BASE_URL: &str = "https://opensky-network.org/api/";
 const DEFAULT_TOKEN_URL: &str =

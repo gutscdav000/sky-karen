@@ -4,7 +4,7 @@ use std::fmt;
 
 use jiff::Timestamp;
 
-use crate::core::BoundingBox;
+use crate::domain::BoundingBox;
 
 /// Where to look for aircraft.
 #[derive(Debug, Clone, Copy, PartialEq)]
