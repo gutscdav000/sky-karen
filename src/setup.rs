@@ -23,7 +23,7 @@ pub enum SetupError {
     #[error("could not initialize logging")]
     Logging(#[source] Box<dyn StdError + Send + Sync>),
 
-    /// The OpenSky client could not be built, e.g. a configured URL is invalid.
+    /// The OpenSky client could not be built.
     #[error("could not build the OpenSky client")]
     OpenSky(#[from] opensky::Error),
 }
@@ -55,10 +55,10 @@ fn init_logging(config: LoggingConfig) -> Result<(), SetupError> {
 fn build_opensky(config: OpenSkyConfig) -> Result<Client, opensky::Error> {
     let mut builder: ClientBuilder = Client::builder(config.credentials);
     if let Some(url) = config.api_base_url {
-        builder = builder.api_base_url(url);
+        builder = builder.api_base_url(url.as_str());
     }
     if let Some(url) = config.token_url {
-        builder = builder.token_url(url);
+        builder = builder.token_url(url.as_str());
     }
     if let Some(timeout) = config.timeout {
         builder = builder.timeout(timeout);

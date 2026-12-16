@@ -20,6 +20,7 @@ use std::time::Duration;
 
 use thiserror::Error;
 use tracing_subscriber::EnvFilter;
+use url::Url;
 
 use crate::opensky::Credentials;
 
@@ -42,9 +43,9 @@ pub struct OpenSkyConfig {
     /// The API client ID and secret.
     pub credentials: Credentials,
     /// Replacement for the production API base URL.
-    pub api_base_url: Option<String>,
+    pub api_base_url: Option<Url>,
     /// Replacement for the production OAuth2 token URL.
-    pub token_url: Option<String>,
+    pub token_url: Option<Url>,
     /// Replacement for the default per-request timeout.
     pub timeout: Option<Duration>,
 }
@@ -122,8 +123,8 @@ impl Config {
 
         let client_id = reader.required("OPENSKY_CLIENT_ID");
         let client_secret = reader.required("OPENSKY_CLIENT_SECRET");
-        let api_base_url = reader.optional("OPENSKY_API_BASE_URL");
-        let token_url = reader.optional("OPENSKY_TOKEN_URL");
+        let api_base_url = reader.optional_parsed("OPENSKY_API_BASE_URL", parse_url);
+        let token_url = reader.optional_parsed("OPENSKY_TOKEN_URL", parse_url);
         let timeout = reader.optional_parsed("OPENSKY_TIMEOUT_SECS", parse_timeout);
         let format = reader
             .optional_parsed("LOG_FORMAT", parse_log_format)
@@ -153,6 +154,14 @@ fn parse_timeout(value: &str) -> Result<Duration, String> {
     match value.parse::<u64>() {
         Ok(secs) if secs > 0 => Ok(Duration::from_secs(secs)),
         _ => Err(format!("expected a positive integer, got {value:?}")),
+    }
+}
+
+fn parse_url(value: &str) -> Result<Url, String> {
+    match Url::parse(value) {
+        Ok(url) if matches!(url.scheme(), "http" | "https") => Ok(url),
+        Ok(_) => Err(format!("expected an http or https URL, got {value:?}")),
+        Err(e) => Err(format!("invalid URL {value:?}: {e}")),
     }
 }
 
@@ -270,11 +279,11 @@ mod tests {
         let config = load(&vars).unwrap();
 
         assert_eq!(
-            config.opensky.api_base_url.as_deref(),
+            config.opensky.api_base_url.as_ref().map(Url::as_str),
             Some("http://localhost:1/api/")
         );
         assert_eq!(
-            config.opensky.token_url.as_deref(),
+            config.opensky.token_url.as_ref().map(Url::as_str),
             Some("http://localhost:1/token")
         );
         assert_eq!(config.opensky.timeout, Some(Duration::from_secs(5)));
@@ -321,10 +330,23 @@ mod tests {
     #[test]
     fn invalid_values_are_reported_even_with_credentials_present() {
         let mut vars = required();
-        vars.extend([("OPENSKY_TIMEOUT_SECS", "soon"), ("LOG_FORMAT", "xml")]);
+        vars.extend([
+            ("OPENSKY_API_BASE_URL", "not a url"),
+            ("OPENSKY_TOKEN_URL", "ftp://example.com/token"),
+            ("OPENSKY_TIMEOUT_SECS", "soon"),
+            ("LOG_FORMAT", "xml"),
+        ]);
         let error = load(&vars).unwrap_err();
 
-        assert_eq!(variables(&error), ["OPENSKY_TIMEOUT_SECS", "LOG_FORMAT"]);
+        assert_eq!(
+            variables(&error),
+            [
+                "OPENSKY_API_BASE_URL",
+                "OPENSKY_TOKEN_URL",
+                "OPENSKY_TIMEOUT_SECS",
+                "LOG_FORMAT"
+            ]
+        );
         assert!(!error.to_string().contains(SECRET));
     }
 
