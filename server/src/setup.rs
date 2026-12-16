@@ -7,7 +7,7 @@ use std::error::Error as StdError;
 use thiserror::Error;
 
 use crate::config::{Config, LogFormat, LoggingConfig, OpenSkyConfig};
-use sky_karen::opensky::{self, Client, ClientBuilder};
+use sky_karen::opensky::{self, Client};
 
 /// The constructed application: every dependency, ready to use.
 #[derive(Debug)]
@@ -53,7 +53,7 @@ fn init_logging(config: LoggingConfig) -> Result<(), SetupError> {
 }
 
 fn build_opensky(config: OpenSkyConfig) -> Result<Client, opensky::Error> {
-    let mut builder: ClientBuilder = Client::builder(config.credentials);
+    let mut builder = Client::builder(config.credentials);
     if let Some(url) = config.api_base_url {
         builder = builder.api_base_url(url);
     }

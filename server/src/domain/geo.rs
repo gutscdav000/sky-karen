@@ -11,7 +11,7 @@ impl Latitude {
     ///
     /// # Errors
     /// [`GeoError::LatitudeOutOfRange`] outside -90 to 90.
-    pub fn new(degrees: f64) -> Result<Self, GeoError> {
+    pub fn from_degrees(degrees: f64) -> Result<Self, GeoError> {
         if (-90.0..=90.0).contains(&degrees) {
             Ok(Self(degrees))
         } else {
@@ -35,7 +35,7 @@ impl Longitude {
     ///
     /// # Errors
     /// [`GeoError::LongitudeOutOfRange`] outside -180 to 180.
-    pub fn new(degrees: f64) -> Result<Self, GeoError> {
+    pub fn from_degrees(degrees: f64) -> Result<Self, GeoError> {
         if (-180.0..=180.0).contains(&degrees) {
             Ok(Self(degrees))
         } else {
@@ -87,8 +87,14 @@ impl BoundingBox {
     /// west edge not below the east edge (which is also how a box crossing the
     /// antimeridian presents).
     pub fn new(south: f64, west: f64, north: f64, east: f64) -> Result<Self, GeoError> {
-        let (south, north) = (Latitude::new(south)?, Latitude::new(north)?);
-        let (west, east) = (Longitude::new(west)?, Longitude::new(east)?);
+        let (south, north) = (
+            Latitude::from_degrees(south)?,
+            Latitude::from_degrees(north)?,
+        );
+        let (west, east) = (
+            Longitude::from_degrees(west)?,
+            Longitude::from_degrees(east)?,
+        );
         if south >= north {
             return Err(GeoError::EmptyLatitudeRange);
         }

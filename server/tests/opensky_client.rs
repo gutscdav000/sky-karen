@@ -10,8 +10,8 @@ use url::Url;
 use wiremock::matchers::{body_string_contains, header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-const STATES: &str = include_str!("../src/opensky/fixtures/states_region.json");
-const TRACK: &str = include_str!("../src/opensky/fixtures/track_live.json");
+const STATES: &str = include_str!("fixtures/opensky/states_region.json");
+const TRACK: &str = include_str!("fixtures/opensky/track_live.json");
 
 fn client(server: &MockServer) -> Client {
     Client::builder(Credentials::new("test-client", "test-secret"))

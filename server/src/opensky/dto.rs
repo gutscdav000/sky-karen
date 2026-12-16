@@ -269,8 +269,8 @@ fn timestamp(seconds: f64) -> Option<Timestamp> {
 /// Both coordinates, valid, or no position at all.
 fn position(latitude: Option<f64>, longitude: Option<f64>) -> Option<Position> {
     Some(Position {
-        latitude: Latitude::new(latitude?).ok()?,
-        longitude: Longitude::new(longitude?).ok()?,
+        latitude: Latitude::from_degrees(latitude?).ok()?,
+        longitude: Longitude::from_degrees(longitude?).ok()?,
     })
 }
 
@@ -316,8 +316,8 @@ mod tests {
     use proptest::prelude::*;
     use serde_json::json;
 
-    const STATES_FIXTURE: &str = include_str!("fixtures/states_region.json");
-    const TRACK_FIXTURE: &str = include_str!("fixtures/track_live.json");
+    const STATES_FIXTURE: &str = include_str!("../../tests/fixtures/opensky/states_region.json");
+    const TRACK_FIXTURE: &str = include_str!("../../tests/fixtures/opensky/track_live.json");
 
     /// A valid 18-column row; tests override individual columns.
     fn row() -> Value {

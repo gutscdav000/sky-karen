@@ -70,12 +70,12 @@ pub(crate) enum LogFormat {
 
 /// One variable that is missing or unusable.
 #[derive(Debug, Error, PartialEq, Eq)]
-#[error("{variable}: {problem}")]
+#[error("{variable}: {reason}")]
 pub(crate) struct Problem {
     /// The variable's name.
     pub variable: &'static str,
     /// What is wrong with it. Never contains a secret value.
-    pub problem: String,
+    pub reason: String,
 }
 
 /// Every problem found in the environment.
@@ -108,14 +108,9 @@ impl Config {
     }
 
     /// Reads variables through `lookup`, which has the signature of
-    /// [`std::env::var`]. Empty values count as missing.
-    ///
-    /// # Errors
-    ///
-    /// Returns every missing or invalid variable at once.
-    pub(crate) fn from_lookup(
-        lookup: impl Fn(&str) -> Result<String, VarError>,
-    ) -> Result<Self, ConfigError> {
+    /// [`std::env::var`]. Empty values count as missing. Separate from
+    /// [`Config::from_env`] so tests can supply variables.
+    fn from_lookup(lookup: impl Fn(&str) -> Result<String, VarError>) -> Result<Self, ConfigError> {
         let mut reader = Reader {
             lookup,
             problems: Vec::new(),
@@ -183,10 +178,10 @@ struct Reader<F> {
 }
 
 impl<F: Fn(&str) -> Result<String, VarError>> Reader<F> {
-    fn problem(&mut self, variable: &'static str, problem: impl Into<String>) {
+    fn problem(&mut self, variable: &'static str, reason: impl Into<String>) {
         self.problems.push(Problem {
             variable,
-            problem: problem.into(),
+            reason: reason.into(),
         });
     }
 
@@ -373,7 +368,7 @@ mod tests {
         .unwrap_err();
 
         assert_eq!(error.problems.len(), 1);
-        assert!(error.problems[0].problem.contains("UTF-8"));
+        assert!(error.problems[0].reason.contains("UTF-8"));
     }
 
     #[test]
