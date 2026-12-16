@@ -135,6 +135,7 @@ impl Client {
         }
     }
 
+    //TODO: I just don't like this. too little separation of concerns
     /// Sends an authenticated GET, retrying once with a new token on 401.
     /// Returns the body on success and `None` on 404.
     async fn get(
