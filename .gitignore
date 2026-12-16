@@ -1,7 +1,10 @@
-# Rust build output
-/server/target/
-# Build output from cargo runs at the repo root
-/target/
+# Build output and dependencies, in any project folder (server/, client/, ...)
+target/
+node_modules/
+dist/
+.vite/
+*.tsbuildinfo
+*.log
 # Nix build output links
 /result
 /result-*
