@@ -3,8 +3,6 @@ import "@fontsource/ibm-plex-mono/400.css";
 import "./style.css";
 import {
   createElement,
-  Globe2,
-  Orbit,
   Plane,
   Search,
   X,
@@ -14,16 +12,14 @@ import {
   Play,
   Pause,
   RotateCcw,
-  Mountain,
   ChevronDown,
   ChevronUp,
-  Move3d,
   Scan,
   Layers,
   type IconNode,
 } from "lucide";
 import { styles, type Style } from "./styles.ts";
-import * as map from "./map.ts";
+
 import {
   flights,
   city,
@@ -36,33 +32,16 @@ import {
 const $ = (s: string) => document.querySelector<HTMLElement>(s)!;
 const icon = (i: IconNode) =>
   createElement(i, { width: 18, height: 18, "stroke-width": 1.8 }).outerHTML;
-const views = {
-  "blue-hour": ["Blue Hour", Globe2],
-  altitude: ["Altitude", Mountain],
-  orbit: ["Orbit", Orbit],
-  chase: ["Chase", Plane],
-  fusion: ["Fusion", Layers],
-} as const;
-type View = keyof typeof views;
-let mode: View = "blue-hour";
-function usesOrbit(view: View): view is "orbit" | "fusion" {
-  return view === "orbit" || view === "fusion";
-}
-function isSpace(view: View): view is "orbit" | "chase" | "fusion" {
-  return usesOrbit(view) || view === "chase";
-}
+let chasing = false;
 let t = start,
   speed = 1,
   playing = !matchMedia("(prefers-reduced-motion: reduce)").matches;
 const compact = matchMedia("(max-width:759px), (max-height:550px)");
-let hasSelection = false;
+
 let chosen = flights[0],
   open = true,
   collapsed = compact.matches;
 let space: typeof import("./space.ts") | undefined;
-$("nav").innerHTML = Object.entries(views)
-  .map(([key, [name, glyph]]) => `<a href="#/${key}">${icon(glyph)}${name}</a>`)
-  .join("");
 $("#tools").innerHTML =
   `<button title="Zoom in">${icon(Plus)}</button><button title="Zoom out">${icon(Minus)}</button><button title="Reset camera">${icon(LocateFixed)}</button>`;
 $("#lens").innerHTML = icon(Search);
@@ -89,7 +68,7 @@ function results() {
     .forEach(
       (b, i) =>
         (b.onclick = () => {
-          select(found[i], true);
+          select(found[i]);
           search.value = "";
           search.blur();
         }),
@@ -100,15 +79,13 @@ search.onkeydown = (e) => {
   if (e.key === "Enter") $("#results button")?.click();
   if (e.key === "Escape") search.blur();
 };
-function select(f: Flight, focus = false) {
-  hasSelection = true;
+function select(f: Flight) {
   chosen = f;
   open = true;
   collapsed = compact.matches;
   card();
-  if (usesOrbit(mode)) frameRoute();
-  else if (mode === "chase") space?.reset(true, chosen);
-  else if (focus) map.focus(f, t);
+  if (chasing) space?.orbit.frame(chosen, false);
+  else frameRoute();
 }
 function card() {
   const a = $("article"),
@@ -127,7 +104,7 @@ function card() {
     open = false;
     card();
   };
-  if (compact.matches && usesOrbit(mode)) space?.layoutCamera();
+  if (compact.matches) space?.layoutCamera();
   update();
 }
 function update() {
@@ -188,45 +165,22 @@ picker.onkeydown = (e) => {
 };
 updateStyle();
 function reset() {
-  if (isSpace(mode))
-    space?.reset(
-      mode === "chase",
-      chosen,
-      mode === "fusion" ? style : undefined,
-    );
-  else map.resetMap(mode);
+  space?.reset(chasing, chosen);
 }
-async function page() {
-  expandStyles(false);
-  const key = location.hash.slice(2);
-  mode = Object.hasOwn(views, key) ? (key as View) : "blue-hour";
-  document.body.dataset.page = mode;
-
-  document.title = views[mode][0] + " · SkyKaren";
-  document.querySelectorAll("nav a").forEach((a) => {
-    if (a.getAttribute("href") === "#/" + mode) {
-      a.setAttribute("aria-current", "page");
-      a.scrollIntoView({ inline: "center", block: "nearest" });
-    } else a.removeAttribute("aria-current");
-  });
-  if (!hasSelection)
-    chosen =
-      mode === "altitude" ? flights.find((f) => f.id === "AF22")! : flights[0];
+async function startMap() {
   card();
-  if (isSpace(mode) && !space) {
-    try {
-      space = await import("./space.ts");
-      space.resize();
-    } catch {
-      $("#map").insertAdjacentHTML(
-        "beforeend",
-        '<p class="warning">3D views require WebGL 2. Choose another map or enable hardware acceleration.</p>',
-      );
-      return;
-    }
+  try {
+    space = await import("./space.ts");
+    space.resize();
+    space.setStyle(style);
+    reset();
+  } catch (error) {
+    console.error(error);
+    $("#map").insertAdjacentHTML(
+      "beforeend",
+      '<p class="warning" role="alert">Fusion could not start. Check WebGL 2 support and reload.</p>',
+    );
   }
-  reset();
-  if (mode === "altitude") map.focus(chosen, t);
 }
 function toggle() {
   $("#play").innerHTML = icon(playing ? Pause : Play);
@@ -248,9 +202,8 @@ timeline.oninput = () => {
   t = Number(timeline.value);
   update();
 };
-const zoom = (v: number) => (isSpace(mode) ? space?.zoom(v) : map.magnify(v));
-const move = (x: number, y: number) =>
-  isSpace(mode) ? space?.rotate(x, y) : map.pan(x, y);
+const zoom = (v: number) => space?.zoom(v);
+const move = (x: number, y: number) => space?.rotate(x, y);
 $("#tools")
   .querySelectorAll("button")
   .forEach(
@@ -279,10 +232,7 @@ surface.onpointermove = (e) => {
   const previous = contacts.get(e.pointerId);
   if (!previous) {
     if (e.pointerType === "mouse")
-      surface.style.cursor = (isSpace(mode) ? space : map)?.hit(
-        e.clientX,
-        e.clientY,
-      )
+      surface.style.cursor = space?.hit(e.clientX, e.clientY)
         ? "pointer"
         : "grab";
     return;
@@ -292,9 +242,7 @@ surface.onpointermove = (e) => {
     const before = pair();
     contacts.set(e.pointerId, next);
     const after = pair();
-    if (usesOrbit(mode))
-      space?.zoom(after.span / before.span, after.x, after.y);
-    else zoom(after.span / before.span);
+    space?.zoom(after.span / before.span, after.x, after.y);
     return;
   }
   const dx = next.x - previous.x,
@@ -302,25 +250,21 @@ surface.onpointermove = (e) => {
   if (!gesturing && Math.hypot(dx, dy) < (e.pointerType === "touch" ? 7 : 4))
     return;
   gesturing = true;
-  if (!isSpace(mode)) map.drag(true);
-  if (usesOrbit(mode))
-    space?.orbit.drag(dx, dy, previous.x, previous.y, mode === "fusion");
-  else move(dx, dy);
+  move(dx, dy);
   contacts.set(e.pointerId, next);
 };
 function release(e: PointerEvent) {
   if (!contacts.delete(e.pointerId)) return;
   if (!gesturing && e.type === "pointerup") {
-    const f = (isSpace(mode) ? space : map)?.hit(e.clientX, e.clientY);
+    const f = space?.hit(e.clientX, e.clientY);
     if (f) select(f);
-    else if (isSpace(mode) && !open) {
+    else if (!open) {
       open = true;
       card();
     }
   }
   if (!contacts.size) {
     gesturing = false;
-    if (!isSpace(mode)) map.drag(false);
   }
 }
 surface.onpointerup =
@@ -329,20 +273,17 @@ surface.onpointerup =
     release;
 surface.onwheel = (e) => {
   e.preventDefault();
-  if (usesOrbit(mode)) {
-    const pixels =
-      e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1);
-    space?.zoom(
-      Math.exp(-Math.max(-0.28, Math.min(0.28, pixels * 0.0016))),
-      e.clientX,
-      e.clientY,
-    );
-    return;
-  }
-  zoom(Math.exp(-Math.sign(e.deltaY) * 0.11));
+  const pixels =
+    e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1);
+  space?.zoom(
+    Math.exp(-Math.max(-0.28, Math.min(0.28, pixels * 0.0016))),
+    e.clientX,
+    e.clientY,
+  );
 };
 window.onkeydown = (e) => {
   if (e.target === search) return;
+  if (e.key === "Escape" && chasing && choices.hidden) setChase(false);
   if (e.key === "/") {
     e.preventDefault();
     search.focus();
@@ -366,21 +307,12 @@ window.onkeydown = (e) => {
     $("#play").click();
   }
 };
-const hint = document.createElement("div");
-hint.id = "hint";
-document.body.append(hint);
-hint.innerHTML =
-  icon(Move3d) +
-  (navigator.maxTouchPoints
-    ? "Drag to rotate · Pinch to zoom"
-    : "Drag or use arrow keys · Scroll to zoom") +
-  " <span></span>";
 const controls = document.createElement("div");
 controls.id = "orbit-controls";
 controls.className = "panel";
 controls.innerHTML = `<button id="north" title="Return to overhead view" aria-label="North up. Return to overhead view"><svg viewBox="0 0 32 32" width="34" height="34" aria-hidden="true"><circle cx="16" cy="16" r="15" stroke="var(--line)" fill="none"/><text x="16" y="10" font-size="8" text-anchor="middle" fill="currentColor">N</text><path d="M16 12 22 25 16 22 10 25Z" fill="currentColor"/></svg></button>
  <span>Tilt</span><input id="tilt" aria-label="Camera tilt" type="range" min="0" max="70" value="0"><output for="tilt">0°</output>
- <button id="frame-route" title="Frame route">${icon(Scan)}Frame route</button><small>Height ×60</small>`;
+ <button id="frame-route" title="Frame route">${icon(Scan)}Frame route</button><button id="chase">${icon(Plane)}Chase</button><small>Height ×60</small>`;
 document.body.append(controls);
 const tilt = $("#tilt") as HTMLInputElement;
 const readout = controls.querySelector("output")!;
@@ -391,7 +323,18 @@ function showTilt(deg: number) {
   readout.value = value + "°";
   tilt.style.setProperty("--p", Number(value) / 0.7 + "%");
 }
+function setChase(active: boolean) {
+  chasing = active;
+  controls.classList.toggle("chasing", active);
+  $("#chase").innerHTML = active
+    ? icon(X) + "Exit chase"
+    : icon(Plane) + "Chase";
+  $("#orbit-controls small").textContent = active ? "Height ×12" : "Height ×60";
+  reset();
+}
+$("#chase").onclick = () => setChase(!chasing);
 function frameRoute() {
+  if (chasing) setChase(false);
   space?.orbit.frame(
     chosen,
     !matchMedia("(prefers-reduced-motion: reduce)").matches,
@@ -407,7 +350,7 @@ function resize() {
   search.placeholder = compact.matches
     ? "Search"
     : "Search flights or airports";
-  map.resize();
+
   space?.resize();
 }
 compact.onchange = () => {
@@ -416,24 +359,22 @@ compact.onchange = () => {
   resize();
 };
 window.onresize = resize;
-window.onhashchange = page;
+
 resize();
 toggle();
-void page();
+void startMap();
 let last = performance.now(),
   lastUI = -1;
 function frame(now: number) {
   requestAnimationFrame(frame);
-  if (now - last < (isSpace(mode) ? 30 : 55)) return;
+  if (now - last < 30) return;
   if (playing) t = (t + Math.min(1, (now - last) / 1000) * speed) % 86400;
   last = now;
   if (Math.floor(t) !== lastUI) {
     lastUI = Math.floor(t);
     update();
   }
-  if (isSpace(mode)) {
-    const angle = space?.render(t, chosen);
-    if (usesOrbit(mode) && angle !== undefined) showTilt(angle);
-  } else map.draw(t, open ? chosen : undefined);
+  const angle = space?.render(t, chosen);
+  if (!chasing && angle !== undefined) showTilt(angle);
 }
 requestAnimationFrame(frame);

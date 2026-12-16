@@ -169,28 +169,16 @@ export class OrbitCamera {
     this.pose.lon += wrap(lon - this.pose.lon);
     this.pose.lat = lat;
   }
-  drag(dx: number, dy: number, x = this.x, y = this.y, consistent = false) {
+  drag(dx: number, dy: number) {
     this.manual();
-    // Fusion follows Blue Hour. A swipe moves each axis independently,
-    // even when it crosses the horizon or starts over a pole.
-    if (consistent) {
-      const step = Math.min(this.pose.range / this.focal, 0.007);
-      this.pose.lon -= dx * step;
-      this.pose.lat = MathUtils.clamp(
-        this.pose.lat + dy * step,
-        -82 * rad,
-        82 * rad,
-      );
-      return;
-    }
-    const before = this.surface(x, y),
-      after = this.surface(x + dx, y + dy);
-    if (before && after) this.anchor(before, after);
-    else {
-      const sensitivity = Math.min(this.pose.range / this.focal, 0.006);
-      this.pose.lon -= dx * sensitivity;
-      this.pose.lat = clampLat(this.pose.lat + dy * sensitivity);
-    }
+    // Rotate each axis independently, including swipes outside the globe.
+    const step = Math.min(this.pose.range / this.focal, 0.007);
+    this.pose.lon -= dx * step;
+    this.pose.lat = MathUtils.clamp(
+      this.pose.lat + dy * step,
+      -82 * rad,
+      82 * rad,
+    );
   }
   zoom(factor: number, x = this.x, y = this.y) {
     this.manual();
