@@ -1,0 +1,226 @@
+import { Map as VectorMap, setWorkerUrl } from "maplibre-gl";
+import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
+import "maplibre-gl/dist/maplibre-gl.css";
+import {
+  altitude,
+  flights,
+  progress,
+  type Flight,
+  type Point,
+} from "../../data.ts";
+import type { Style } from "../themes/styles.ts";
+import type { OrbitCamera } from "../camera/orbit.ts";
+
+// Include the worker in both the Vite dev server and static builds.
+setWorkerUrl(workerUrl);
+
+const themes = {
+  "blue-hour": {
+    land: "#152e4a",
+    water: "#061831",
+    park: "#174049",
+    building: "#34546c",
+    runway: "#7eb4d4",
+    accent: "#56e4ff",
+  },
+  orbit: {
+    land: "#24262e",
+    water: "#0a111e",
+    park: "#253933",
+    building: "#494752",
+    runway: "#ffe0a2",
+    accent: "#45faff",
+  },
+  altitude: {
+    land: "#332d2e",
+    water: "#101a29",
+    park: "#343b32",
+    building: "#594640",
+    runway: "#f1b976",
+    accent: "#ffb549",
+  },
+};
+export type Status = "loading" | "ready" | "unavailable";
+export function createLocal(
+  container: HTMLElement,
+  orbit: OrbitCamera,
+  report: (status: Status) => void,
+) {
+  const view = () => orbit.localView(innerWidth, innerHeight);
+  const map = new VectorMap({
+    container,
+    style: "https://tiles.openfreemap.org/styles/dark",
+    interactive: false,
+    attributionControl: false,
+    maxPitch: 70,
+    fadeDuration: 0,
+    ...view(),
+  });
+  map.setVerticalFieldOfView(42);
+  let available = false,
+    loaded = false,
+    theme: Style | undefined,
+    lastView = "";
+  map.on("load", () => {
+    loaded = true;
+    available = true;
+    report("ready");
+  });
+  map.on("error", () => {
+    available = false;
+    report("unavailable");
+  });
+  map.on("sourcedata", (event) => {
+    if (loaded && event.sourceId === "openmaptiles" && event.isSourceLoaded) {
+      available = true;
+      report("ready");
+    }
+  });
+  function paint(style: Style) {
+    const colors = themes[style];
+    const fills: Record<string, string> = {
+      water: colors.water,
+      landuse_park: colors.park,
+      building: colors.building,
+      "aeroway-area": colors.building,
+    };
+    for (const layer of map.getStyle().layers) {
+      if (layer.type === "background")
+        map.setPaintProperty(layer.id, "background-color", colors.land);
+      if (layer.type === "fill" && fills[layer.id])
+        map.setPaintProperty(layer.id, "fill-color", fills[layer.id]);
+      if (
+        layer.type === "line" &&
+        ["aeroway-taxiway", "aeroway-runway"].includes(layer.id)
+      )
+        map.setPaintProperty(layer.id, "line-color", colors.runway);
+      if (
+        layer.type === "line" &&
+        layer.id.startsWith("highway_") &&
+        !layer.id.endsWith("casing")
+      )
+        map.setPaintProperty(layer.id, "line-color", colors.building);
+      if (layer.type === "symbol" && layer.layout?.["text-field"])
+        map.setPaintProperty(layer.id, "text-color", "#ccdeef");
+    }
+    theme = style;
+  }
+  const hits: { x: number; y: number; flight: Flight }[] = [];
+  function hit(x: number, y: number) {
+    return hits.find((h) => Math.hypot(x - h.x, y - h.y) < 20)?.flight;
+  }
+  function project([lon, lat]: Point) {
+    const center = map.getCenter().lng;
+    return map.project([lon + 360 * Math.round((center - lon) / 360), lat]);
+  }
+  let route: Point[] = [],
+    current: Flight | undefined;
+  function show(camera: Parameters<typeof map.jumpTo>[0], style: Style) {
+    const key = JSON.stringify(camera);
+    if (key !== lastView) {
+      map.jumpTo(camera);
+      lastView = key;
+    }
+    if (loaded && theme !== style) paint(style);
+  }
+  function drawChase(
+    view: {
+      center: Point;
+      elevation: number;
+      distance: number;
+      pitch: number;
+      bearing: number;
+      offsetX: number;
+      offsetY: number;
+    },
+    style: Style,
+  ) {
+    const focal = innerHeight / (2 * Math.tan((42 * Math.PI) / 360));
+    const latitude = (view.center[1] * Math.PI) / 180;
+    show(
+      {
+        center: view.center,
+        elevation: view.elevation,
+        pitch: view.pitch,
+        bearing: view.bearing,
+        // Match the Three.js camera distance and its off-center projection.
+        zoom: Math.log2(
+          (2 * Math.PI * Math.cos(latitude) * focal) / (512 * view.distance),
+        ),
+        padding: {
+          left: Math.max(0, -2 * view.offsetX),
+          right: Math.max(0, 2 * view.offsetX),
+          top: Math.max(0, -2 * view.offsetY),
+          bottom: Math.max(0, 2 * view.offsetY),
+        },
+      },
+      style,
+    );
+    return available;
+  }
+  function draw(
+    ctx: CanvasRenderingContext2D,
+    time: number,
+    selected: Flight,
+    style: Style,
+    glyph: HTMLCanvasElement,
+  ) {
+    const camera = view();
+    show({ ...camera, bearing: 0, elevation: 0 }, style);
+    const { accent } = themes[style];
+    ctx.save();
+    ctx.clearRect(0, 0, innerWidth, innerHeight);
+    if (current !== selected) {
+      current = selected;
+      route = Array.from({ length: 257 }, (_, i) => selected.path(i / 256));
+    }
+    ctx.beginPath();
+    let prev: number | undefined;
+    for (const point of route) {
+      const { x, y } = project(point);
+      if (prev === undefined || Math.abs(x - prev) > 256 * 2 ** camera.zoom)
+        ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+      prev = x;
+    }
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = accent;
+    ctx.setLineDash([6, 5]);
+    ctx.stroke();
+    hits.length = 0;
+    ctx.font = 'bold 12px "IBM Plex Mono",monospace';
+    ctx.lineJoin = "round";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+    ctx.setLineDash([]);
+    for (const flight of flights) {
+      const phase = progress(flight, time);
+      const { x, y } = project(flight.path(phase));
+      if (x < -20 || y < -20 || x > innerWidth + 20 || y > innerHeight + 20)
+        continue;
+      hits.push({ x, y, flight });
+      const next = project(flight.path(phase + 0.00001));
+      const size = flight === selected ? 38 : 30;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(Math.atan2(next.x - x, y - next.y));
+      ctx.shadowColor = flight === selected ? accent : "#020919";
+      ctx.shadowBlur = 7;
+      ctx.drawImage(glyph, -size / 2, -size / 2, size, size);
+      ctx.restore();
+      if (camera.zoom < 8 && flight !== selected) continue;
+      const text = flight.id + " · " + altitude(flight, phase) + " ft";
+      const tx =
+        x + ctx.measureText(text).width + 20 > innerWidth
+          ? x - ctx.measureText(text).width - 18
+          : x + 18;
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = "#081424";
+      ctx.strokeText(text, tx, y + 4);
+      ctx.fillStyle = flight === selected ? accent : "#fff";
+      ctx.fillText(text, tx, y + 4);
+    }
+    ctx.restore();
+  }
+  return { draw, drawChase, hit, dispose: () => map.remove() };
+}

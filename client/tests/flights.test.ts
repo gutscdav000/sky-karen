@@ -1,4 +1,4 @@
-import test from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
 import {
   flights,
@@ -30,4 +30,13 @@ test("all routes loop during playback and scrubbing", () => {
     }
   }
   assert.equal(clock(86400), "00:00:00");
+});
+
+test("Tampa has an arrival, departure and overflight near the airport at playback start", () => {
+  const local = flights.filter(
+    (f) => geoDistance(f.path(progress(f, start)), coord("TPA")) * 6371 < 15,
+  );
+  assert.ok(local.some((f) => f.from === "TPA"));
+  assert.ok(local.some((f) => f.to === "TPA"));
+  assert.ok(local.some((f) => f.from !== "TPA" && f.to !== "TPA"));
 });

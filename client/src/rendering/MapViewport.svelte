@@ -1,0 +1,179 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import type { Explorer } from "../state/explorer.svelte";
+  import { gestures } from "./gestures.ts";
+  let {
+    app,
+    controls,
+    searchPanel,
+  }: {
+    app: Explorer;
+    controls?: HTMLDivElement;
+    searchPanel?: HTMLDivElement;
+  } = $props();
+  import type { Status } from "./basemap/local.ts";
+  let status = $state<Status>("loading");
+  let container: HTMLDivElement;
+  let host: HTMLElement, overlay: HTMLCanvasElement;
+  let failed = $state(false);
+  function bounds() {
+    if (!app.compact || !controls || !searchPanel) return;
+    const landscape = innerHeight <= 550 && innerWidth >= 560;
+    return {
+      left: landscape ? 214 : 12,
+      right: innerWidth - (landscape ? 64 : 12),
+      top: landscape ? 58 : searchPanel.getBoundingClientRect().bottom + 6,
+      bottom: controls.getBoundingClientRect().top - 6,
+    };
+  }
+  $effect(() => {
+    void app.open;
+    void app.collapsed;
+    app.scene?.layoutCamera();
+  });
+  onMount(() => {
+    let alive = true,
+      cleanup = () => {};
+    import("./scene.ts")
+      .then(({ createScene }) => {
+        if (!alive) return;
+        const scene = createScene(
+          host,
+          overlay,
+          bounds,
+          container,
+          (value) => (status = value),
+        );
+        app.scene = scene;
+        scene.resize();
+        scene.reset(app.chasing, app.selected);
+        const detach = gestures(host, scene, (f) => app.select(f, app.local));
+        const observer = new ResizeObserver(() => scene.resize());
+        observer.observe(host);
+        let last = performance.now(),
+          handle = 0;
+        function frame(now: number) {
+          handle = requestAnimationFrame(frame);
+          if (now - last < 30) return;
+          const angle = scene.render(
+            app.tick((now - last) / 1000),
+            app.selected,
+          );
+          app.local = !app.chasing && scene.orbit.local;
+          last = now;
+          if (!app.chasing) app.tilt = Math.round(angle);
+        }
+        handle = requestAnimationFrame(frame);
+        cleanup = () => {
+          cancelAnimationFrame(handle);
+          observer.disconnect();
+          detach();
+          scene.dispose();
+          app.scene = undefined;
+        };
+      })
+      .catch((e) => {
+        console.error(e);
+        failed = true;
+      });
+    return () => {
+      alive = false;
+      cleanup();
+    };
+  });
+</script>
+
+<main id="map" aria-label="Interactive flight map" bind:this={host}>
+  <div id="detail-map" data-status={status} bind:this={container}></div>
+  {#if app.local}
+    {#if status !== "ready"}<p role="status" class="notice">
+        {status === "loading"
+          ? "Loading map…"
+          : "Map unavailable. Reset camera to return to the globe."}
+      </p>{/if}
+  {/if}
+  {#if app.local || app.chasing}
+    <div class="credit">
+      <a href="https://openfreemap.org/" target="_blank" rel="noreferrer">
+        OpenFreeMap
+      </a>
+      ·
+      <a href="https://openmaptiles.org/" target="_blank" rel="noreferrer">
+        OpenMapTiles
+      </a>
+      ·
+      <a
+        href="https://www.openstreetmap.org/copyright"
+        target="_blank"
+        rel="noreferrer"
+      >
+        © OpenStreetMap
+      </a>
+    </div>
+  {/if}
+  <canvas id="traffic" bind:this={overlay}></canvas>
+  {#if failed}<p class="warning" role="alert">
+      Fusion could not start. Check WebGL 2 support and reload.
+    </p>{/if}
+</main>
+
+<style>
+  #detail-map {
+    position: absolute;
+    inset: 0;
+    visibility: hidden;
+    pointer-events: none;
+    background: #14253b;
+  }
+  #detail-map:global([data-mode="map"]),
+  #detail-map:global([data-mode="chase"]) {
+    visibility: visible;
+  }
+  #detail-map:not([data-mode="map"], [data-mode="chase"]) ~ .credit {
+    display: none;
+  }
+  .notice,
+  .credit {
+    position: absolute;
+    z-index: 2;
+    background: #091426df;
+    border-radius: 6px;
+    font: 11px var(--mono);
+    padding: 4px 7px;
+  }
+  .notice {
+    left: 50%;
+    top: 36%;
+    transform: translateX(-50%);
+    pointer-events: none;
+  }
+  .credit {
+    right: 12px;
+    bottom: 8px;
+    font: 11px sans-serif;
+  }
+  a {
+    color: #ccdeef;
+  }
+  @media (max-width: 759px), (max-height: 550px) {
+    .credit {
+      right: 10px;
+      bottom: 182px;
+      font-size: 10px;
+    }
+  }
+  @media (max-width: 759px), (max-height: 550px) {
+    :global(body:has(article:not(.collapsed):not([hidden]))) .credit {
+      bottom: 318px;
+    }
+    :global(body:has(article[hidden])) .credit {
+      bottom: 120px;
+    }
+  }
+  @media (max-height: 550px) and (min-width: 560px) {
+    :global(body) .credit,
+    :global(body:has(article:not(.collapsed):not([hidden]))) .credit {
+      bottom: 120px;
+    }
+  }
+</style>

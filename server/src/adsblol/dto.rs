@@ -18,7 +18,7 @@ use serde_json::Value;
 use super::types::{
     AircraftInfo, Altitude, DatabaseFlags, PositionSource, Trace, TracePoint, VerticalRate,
 };
-use crate::core::{
+use crate::domain::{
     AircraftCategory, Callsign, Heading, Icao24, Latitude, Longitude, Meters, MetersPerSecond,
     Position, Squawk,
 };
@@ -199,8 +199,8 @@ fn point(base: f64, row: PointRow, carried: &mut Carried) -> Result<TracePoint, 
     let time = timestamp(base + row.offset)
         .ok_or_else(|| format!("invalid point time {base} + {}", row.offset))?;
     let position = Position {
-        latitude: Latitude::new(row.latitude).map_err(|e| e.to_string())?,
-        longitude: Longitude::new(row.longitude).map_err(|e| e.to_string())?,
+        latitude: Latitude::from_degrees(row.latitude).map_err(|e| e.to_string())?,
+        longitude: Longitude::from_degrees(row.longitude).map_err(|e| e.to_string())?,
     };
 
     let new_leg = row.flags & flag::NEW_LEG != 0;
@@ -336,7 +336,7 @@ mod tests {
     use proptest::prelude::*;
     use serde_json::json;
 
-    const TRACE_FIXTURE: &str = include_str!("fixtures/trace_full.json");
+    const TRACE_FIXTURE: &str = include_str!("../../tests/fixtures/adsblol/trace_full.json");
 
     fn trace(points: &Value) -> Trace {
         let body = json!({ "icao": "ad53ce", "timestamp": 1_797_374_072.968, "trace": points });

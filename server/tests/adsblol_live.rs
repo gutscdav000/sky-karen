@@ -9,7 +9,7 @@
 //! `docs/providers/adsblol.md` assume.
 
 use sky_karen::adsblol::{self, ApiKey, TraceSpan};
-use sky_karen::core::{BoundingBox, Icao24};
+use sky_karen::domain::{BoundingBox, Icao24};
 use sky_karen::opensky::{self, Area, Credentials, StatesQuery};
 
 fn adsblol_client() -> adsblol::Client {

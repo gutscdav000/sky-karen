@@ -4,20 +4,25 @@
 use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
-use sky_karen::core::{BoundingBox, Icao24};
+use sky_karen::domain::{BoundingBox, Icao24};
 use sky_karen::opensky::{Area, At, Bucket, Client, Credentials, Error, StatesQuery};
+use url::Url;
 use wiremock::matchers::{body_string_contains, header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-const STATES: &str = include_str!("../src/opensky/fixtures/states_region.json");
-const TRACK: &str = include_str!("../src/opensky/fixtures/track_live.json");
+const STATES: &str = include_str!("fixtures/opensky/states_region.json");
+const TRACK: &str = include_str!("fixtures/opensky/track_live.json");
 
 fn client(server: &MockServer) -> Client {
     Client::builder(Credentials::new("test-client", "test-secret"))
-        .api_base_url(format!("{}/api", server.uri()))
-        .token_url(format!("{}/token", server.uri()))
+        .api_base_url(server_url(server, "/api"))
+        .token_url(server_url(server, "/token"))
         .build()
         .unwrap()
+}
+
+fn server_url(server: &MockServer, path: &str) -> Url {
+    Url::parse(&format!("{}{path}", server.uri())).unwrap()
 }
 
 fn token(value: &str) -> ResponseTemplate {
@@ -351,6 +356,25 @@ async fn missing_live_track_is_none() {
 }
 
 #[tokio::test]
+async fn states_not_found_is_a_provider_error_not_an_empty_snapshot() {
+    let server = MockServer::start().await;
+    mount_token(&server, "t1", 1).await;
+    Mock::given(path("/api/states/all"))
+        .respond_with(ResponseTemplate::new(404).set_body_string("not here"))
+        .mount(&server)
+        .await;
+
+    let error = client(&server)
+        .states(&StatesQuery::latest(Area::Global))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, Error::Provider { status: 404, ref message } if message == "not here"),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
 async fn malformed_body_is_a_decode_error() {
     let server = MockServer::start().await;
     mount_token(&server, "t1", 1).await;
@@ -380,4 +404,18 @@ async fn server_errors_carry_status_and_body() {
         }
         other => panic!("unexpected error: {other:?}"),
     }
+}
+
+#[test]
+fn non_http_urls_are_rejected_at_build_time() {
+    let build = |url: &str| {
+        Client::builder(Credentials::new("test-client", "test-secret"))
+            .api_base_url(Url::parse(url).unwrap())
+            .build()
+    };
+    assert!(matches!(
+        build("ftp://example.com/api"),
+        Err(Error::Configuration(_))
+    ));
+    assert!(build("https://example.com/api").is_ok());
 }

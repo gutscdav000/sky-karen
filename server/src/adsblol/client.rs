@@ -13,7 +13,7 @@ use super::budget::Budget;
 use super::dto;
 use super::error::{Error, truncate};
 use super::types::{Trace, TraceSpan};
-use crate::core::Icao24;
+use crate::domain::Icao24;
 
 const DEFAULT_API_BASE_URL: &str = "https://api.adsb.lol/";
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -72,7 +72,7 @@ impl Client {
     pub fn builder(api_key: Option<ApiKey>) -> ClientBuilder {
         ClientBuilder {
             api_key,
-            api_base_url: DEFAULT_API_BASE_URL.to_owned(),
+            api_base_url: None,
             timeout: DEFAULT_TIMEOUT,
             daily_request_limit: None,
         }
@@ -190,7 +190,7 @@ fn header_u64(headers: &HeaderMap, name: &str) -> Option<u64> {
 #[derive(Debug)]
 pub struct ClientBuilder {
     api_key: Option<ApiKey>,
-    api_base_url: String,
+    api_base_url: Option<Url>,
     timeout: Duration,
     daily_request_limit: Option<u32>,
 }
@@ -198,8 +198,8 @@ pub struct ClientBuilder {
 impl ClientBuilder {
     /// Overrides the API base URL, for example to point at a test server.
     #[must_use]
-    pub fn api_base_url(mut self, url: impl Into<String>) -> Self {
-        self.api_base_url = url.into();
+    pub fn api_base_url(mut self, url: Url) -> Self {
+        self.api_base_url = Some(url);
         self
     }
 
@@ -221,18 +221,22 @@ impl ClientBuilder {
     /// Builds the client.
     ///
     /// # Errors
-    /// [`Error::Configuration`] for an invalid URL, an API key that cannot be
+    /// [`Error::Configuration`] for a URL that is not http(s), an API key that cannot be
     /// sent as a header, or an HTTP client setup failure.
     pub fn build(self) -> Result<Client, Error> {
         let configuration = |e: &dyn fmt::Display| Error::Configuration(e.to_string());
 
-        // A trailing slash makes `Url::join` append paths instead of replacing
-        // the last segment.
-        let mut base = self.api_base_url;
-        if !base.ends_with('/') {
-            base.push('/');
+        let api_base_url = match self.api_base_url {
+            Some(url) => url,
+            None => Url::parse(DEFAULT_API_BASE_URL).map_err(|e| configuration(&e))?,
+        };
+        if !matches!(api_base_url.scheme(), "http" | "https") {
+            return Err(Error::Configuration(format!(
+                "expected an http or https URL, got scheme {:?}",
+                api_base_url.scheme()
+            )));
         }
-        let api_base_url = Url::parse(&base).map_err(|e| configuration(&e))?;
+        let api_base_url = with_trailing_slash(api_base_url);
 
         let api_key = self
             .api_key
@@ -265,4 +269,14 @@ impl ClientBuilder {
             }),
         })
     }
+}
+
+/// A trailing slash makes `Url::join` append paths instead of replacing the
+/// last segment.
+fn with_trailing_slash(mut url: Url) -> Url {
+    if !url.path().ends_with('/') {
+        let path = format!("{}/", url.path());
+        url.set_path(&path);
+    }
+    url
 }

@@ -7,11 +7,11 @@ use std::time::Duration;
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use sky_karen::adsblol::{ApiKey, Client, Error, TraceSpan};
-use sky_karen::core::Icao24;
+use sky_karen::domain::Icao24;
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-const TRACE: &str = include_str!("../src/adsblol/fixtures/trace_full.json");
+const TRACE: &str = include_str!("fixtures/adsblol/trace_full.json");
 const FULL_PATH: &str = "/1/trace/full/ad53ce";
 
 fn aircraft() -> Icao24 {
@@ -20,7 +20,7 @@ fn aircraft() -> Icao24 {
 
 fn client(server: &MockServer, key: Option<&str>) -> Client {
     Client::builder(key.map(ApiKey::new))
-        .api_base_url(server.uri())
+        .api_base_url(server.uri().parse().unwrap())
         .build()
         .unwrap()
 }
@@ -197,7 +197,7 @@ async fn a_spent_budget_stops_requests_before_sending() {
     let server = MockServer::start().await;
     respond(&server, FULL_PATH, ResponseTemplate::new(404)).await;
     let client = Client::builder(None)
-        .api_base_url(server.uri())
+        .api_base_url(server.uri().parse().unwrap())
         .daily_request_limit(2)
         .build()
         .unwrap();
@@ -235,5 +235,15 @@ fn the_key_never_appears_in_debug_output() {
 #[test]
 fn a_key_that_cannot_be_a_header_is_a_configuration_error() {
     let error = Client::new(Some(ApiKey::new("bad\nkey"))).unwrap_err();
+    assert!(matches!(error, Error::Configuration(_)), "{error:?}");
+}
+
+#[test]
+fn a_base_url_that_is_not_http_is_rejected() {
+    let error = Client::builder(None)
+        .api_base_url("ftp://api.adsb.lol/".parse().unwrap())
+        .build()
+        .unwrap_err();
+
     assert!(matches!(error, Error::Configuration(_)), "{error:?}");
 }

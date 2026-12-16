@@ -1,13 +1,17 @@
 //! sky-karen server entry point.
 //!
 //! Startup is config → setup → serve: the environment is read once into
-//! [`Config`], and [`setup`] builds the dependencies from it. Startup fails
+//! [`Config`], and [`setup()`] builds the dependencies from it. Startup fails
 //! before anything is constructed if required configuration is missing.
 //! The server itself is not implemented yet.
 
+mod config;
+mod setup;
+
 use std::process::ExitCode;
 
-use sky_karen::{Config, setup};
+use config::Config;
+use setup::setup;
 
 fn main() -> ExitCode {
     match run() {
@@ -25,7 +29,11 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let _app = setup(Config::from_env()?)?;
-    tracing::info!("configuration loaded and dependencies built; no server to start yet");
+    let app = setup(Config::from_env()?)?;
+    tracing::info!(
+        opensky = ?app.opensky,
+        adsblol = ?app.adsblol,
+        "configuration loaded and dependencies built; no server to start yet",
+    );
     Ok(())
 }

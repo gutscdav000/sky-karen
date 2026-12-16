@@ -1,0 +1,76 @@
+import { airport } from "./airport.mjs";
+import { mobile } from "./mobile.mjs";
+import { chromium } from "playwright-core";
+import assert from "node:assert/strict";
+import { preview } from "vite";
+const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
+let browser;
+try {
+  browser = await chromium.launch({
+    channel: "chrome",
+    args: ["--enable-unsafe-swiftshader"],
+  });
+  await mobile(browser, server.resolvedUrls.local[0]);
+  const p = await browser.newPage({ reducedMotion: "reduce" });
+  p.setDefaultTimeout(6000);
+  const errors = [];
+  p.on("pageerror", (error) => errors.push(error.message));
+  await p.goto(server.resolvedUrls.local[0]);
+  await p.locator("canvas[data-engine]").waitFor();
+  assert.equal(await p.getByRole("navigation").count(), 0);
+  await p.locator("input[placeholder]").fill("BA178");
+  await p.locator("#results button").first().click();
+  assert.equal(await p.locator("h2").textContent(), "BA178");
+  await p.locator("#speed").click();
+  await p.locator("#play").click();
+  await p.waitForFunction(
+    () => !document.querySelector("time").textContent.startsWith("14:32:00"),
+  );
+  await p.locator("#play").click();
+  await p.locator("#reset").click();
+  assert.match(await p.locator("time").textContent(), /14:32:00/);
+  const tilt = p.getByRole("slider", { name: "Camera tilt" });
+  const chase = p.getByRole("button", { name: "Chase", exact: true });
+  const exit = p.getByRole("button", { name: "Exit chase" });
+  async function chooseStyle(style) {
+    await p.getByTitle("Map style").click();
+    await p.locator("#style-choices").getByText(style, { exact: true }).click();
+  }
+  for (const style of ["Blue Hour", "Altitude", "Orbit"]) {
+    await chooseStyle(style);
+    await tilt.press("End");
+    await p.waitForFunction(
+      () => document.querySelector("output").value === "70°",
+    );
+    const time = await p.locator("time").textContent();
+    await chase.click();
+    assert.equal(await p.getByTitle("Map style").textContent(), style);
+    assert.equal(await tilt.isVisible(), false);
+    await p.keyboard.press("ArrowRight");
+    await p.getByTitle("Zoom in").click();
+    await exit.click();
+    assert.equal(await tilt.inputValue(), "70");
+    assert.equal(await p.getByRole("heading").textContent(), "BA178");
+    assert.equal(await p.locator("time").textContent(), time);
+  }
+  await chase.click();
+  await chooseStyle("Altitude");
+  await p.getByRole("textbox").fill("QF12");
+  await p.getByRole("textbox").press("Enter");
+  assert.equal(await p.getByRole("heading").textContent(), "QF12");
+  assert.ok(await exit.isVisible());
+  await p.getByTitle("Frame route").click();
+  await p.waitForFunction(
+    () => document.querySelector("output").value === "0°",
+  );
+  assert.ok(await chase.isVisible());
+  assert.equal(await p.getByTitle("Map style").textContent(), "Altitude");
+  await airport(p);
+  assert.deepEqual(errors, []);
+  console.log(
+    "Fusion, Chase, styles, mobile layout, pinch, selection and playback passed",
+  );
+} finally {
+  await browser?.close();
+  await server.close();
+}

@@ -2,7 +2,7 @@
 
 use jiff::Timestamp;
 
-use crate::core::{
+use crate::domain::{
     AircraftCategory, Callsign, Heading, Icao24, Meters, MetersPerSecond, Position, Squawk,
 };
 

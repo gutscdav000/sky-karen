@@ -1,7 +1,11 @@
-import test from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
 import { PerspectiveCamera, Raycaster, Sphere, Vector2, Vector3 } from "three";
-import { OrbitCamera, flightPoint, earthPoint } from "../src/orbit.ts";
+import {
+  OrbitCamera,
+  flightPoint,
+  earthPoint,
+} from "../src/rendering/camera/orbit.ts";
 import { flights } from "../src/data.ts";
 
 function setup(w = 1440, h = 900) {
@@ -28,17 +32,14 @@ function setup(w = 1440, h = 900) {
   apply();
   return { camera, orbit, apply, project, ground };
 }
-test("drag follows the grabbed ground point, cursor zoom holds it, and north stays up", () => {
+test("cursor zoom holds a ground point and keeps north up", () => {
   for (const tilt of [0, 40]) {
     const { orbit, apply, project, ground } = setup();
     orbit.tilt(tilt);
     apply();
     const point = ground(850, 450);
-    orbit.drag(100, 18, 850, 450);
-    apply();
-    const target = new Vector2(950, 468);
-    assert.ok(project(point).distanceTo(target) < 0.01);
-    orbit.zoom(1.35, 950, 468);
+    const target = new Vector2(850, 450);
+    orbit.zoom(1.35, 850, 450);
     apply();
     assert.ok(project(point).distanceTo(target) < 0.01);
     const { lon, lat } = orbit.pose;
@@ -102,19 +103,33 @@ test("framing animates along the short longitude arc and yields to manual contro
   );
 });
 
-// Camera unit test. A horizontal swipe has the same direction at every latitude.
-test("Fusion swipes turn consistently at the rim, center and outside the globe", () => {
+test("Fusion swipes rotate independently and slow down at higher zoom", () => {
   const { orbit } = setup(390, 844);
-  const changes = [227, 277, 347, 447, 540].map((y) => {
-    orbit.overview(flights[0]);
-    const { lon, lat } = orbit.pose;
-    orbit.drag(35, 0, 195, y, true);
-    assert.equal(orbit.pose.lat, lat);
-    return orbit.pose.lon - lon;
-  });
-  assert.ok(changes.every((d) => d < 0 && d === changes[0]));
-  const before = orbit.pose.lon;
+  orbit.overview(flights[0]);
+  const { lon, lat } = orbit.pose;
+  orbit.drag(35, 0);
+  assert.equal(orbit.pose.lat, lat);
+  const delta = orbit.pose.lon - lon;
+  assert.ok(delta < 0);
+  orbit.drag(0, 20);
+  assert.equal(orbit.pose.lon, lon + delta);
+  assert.ok(orbit.pose.lat > lat);
   orbit.zoom(2);
-  orbit.drag(35, 0, 195, 347, true);
-  assert.ok(Math.abs(orbit.pose.lon - before) < Math.abs(changes[0]));
+  const before = orbit.pose.lon;
+  orbit.drag(35, 0);
+  assert.ok(Math.abs(orbit.pose.lon - before) < Math.abs(delta));
+});
+
+test("airport zoom keeps the TPA center and returns to the globe on framing", () => {
+  const { orbit } = setup(390, 844);
+  orbit.focus([-82.5332475, 27.9754694]);
+  const initial = orbit.localView(390, 844);
+  assert.ok(initial.zoom > 11 && initial.zoom < 14);
+  assert.ok(Math.abs(initial.center[0] + 82.5332475) < 1e-8);
+  orbit.zoom(2);
+  assert.ok(Math.abs(orbit.localView(390, 844).zoom - initial.zoom - 1) < 1e-8);
+  orbit.drag(25, 10);
+  assert.ok(orbit.localView(390, 844).center[0] < initial.center[0]);
+  orbit.frame(flights[0], false);
+  assert.equal(orbit.local, false);
 });
