@@ -1,5 +1,5 @@
 import { MathUtils, PerspectiveCamera, Ray, Sphere, Vector3 } from "three";
-import { altitude, type Flight, type Point } from "./data.ts";
+import { altitude, type Flight, type Point } from "../../domain/flight.ts";
 
 const rad = Math.PI / 180;
 const globe = new Sphere(new Vector3(), 1);

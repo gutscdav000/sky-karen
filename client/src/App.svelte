@@ -1,0 +1,74 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import { Explorer } from "./state/explorer.svelte";
+  import MapViewport from "./rendering/MapViewport.svelte";
+  import FlightCard from "./features/flight-details/FlightCard.svelte";
+  import FlightSearch from "./features/flight-search/FlightSearch.svelte";
+  import CameraControls from "./features/map-controls/CameraControls.svelte";
+  import StylePicker from "./features/map-controls/StylePicker.svelte";
+  import PlaybackBar from "./features/playback/PlaybackBar.svelte";
+  const app = new Explorer();
+  let search = $state<HTMLInputElement>();
+  let searchPanel = $state<HTMLDivElement>();
+  let controls = $state<HTMLDivElement>();
+  onMount(() => {
+    const media = matchMedia("(max-width:759px), (max-height:550px)");
+    const change = () => {
+      app.collapsed = app.compact = media.matches;
+    };
+    media.addEventListener("change", change);
+    return () => media.removeEventListener("change", change);
+  });
+  $effect(() => {
+    document.body.dataset.style = app.style;
+    app.scene?.setStyle(app.style);
+  });
+  function key(e: KeyboardEvent) {
+    if (
+      e.target instanceof HTMLInputElement ||
+      e.ctrlKey ||
+      e.metaKey ||
+      e.altKey
+    )
+      return;
+    const actions: Record<string, () => void> = {
+      "/": () => search?.focus(),
+      Escape: () => {
+        if (app.chasing) app.chase(false);
+      },
+      ArrowLeft: () => app.scene?.rotate(24, 0),
+      ArrowRight: () => app.scene?.rotate(-24, 0),
+      ArrowUp: () => app.scene?.rotate(0, 24),
+      ArrowDown: () => app.scene?.rotate(0, -24),
+      "+": () => app.scene?.zoom(1.2),
+      "=": () => app.scene?.zoom(1.2),
+      "-": () => app.scene?.zoom(1 / 1.2),
+    };
+    if (e.key === " " && e.target === document.body) {
+      e.preventDefault();
+      app.playing = !app.playing;
+    }
+    if (Object.hasOwn(actions, e.key)) {
+      e.preventDefault();
+      actions[e.key]();
+    }
+  }
+</script>
+
+<svelte:window onkeydown={key} />
+<MapViewport {app} {searchPanel} {controls} />
+<header>
+  <strong>
+    <svg viewBox="0 0 40 36">
+      <path d="M1 14 39 1 16 34 15 21 32 7 11 18Z" />
+    </svg>SkyKaren
+  </strong>
+  <aside><i></i>Simulation</aside>
+</header>
+<section>
+  <FlightSearch {app} bind:search bind:searchPanel />
+  <FlightCard {app} />
+</section>
+<CameraControls {app} bind:controls />
+<StylePicker {app} />
+<PlaybackBar {app} />

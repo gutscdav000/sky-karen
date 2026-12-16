@@ -8,14 +8,13 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:browser": "npm run build && node tests/e2e/browser.mjs",
-    "check": "tsc --noEmit"
+    "check": "svelte-check --tsconfig ./tsconfig.json"
   },
   "dependencies": {
     "@fontsource-variable/manrope": "^5.3.2",
     "@fontsource/ibm-plex-mono": "^5.3.2",
     "@lucide/svelte": "^1.93.0",
     "d3-geo": "^3.1.2",
-    "lucide": "^1.92.0",
     "svelte": "^5.61.1",
     "three": "^0.187.0",
     "topojson-client": "^3.1.0",

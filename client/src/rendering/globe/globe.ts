@@ -7,10 +7,10 @@ import {
   type PerspectiveCamera,
 } from "three";
 import { drawGeography, pixels } from "./map.ts";
-import { altitude, flights, progress, type Flight } from "./data.ts";
-import { earthPoint, flightPoint } from "./orbit.ts";
+import { altitude, flights, progress, type Flight } from "../../data.ts";
+import { earthPoint, flightPoint } from "../camera/orbit.ts";
 
-import type { Style } from "./styles.ts";
+import type { Style } from "../themes/styles.ts";
 const surfaces = new Map<Style, MeshBasicMaterial>();
 // Bake the same borders and lighting as the two canvas views onto a sphere.
 export function globeMaterial(style: "blue-hour" | "altitude") {
@@ -53,9 +53,13 @@ export function globeMaterial(style: "blue-hour" | "altitude") {
   return material;
 }
 
-const ctx = document
-  .querySelector<HTMLCanvasElement>("#traffic")!
-  .getContext("2d")!;
+export function disposeSurfaces() {
+  for (const mat of surfaces.values()) {
+    mat.map?.dispose();
+    mat.dispose();
+  }
+  surfaces.clear();
+}
 function project(v: Vector3, camera: PerspectiveCamera) {
   const delta = v.clone().sub(camera.position);
   const nearest = camera.position
@@ -73,6 +77,7 @@ function project(v: Vector3, camera: PerspectiveCamera) {
   };
 }
 export function annotate(
+  ctx: CanvasRenderingContext2D,
   camera: PerspectiveCamera,
   style: Style,
   f: Flight,

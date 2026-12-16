@@ -1,7 +1,11 @@
-import {test} from "vitest";
+import { test } from "vitest";
 import assert from "node:assert/strict";
 import { PerspectiveCamera, Raycaster, Sphere, Vector2, Vector3 } from "three";
-import { OrbitCamera, flightPoint, earthPoint } from "../src/orbit.ts";
+import {
+  OrbitCamera,
+  flightPoint,
+  earthPoint,
+} from "../src/rendering/camera/orbit.ts";
 import { flights } from "../src/data.ts";
 
 function setup(w = 1440, h = 900) {
