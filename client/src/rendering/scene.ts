@@ -1,6 +1,6 @@
 import type { createLocal, Status } from "./basemap/local.ts";
 import * as T from "three";
-import { flights, progress, type Flight } from "../data.ts";
+import { altitude, flights, progress, type Flight } from "../data.ts";
 import { earthPoint, flightPoint, OrbitCamera } from "./camera/orbit.ts";
 import {
   disposeSurfaces,
@@ -109,7 +109,7 @@ export function createScene(
     chase = false,
     azimuth = 0,
     pitch = 0,
-    distance = 0;
+    zoomScale = 1;
   function setStyle(next: Style) {
     style = next;
     // Drop the previous map overlay before the first frame of the new style.
@@ -122,6 +122,7 @@ export function createScene(
     const palette = palettes[style];
     routePaint.color.set(palette.route);
     ribPaint.color.set(palette.ribs);
+    chasePaint.color.set(palette.route);
     for (const m of markers) m.material.color.set(palette.marker);
     trim.color.set(palette.trim);
     sun.color.set(palette.sun);
@@ -155,8 +156,9 @@ export function createScene(
     chase = close;
     overlay.hidden = chase;
     azimuth = 0.55;
-    pitch = 0.34;
-    distance = 0.19;
+    pitch = 0;
+    zoomScale = 1;
+    camera.near = close ? 0.000004 : 0.001;
 
     current = undefined;
     layoutCamera();
@@ -177,12 +179,16 @@ export function createScene(
       const bounds = getBounds();
       return orbit.resize(camera, innerWidth, innerHeight, bounds);
     }
-    camera.aspect = innerWidth / innerHeight;
+    const bounds = getBounds();
+    const offsetX = bounds
+      ? (innerWidth - bounds.left - bounds.right) / 2
+      : -innerWidth * 0.09;
+    const offsetY = bounds ? (innerHeight - bounds.top - bounds.bottom) / 2 : 0;
     camera.setViewOffset(
       innerWidth,
       innerHeight,
-      innerWidth < 760 ? 0 : -innerWidth * 0.09,
-      innerWidth < 760 ? innerHeight * 0.1 : 0,
+      offsetX,
+      offsetY,
       innerWidth,
       innerHeight,
     );
@@ -190,29 +196,37 @@ export function createScene(
   function rotate(dx: number, dy: number) {
     if (!chase) return orbit.drag(dx, dy);
     azimuth += dx * 0.009;
-    pitch = T.MathUtils.clamp(pitch + dy * 0.008, 0.025, 1.55);
+    pitch = T.MathUtils.clamp(pitch + dy * 0.008, -0.5, 1.4);
   }
   function zoom(factor: number, x?: number, y?: number) {
     if (!chase) return orbit.zoom(factor, x, y);
-    distance = T.MathUtils.clamp(distance / factor, 0.07, 2);
+    zoomScale = T.MathUtils.clamp(zoomScale / factor, 0.45, 8);
   }
   function location(f: Flight, p: number) {
-    return flightPoint(f, p, chase ? 12 : 60);
+    return flightPoint(f, p, chase ? 1 : 60);
   }
   function rebuild(f: Flight) {
     for (const m of route.children) (m as T.Mesh).geometry.dispose();
     route.clear();
     const points = Array.from({ length: 201 }, (_, i) => location(f, i / 200));
-    const line = new T.Mesh(
-      new T.TubeGeometry(
-        new T.CatmullRomCurve3(points),
-        300,
-        chase ? 0.00032 : 0.003,
-        6,
-      ),
-      routePaint,
-    );
-    route.add(line);
+    if (chase) {
+      const geometry = new T.BufferGeometry().setFromPoints(points);
+      geometry.setAttribute(
+        "routeFraction",
+        new T.Float32BufferAttribute(
+          points.map((_, i) => i / (points.length - 1)),
+          1,
+        ),
+      );
+      route.add(new T.Line(geometry, chasePaint));
+    } else {
+      route.add(
+        new T.Mesh(
+          new T.TubeGeometry(new T.CatmullRomCurve3(points), 300, 0.003, 6),
+          routePaint,
+        ),
+      );
+    }
     const ribs = points.flatMap((v, i) =>
       i % 5 ? [] : [v, v.clone().normalize()],
     );
@@ -222,20 +236,26 @@ export function createScene(
     current = f;
   }
   const routePaint = new T.MeshBasicMaterial({ color: 0x45faff }),
+    chasePaint = new T.LineBasicMaterial({ color: 0x45faff }),
     ribPaint = new T.LineBasicMaterial({
       color: 0x86edff,
       transparent: true,
       opacity: 0.54,
     });
-  // Tube UV.x tracks distance along the route. Dash only its remaining portion.
+  // Dash only the remaining portion of the selected route.
   const routeProgress = { value: 1 };
-  routePaint.onBeforeCompile = (shader) => {
+  function dashRoute(
+    shader: Parameters<typeof routePaint.onBeforeCompile>[0],
+    fraction: string,
+    attributes = "",
+  ) {
     shader.uniforms.progress = routeProgress;
     shader.vertexShader =
+      attributes +
       "varying float along;\n" +
       shader.vertexShader.replace(
         "#include <begin_vertex>",
-        "#include <begin_vertex>\nalong=uv.x;",
+        `#include <begin_vertex>\nalong=${fraction};`,
       );
     shader.fragmentShader =
       "varying float along;uniform float progress;\n" +
@@ -243,10 +263,14 @@ export function createScene(
         "void main() {",
         "void main() { if(along>progress && fract(along*32.)>.52)discard;",
       );
-  };
+  }
+  routePaint.onBeforeCompile = (shader) => dashRoute(shader, "uv.x");
+  chasePaint.onBeforeCompile = (shader) =>
+    dashRoute(shader, "routeFraction", "attribute float routeFraction;\n");
   const ray = new T.Raycaster();
   function hit(x: number, y: number) {
-    if (!chase && orbit.local) return local?.hit(x, y);
+    if (chase) return;
+    if (orbit.local) return local?.hit(x, y);
     ray.setFromCamera(
       new T.Vector2((x / innerWidth) * 2 - 1, 1 - (y / innerHeight) * 2),
       camera,
@@ -261,8 +285,8 @@ export function createScene(
     const tilt = chase ? 0 : orbit.apply(camera);
     const detailed = !chase && orbit.local;
     renderer.domElement.style.display = detailed ? "none" : "block";
-    container.style.visibility = detailed ? "visible" : "hidden";
     if (detailed) {
+      container.dataset.mode = "map";
       requestLocal();
       if (local) local.draw(context, t, f, style, glyph);
       else context.clearRect(0, 0, innerWidth, innerHeight);
@@ -270,42 +294,95 @@ export function createScene(
     }
     if (current !== f) rebuild(f);
     const p = progress(f, t),
+      point = f.path(p),
       pos = location(f, p),
       up = pos.clone().normalize();
-    const front = earthPoint(f.path(p + 0.001))
-      .sub(up)
-      .normalize();
+    // Use the same horizontal heading for the aircraft and the follow camera.
+    const front = earthPoint(f.path(Math.min(1, p + 0.0001))).sub(
+      earthPoint(f.path(Math.max(0, p - 0.0001))),
+    );
+    front.addScaledVector(up, -front.dot(up)).normalize();
     const side = up.clone().cross(front).normalize();
     model.quaternion.setFromRotationMatrix(
       new T.Matrix4().makeBasis(side, up, side.clone().cross(up)),
     );
     model.position.copy(pos);
 
+    let chaseGround = false;
     if (chase) {
+      // In globe units, the baseline is about 1 km at the runway.
+      const baseline = 0.00016 + 1.35 * (pos.length() - 1);
+      const distance = baseline * zoomScale;
+      const height = altitude(f, p);
+      const nearGround = height <= 5000 && Math.abs(point[1]) < 80;
+      const angle = T.MathUtils.clamp(
+        pitch +
+          T.MathUtils.lerp(
+            0.65,
+            0.19,
+            T.MathUtils.smoothstep(height, 3000, 10000),
+          ),
+        nearGround ? T.MathUtils.degToRad(20) : 0.025,
+        1.55,
+      );
       const horizontal = front
         .clone()
         .multiplyScalar(-Math.cos(azimuth))
         .addScaledVector(side, Math.sin(azimuth));
       camera.position
         .copy(pos)
-        .addScaledVector(up, distance * Math.sin(pitch))
-        .addScaledVector(horizontal, distance * Math.cos(pitch));
+        .addScaledVector(up, distance * Math.sin(angle))
+        .addScaledVector(horizontal, distance * Math.cos(angle));
       camera.up
         .copy(up)
-        .multiplyScalar(Math.cos(pitch))
-        .addScaledVector(horizontal, -Math.sin(pitch));
+        .multiplyScalar(Math.cos(angle))
+        .addScaledVector(horizontal, -Math.sin(angle));
       camera.lookAt(pos);
       sun.position.copy(up).addScaledVector(side, 1.2);
+      model.scale.setScalar(baseline * 0.07);
+
+      if (nearGround) {
+        requestLocal();
+        const longitude = T.MathUtils.degToRad(point[0]);
+        const east = new T.Vector3(
+          -Math.sin(longitude),
+          0,
+          -Math.cos(longitude),
+        );
+        const north = up.clone().cross(east);
+        const bearing = T.MathUtils.radToDeg(
+          Math.atan2(-horizontal.dot(east), -horizontal.dot(north)),
+        );
+        const view = camera.view!;
+        chaseGround =
+          local?.drawChase(
+            {
+              center: point,
+              elevation: height * 0.3048,
+              distance,
+              pitch: 90 - T.MathUtils.radToDeg(angle),
+              bearing,
+              offsetX: view.offsetX,
+              offsetY: view.offsetY,
+            },
+            style,
+          ) ?? false;
+      }
     } else {
       sun.position
         .copy(camera.position)
         .normalize()
         .addScaledVector(camera.up, 0.7);
     }
-    // Bound the model size as the camera approaches short routes.
-    model.scale.setScalar(
-      chase ? 0.018 : Math.min(0.052, camera.position.distanceTo(pos) * 0.033),
-    );
+    if (!chase) {
+      // Bound the model size as the camera approaches short routes.
+      model.scale.setScalar(
+        Math.min(0.052, camera.position.distanceTo(pos) * 0.033),
+      );
+    }
+    container.dataset.mode = chaseGround ? "chase" : "hidden";
+    earth.visible = atmosphere.visible = !chaseGround;
+    route.children[1].visible = !chase || style === "altitude";
     camera.updateMatrixWorld();
     markers.forEach((m, i) => {
       const other = flights[i],

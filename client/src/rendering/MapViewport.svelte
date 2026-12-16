@@ -91,6 +91,8 @@
           ? "Loading map…"
           : "Map unavailable. Reset camera to return to the globe."}
       </p>{/if}
+  {/if}
+  {#if app.local || app.chasing}
     <div class="credit">
       <a href="https://openfreemap.org/" target="_blank" rel="noreferrer">
         OpenFreeMap
@@ -122,6 +124,13 @@
     visibility: hidden;
     pointer-events: none;
     background: #14253b;
+  }
+  #detail-map:global([data-mode="map"]),
+  #detail-map:global([data-mode="chase"]) {
+    visibility: visible;
+  }
+  #detail-map:not([data-mode="map"], [data-mode="chase"]) ~ .credit {
+    display: none;
   }
   .notice,
   .credit {

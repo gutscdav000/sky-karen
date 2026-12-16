@@ -57,17 +57,24 @@ export function createLocal(
     ...view(),
   });
   map.setVerticalFieldOfView(42);
-  let loaded = false,
+  let available = false,
+    loaded = false,
     theme: Style | undefined,
     lastView = "";
   map.on("load", () => {
     loaded = true;
+    available = true;
     report("ready");
   });
-  map.on("error", () => report("unavailable"));
+  map.on("error", () => {
+    available = false;
+    report("unavailable");
+  });
   map.on("sourcedata", (event) => {
-    if (loaded && event.sourceId === "openmaptiles" && event.isSourceLoaded)
+    if (loaded && event.sourceId === "openmaptiles" && event.isSourceLoaded) {
+      available = true;
       report("ready");
+    }
   });
   function paint(style: Style) {
     const colors = themes[style];
@@ -108,6 +115,49 @@ export function createLocal(
   }
   let route: Point[] = [],
     current: Flight | undefined;
+  function show(camera: Parameters<typeof map.jumpTo>[0], style: Style) {
+    const key = JSON.stringify(camera);
+    if (key !== lastView) {
+      map.jumpTo(camera);
+      lastView = key;
+    }
+    if (loaded && theme !== style) paint(style);
+  }
+  function drawChase(
+    view: {
+      center: Point;
+      elevation: number;
+      distance: number;
+      pitch: number;
+      bearing: number;
+      offsetX: number;
+      offsetY: number;
+    },
+    style: Style,
+  ) {
+    const focal = innerHeight / (2 * Math.tan((42 * Math.PI) / 360));
+    const latitude = (view.center[1] * Math.PI) / 180;
+    show(
+      {
+        center: view.center,
+        elevation: view.elevation,
+        pitch: view.pitch,
+        bearing: view.bearing,
+        // Match the Three.js camera distance and its off-center projection.
+        zoom: Math.log2(
+          (2 * Math.PI * Math.cos(latitude) * focal) / (512 * view.distance),
+        ),
+        padding: {
+          left: Math.max(0, -2 * view.offsetX),
+          right: Math.max(0, 2 * view.offsetX),
+          top: Math.max(0, -2 * view.offsetY),
+          bottom: Math.max(0, 2 * view.offsetY),
+        },
+      },
+      style,
+    );
+    return available;
+  }
   function draw(
     ctx: CanvasRenderingContext2D,
     time: number,
@@ -115,13 +165,8 @@ export function createLocal(
     style: Style,
     glyph: HTMLCanvasElement,
   ) {
-    const camera = view(),
-      key = JSON.stringify(camera);
-    if (key !== lastView) {
-      map.jumpTo(camera);
-      lastView = key;
-    }
-    if (loaded && theme !== style) paint(style);
+    const camera = view();
+    show({ ...camera, bearing: 0, elevation: 0 }, style);
     const { accent } = themes[style];
     ctx.save();
     ctx.clearRect(0, 0, innerWidth, innerHeight);
@@ -177,5 +222,5 @@ export function createLocal(
     }
     ctx.restore();
   }
-  return { draw, hit, dispose: () => map.remove() };
+  return { draw, drawChase, hit, dispose: () => map.remove() };
 }
