@@ -16,12 +16,8 @@ body {
   --pad: 28px;
   --mono: "IBM Plex Mono", monospace;
 }
-body[data-page="altitude"] {
-  --accent: #ffd096;
-}
 button,
-input,
-a {
+input {
   font: inherit;
   color: inherit;
   border: 0;
@@ -29,19 +25,16 @@ a {
   text-decoration: none;
 }
 button,
-a,
 aside,
 strong,
 .identity,
 label,
 .route,
-.model,
-#hint {
+.model {
   display: flex;
   align-items: center;
 }
-button,
-a {
+button {
   cursor: pointer;
   justify-content: center;
 }
@@ -51,13 +44,11 @@ button {
   height: 36px;
   border-radius: 9px;
 }
-button:hover,
-a:hover {
+button:hover {
   color: var(--accent);
   background: #83a9ca1f;
 }
-button:focus-visible,
-a:focus-visible {
+button:focus-visible {
   outline: 2px solid var(--accent);
 }
 #map,
@@ -75,49 +66,18 @@ canvas {
 #map:active {
   cursor: grabbing !important;
 }
-#map canvas:nth-child(3),
-#hint,
-.warning {
-  display: none;
-}
-body:is([data-page="orbit"], [data-page="chase"], [data-page="fusion"]) #map {
+#map {
   background:
     radial-gradient(ellipse at 60% 55%, #133970, transparent 62%),
     radial-gradient(#739ac180 0.65px, transparent 1px) 0 0/63px 81px;
 }
-body:is([data-page="orbit"], [data-page="chase"], [data-page="fusion"])
-  #map
-  canvas {
-  display: none;
-}
-body:is([data-page="orbit"], [data-page="chase"], [data-page="fusion"])
-  #map
-  canvas:nth-child(3),
-body:is([data-page="orbit"], [data-page="chase"], [data-page="fusion"])
-  .warning {
-  display: block;
-}
-body[data-page="chase"] #hint {
-  display: flex;
-}
-#hint,
 .warning {
   position: fixed;
-  bottom: 110px;
-  left: 59%;
-  transform: translateX(-50%);
-  white-space: nowrap;
+  inset: 40% 10% auto;
   background: var(--bg);
-  padding: 8px 14px;
-  border-radius: 20px;
-  font-size: 12px;
-  gap: 8px;
-}
-.warning {
-  bottom: 50%;
-}
-[data-page="chase"] #hint span:after {
-  content: "· Height ×12";
+  padding: 12px;
+  border-radius: 16px;
+  text-align: center;
 }
 header,
 .panel,
@@ -150,35 +110,6 @@ header strong {
 header strong svg {
   width: 33px;
   fill: var(--accent);
-}
-nav {
-  display: flex;
-  align-self: stretch;
-  overflow: auto;
-  scrollbar-width: none;
-  gap: clamp(0px, 0.55vw, 12px);
-}
-a {
-  gap: 7px;
-  white-space: nowrap;
-  padding: 0 10px;
-  font-size: 13px;
-  font-weight: 650;
-  color: var(--muted);
-  position: relative;
-}
-a[aria-current] {
-  color: var(--accent);
-}
-a[aria-current]:after {
-  content: "";
-  height: 2px;
-  position: absolute;
-  bottom: 0;
-  left: 6px;
-  right: 6px;
-  background: currentColor;
-  box-shadow: 0 -3px 14px currentColor;
 }
 aside {
   gap: 9px;
@@ -438,42 +369,20 @@ input[type="range"]::-webkit-slider-thumb {
   height: 12px;
   box-shadow: 0 0 0 5px #61caff21;
 }
-@media (max-width: 1250px) {
-  a {
-    padding: 0 7px;
-  }
-  nav {
-    gap: 0;
-  }
-  a svg {
-    display: none;
-  }
-}
 @media (max-width: 970px) {
   body {
     --pad: 16px;
   }
   header {
-    height: 105px;
+    height: 62px;
     align-items: start;
     padding-top: 13px;
   }
   aside {
     margin-top: 7px;
   }
-  nav {
-    position: absolute;
-    bottom: 0;
-    left: 0;
-    width: 100%;
-    height: 52px;
-    justify-content: space-around;
-  }
-  a {
-    padding: 0 12px;
-  }
   section {
-    top: 120px;
+    top: 78px;
     width: 260px;
   }
   article {
@@ -529,14 +438,6 @@ input[type="range"]::-webkit-slider-thumb {
     width: 40px;
     font-size: 11px;
   }
-  #hint {
-    left: 50%;
-    font-size: 10px;
-    padding: 6px;
-  }
-  #hint svg {
-    display: none;
-  }
 }
 @media (max-height: 690px) {
   .model {
@@ -546,29 +447,13 @@ input[type="range"]::-webkit-slider-thumb {
     margin: 8px 0;
     padding-top: 6px;
   }
-  #hint {
-    bottom: 86px;
-  }
-}
-@media (max-height: 550px) {
-  #hint {
-    display: none !important;
-  }
-}
-body:not([data-page="orbit"], [data-page="chase"], [data-page="fusion"])
-  #map
-  canvas[data-engine] {
-  display: none !important;
 }
 #orbit-controls {
-  display: none;
-}
-body:is([data-page="orbit"], [data-page="fusion"]) #orbit-controls {
   display: flex;
   align-items: center;
   gap: 10px;
   bottom: 110px;
-  left: 59%;
+  left: 50%;
   transform: translateX(-50%);
   padding: 5px 15px 5px 7px;
   font-size: 13px;
@@ -620,18 +505,18 @@ body:is([data-page="orbit"], [data-page="fusion"]) #orbit-controls {
 #style-picker {
   display: none;
 }
-body[data-page="fusion"] #map {
+body #map {
   isolation: isolate;
 }
-body[data-page="fusion"] #map #traffic {
+body #map #traffic:not([hidden]) {
   display: block;
   z-index: 1;
   pointer-events: none;
 }
-body[data-page="fusion"][data-style="altitude"] {
+body[data-style="altitude"] {
   --accent: #ffc16a;
 }
-body[data-page="fusion"] #style-picker {
+body #style-picker {
   display: block;
   top: 102px;
   right: var(--pad);
@@ -693,8 +578,8 @@ body[data-page="fusion"] #style-picker {
   min-width: 150px;
 }
 @media (max-width: 970px) {
-  body[data-page="fusion"] #style-picker {
-    top: 120px;
+  body #style-picker {
+    top: 78px;
   }
 }
 @media (max-width: 759px) {
@@ -707,12 +592,12 @@ body[data-page="fusion"] #style-picker {
   #style-toggle {
     min-width: 123px;
   }
-  body[data-page="fusion"] label {
+  body label {
     padding: 0 8px;
     gap: 5px;
   }
 }
-body[data-page="fusion"][data-style="blue-hour"] #map {
+body[data-style="blue-hour"] #map {
   background:
     var(--stars, none),
     radial-gradient(ellipse at 59% 48%, #0a2751, transparent 55%), #030914;
@@ -727,8 +612,7 @@ body {
   height: 100dvh;
   position: relative;
 }
-button,
-nav a {
+button {
   touch-action: manipulation;
 }
 .summary {
@@ -739,7 +623,7 @@ nav a {
     --pad: 10px;
   }
   header {
-    height: 88px;
+    height: 48px;
     padding: 7px 12px 0;
     align-items: start;
   }
@@ -752,26 +636,8 @@ nav a {
   aside {
     margin-top: 4px;
   }
-  header nav {
-    position: absolute;
-    bottom: 0;
-    left: 0;
-    width: 100%;
-    height: 46px;
-    display: grid;
-    grid-template-columns: 1.24fr 1.1fr repeat(3, 1fr);
-    overflow: visible;
-  }
-  header nav a,
-  body[data-page="fusion"] header nav a {
-    padding: 0;
-    font-size: clamp(11px, 3.3vw, 14px);
-  }
-  header nav a svg {
-    display: none;
-  }
   section {
-    top: 96px;
+    top: 56px;
     width: calc(100% - 20px);
   }
   .search {
@@ -791,12 +657,12 @@ nav a {
   #results button {
     height: 44px;
   }
-  body[data-page="fusion"] #style-picker {
-    top: 96px;
+  body #style-picker {
+    top: 56px;
     right: 64px;
     padding: 1px;
   }
-  body[data-page="fusion"] .search {
+  body .search {
     width: calc(100% - 190px);
   }
   #style-picker button {
@@ -806,7 +672,7 @@ nav a {
     min-width: 123px;
   }
   #tools {
-    top: 96px;
+    top: 56px;
     right: 10px;
     bottom: auto;
     padding: 0;
@@ -869,7 +735,7 @@ nav a {
   .collapsed .badge svg {
     width: 18px;
   }
-  body:is([data-page="orbit"], [data-page="fusion"]) #orbit-controls {
+  #orbit-controls {
     left: 50%;
     bottom: 130px;
     width: min(360px, calc(100% - 20px));
@@ -895,15 +761,10 @@ nav a {
     font-size: 10px;
     padding-left: 4px;
   }
-  #hint {
-    bottom: 130px;
-    left: 50%;
-    font-size: 10px;
-  }
-  body:has(article:not(.collapsed):not([hidden])) :is(#orbit-controls, #hint) {
+  body:has(article:not(.collapsed):not([hidden])) #orbit-controls {
     bottom: 266px;
   }
-  body:has(article[hidden]) :is(#orbit-controls, #hint) {
+  body:has(article[hidden]) #orbit-controls {
     bottom: 68px;
   }
   section:focus-within {
@@ -921,7 +782,7 @@ nav a {
   #style-toggle {
     min-width: 104px;
   }
-  body[data-page="fusion"] .search {
+  body .search {
     width: calc(100% - 174px);
   }
   #speed {
@@ -937,15 +798,6 @@ nav a {
     padding: 0 var(--pad);
     align-items: center;
   }
-  header nav {
-    position: static;
-    width: min(68%, 500px);
-    height: 100%;
-  }
-  header nav a,
-  body[data-page="fusion"] header nav a {
-    font-size: 12px;
-  }
   aside {
     display: none;
   }
@@ -954,10 +806,10 @@ nav a {
     width: 192px;
   }
   .search,
-  body[data-page="fusion"] .search {
+  body .search {
     width: 100%;
   }
-  body[data-page="fusion"] #style-picker {
+  body #style-picker {
     top: 58px;
     right: 64px;
   }
@@ -1006,17 +858,77 @@ nav a {
   #orbit-controls #frame-route svg {
     display: none;
   }
-  body:has(article) :is(#orbit-controls, #hint),
-  body:is([data-page="orbit"], [data-page="fusion"]) #orbit-controls,
-  #hint {
-    top: auto;
+
+  #orbit-controls {
     bottom: 68px;
     left: 50%;
-    width: min(360px, calc(100% - 24px));
   }
 }
 @media (max-height: 550px) and (min-width: 560px) {
-  body:has(article:not(.collapsed):not([hidden])) :is(#orbit-controls, #hint) {
+  body:has(article:not(.collapsed):not([hidden])) #orbit-controls {
     bottom: 68px;
+  }
+}
+
+#chase {
+  width: auto;
+  gap: 6px;
+  padding: 0 13px;
+  background: var(--accent);
+  color: #061320;
+  font-weight: 750;
+}
+#chase:hover {
+  filter: brightness(1.12);
+}
+#orbit-controls.chasing :is(#north, #tilt, output, span) {
+  display: none;
+}
+#orbit-controls.chasing {
+  width: auto;
+  gap: 12px;
+}
+body[data-style="altitude"] #map {
+  background: radial-gradient(ellipse at 50% 65%, #204458, #061423 72%);
+}
+body[data-style="orbit"] {
+  --accent: #ffdf9b;
+}
+@media (max-width: 759px), (max-height: 550px) {
+  #orbit-controls {
+    width: min(420px, calc(100% - 20px));
+  }
+  #orbit-controls #chase {
+    font-size: 12px;
+    padding: 0 9px;
+    gap: 4px;
+  }
+  #orbit-controls #tilt {
+    min-width: 36px;
+  }
+  #orbit-controls #frame-route svg,
+  #orbit-controls > span {
+    display: none;
+  }
+  #orbit-controls:not(.chasing) small {
+    font-size: 0;
+    padding: 0;
+    border: 0;
+  }
+  #orbit-controls:not(.chasing) small:after {
+    content: "×60";
+    font: 10px var(--mono);
+  }
+  #orbit-controls.chasing {
+    width: auto;
+    gap: 8px;
+  }
+}
+@media (max-width: 365px) {
+  #chase svg {
+    display: none;
+  }
+  #orbit-controls #chase {
+    padding: 0 6px;
   }
 }

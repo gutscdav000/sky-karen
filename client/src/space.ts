@@ -1,24 +1,24 @@
 import * as T from "three";
 import { flights, progress, type Flight } from "./data.ts";
 import { earthPoint, flightPoint, OrbitCamera } from "./orbit.ts";
-export const orbit = new OrbitCamera();
 import { annotate, globeMaterial, starfield } from "./globe.ts";
 import type { Style } from "./styles.ts";
-let style: Style | undefined;
+export const orbit = new OrbitCamera();
+let style: Style = "blue-hour";
 let stars: string | undefined;
 
 const scene = new T.Scene(),
   camera = new T.PerspectiveCamera(42, 1, 0.001, 100);
 const renderer = new T.WebGLRenderer({ antialias: true, alpha: true });
 document.querySelector("#map")!.append(renderer.domElement);
+const overlay = document.querySelector<HTMLCanvasElement>("#traffic")!;
 const loader = new T.TextureLoader();
 function surface(url: string) {
   const map = loader.load(url);
   map.colorSpace = T.SRGBColorSpace;
   return new T.MeshPhongMaterial({ map, shininess: 5, specular: 0x223344 });
 }
-const night = surface("/night.jpg"),
-  day = surface("/day.jpg");
+const night = surface("/night.jpg");
 const earth = new T.Mesh<T.SphereGeometry, T.Material>(
   new T.SphereGeometry(1, 192, 128),
   night,
@@ -40,10 +40,10 @@ const atmosphere = new T.Mesh(
 );
 scene.add(atmosphere);
 // Local aircraft axes are +Z forward and +Y up.
+const trim = new T.MeshStandardMaterial();
 function aircraft() {
   const plane = new T.Group();
-  const paint = new T.MeshStandardMaterial({ color: 0xf5fbff }),
-    blue = new T.MeshStandardMaterial({ color: 0x1286dd });
+  const paint = new T.MeshStandardMaterial({ color: 0xf5fbff });
   function pod(
     x: number,
     y: number,
@@ -59,7 +59,7 @@ function aircraft() {
     plane.add(body);
   }
   pod(0, 0, 0, 0.103, 0.11, 1);
-  pod(0, 0.041, 0.838, 0.067, 0.038, 0.078, blue);
+  pod(0, 0.041, 0.838, 0.067, 0.038, 0.078, trim);
   for (const side of [-1, 1]) {
     for (const [span, z, width] of [
       [0.91, 0.22, 0.32],
@@ -77,7 +77,7 @@ function aircraft() {
       wing.rotation.x = Math.PI / 2;
       plane.add(wing);
     }
-    pod(side * 0.34, -0.071, 0.035, 0.062, 0.063, 0.16, blue);
+    pod(side * 0.34, -0.071, 0.035, 0.062, 0.063, 0.16, trim);
     pod(
       side * 0.34,
       -0.071,
@@ -95,7 +95,7 @@ function aircraft() {
   fin.lineTo(-0.89, 0);
   const tail = new T.Mesh(
     new T.ExtrudeGeometry(fin, { depth: 0.02, bevelEnabled: false }),
-    blue,
+    trim,
   );
   tail.rotation.y = -Math.PI / 2;
   tail.position.x = 0.01;
@@ -136,38 +136,66 @@ let current: Flight | undefined,
   azimuth = 0,
   pitch = 0,
   distance = 0;
-export function setStyle(next?: Style) {
+export function setStyle(next: Style) {
   style = next;
   // Drop the previous map overlay before the first frame of the new style.
-  const overlay = document.querySelector<HTMLCanvasElement>("#traffic")!;
+
   overlay.getContext("2d")!.clearRect(0, 0, overlay.width, overlay.height);
   if (style === "blue-hour" && !stars) {
     stars = starfield();
     document.body.style.setProperty("--stars", stars);
   }
-  const amber = style === "altitude";
-  routePaint.color.set(
-    amber ? 0xffb549 : style === "blue-hour" ? 0x56e4ff : 0x45faff,
-  );
-  ribPaint.color.set(amber ? 0xffd393 : 0x86edff);
-  for (const m of markers)
-    m.material.color.set(style === "blue-hour" || amber ? 0xffffff : 0xffdf9b);
-  earth.material = chase ? day : night;
+  const palette = palettes[style];
+  routePaint.color.set(palette.route);
+  ribPaint.color.set(palette.ribs);
+  for (const m of markers) m.material.color.set(palette.marker);
+  trim.color.set(palette.trim);
+  sun.color.set(palette.sun);
+  earth.material = night;
 }
-export function reset(close: boolean, f: Flight, preset?: Style) {
+const palettes = {
+  "blue-hour": {
+    route: 0x56e4ff,
+    ribs: 0x86edff,
+    marker: 0xffffff,
+    trim: 0x56e4ff,
+    sun: 0xc7edff,
+  },
+  orbit: {
+    route: 0x45faff,
+    ribs: 0x86edff,
+    marker: 0xffdf9b,
+    trim: 0xffdf9b,
+    sun: 0xfff6e2,
+  },
+  altitude: {
+    route: 0xffb549,
+    ribs: 0xffd393,
+    marker: 0xffffff,
+    trim: 0xffba55,
+    sun: 0xffe6bc,
+  },
+};
+export function reset(close: boolean, f: Flight) {
+  const returning = chase && !close;
   chase = close;
+  overlay.hidden = chase;
   azimuth = 0.55;
   pitch = 0.34;
   distance = 0.19;
-  setStyle(preset);
+
   current = undefined;
   layoutCamera();
-  if (preset) orbit.overview(f);
-  else if (!close) orbit.frame(f, false);
+  if (!close && !returning) orbit.overview(f);
 }
 export function resize() {
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.setSize(innerWidth, innerHeight, false);
+  const ctx = overlay.getContext("2d")!;
+  const dpr = renderer.getPixelRatio();
+  ctx.canvas.width = innerWidth * dpr;
+  ctx.canvas.height = innerHeight * dpr;
+  ctx.scale(dpr, dpr);
   layoutCamera();
 }
 export function layoutCamera() {
@@ -200,7 +228,7 @@ export function layoutCamera() {
   );
 }
 export function rotate(dx: number, dy: number) {
-  if (!chase) return orbit.drag(dx, dy, undefined, undefined, Boolean(style));
+  if (!chase) return orbit.drag(dx, dy);
   azimuth += dx * 0.009;
   pitch = T.MathUtils.clamp(pitch + dy * 0.008, 0.025, 1.55);
 }
@@ -322,10 +350,8 @@ export function render(t: number, f: Flight) {
     m.material.rotation = Math.atan2(-direction.x * camera.aspect, direction.y);
   });
   routeProgress.value = style === "blue-hour" ? p : 1;
-  if (style) {
-    if (style !== "orbit") earth.material = globeMaterial(style) ?? night;
-    annotate(camera, style, f, t);
-  }
+  if (style !== "orbit") earth.material = globeMaterial(style) ?? night;
+  if (!chase) annotate(camera, style, f, t);
   renderer.render(scene, camera);
   return tilt;
 }
