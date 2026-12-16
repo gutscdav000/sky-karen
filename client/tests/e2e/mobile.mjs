@@ -1,6 +1,7 @@
 // UI end-to-end. Only a touch viewport exposes clipped links and overlapping controls.
 // Frame route and Chase stay adjacent and tappable after rotation.
 import assert from "node:assert/strict";
+import { airport } from "./airport.mjs";
 export async function mobile(browser, url) {
   const page = await browser.newPage({
     viewport: { width: 320, height: 568 },
@@ -41,6 +42,7 @@ export async function mobile(browser, url) {
       await page.getByRole("button", { name: "Exit chase" }).tap();
       assert.equal(await page.getByRole("heading").textContent(), "BA178");
     }
+    await airport(page);
   } finally {
     await page.close();
   }
