@@ -1,0 +1,171 @@
+import { geoInterpolate, geoDistance } from "d3-geo";
+export type Point = [number, number];
+const ports: Record<string, [string, number, number]> = {
+  JFK: ["New York", -73.78, 40.64],
+  LHR: ["London", -0.45, 51.47],
+  CDG: ["Paris", 2.55, 49],
+  MAD: ["Madrid", -3.57, 40.47],
+  LIS: ["Lisbon", -9.13, 38.77],
+  FRA: ["Frankfurt", 8.57, 50.04],
+  AMS: ["Amsterdam", 4.76, 52.31],
+  FCO: ["Rome", 12.25, 41.8],
+  ATH: ["Athens", 23.94, 37.94],
+  IST: ["Istanbul", 28.75, 41.28],
+  DXB: ["Dubai", 55.36, 25.25],
+  CAI: ["Cairo", 31.4, 30.12],
+  ACC: ["Accra", -0.17, 5.6],
+  DKR: ["Dakar", -17.49, 14.74],
+  CPT: ["Cape Town", 18.6, -33.97],
+  NBO: ["Nairobi", 36.93, -1.32],
+  CMN: ["Casablanca", -7.59, 33.37],
+  GRU: ["São Paulo", -46.47, -23.43],
+  GIG: ["Rio de Janeiro", -43.25, -22.81],
+  BOG: ["Bogotá", -74.14, 4.7],
+  SJU: ["San Juan", -66, 18.44],
+  MIA: ["Miami", -80.29, 25.79],
+  BOS: ["Boston", -71, 42.36],
+  YYZ: ["Toronto", -79.63, 43.68],
+  ORD: ["Chicago", -87.91, 41.97],
+  ATL: ["Atlanta", -84.43, 33.64],
+  DFW: ["Dallas", -97, 32.9],
+  MEX: ["Mexico City", -99.07, 19.44],
+  LAX: ["Los Angeles", -118.41, 33.94],
+  SFO: ["San Francisco", -122.38, 37.62],
+  YVR: ["Vancouver", -123.18, 49.19],
+  KEF: ["Reykjavík", -22.61, 63.99],
+  DUB: ["Dublin", -6.27, 53.42],
+  OSL: ["Oslo", 11.1, 60.2],
+  HEL: ["Helsinki", 24.96, 60.32],
+  WAW: ["Warsaw", 20.97, 52.17],
+  DEL: ["New Delhi", 77.1, 28.56],
+  SIN: ["Singapore", 103.99, 1.36],
+  HND: ["Tokyo", 139.78, 35.55],
+  SYD: ["Sydney", 151.18, -33.94],
+  HKG: ["Hong Kong", 113.91, 22.31],
+  HNL: ["Honolulu", -157.92, 21.32],
+  EZE: ["Buenos Aires", -58.54, -34.82],
+  PDL: ["Ponta Delgada", -25.7, 37.74],
+  RAK: ["Marrakesh", -8, 31.61],
+  BCN: ["Barcelona", 2.08, 41.3],
+  ZRH: ["Zürich", 8.55, 47.46],
+  VIE: ["Vienna", 16.57, 48.11],
+  BRU: ["Brussels", 4.48, 50.9],
+};
+export const city = (code: string) => ports[code][0];
+export const coord = (code: string): Point => [ports[code][1], ports[code][2]];
+const airlines: Record<string, string> = {
+  BA: "British Airways",
+  DL: "Delta Air Lines",
+  UA: "United Airlines",
+  AA: "American Airlines",
+  AF: "Air France",
+  LH: "Lufthansa",
+  EK: "Emirates",
+  TP: "TAP Air Portugal",
+  IB: "Iberia",
+  KL: "KLM",
+  TK: "Turkish Airlines",
+  FI: "Icelandair",
+  AC: "Air Canada",
+  QF: "Qantas",
+  SQ: "Singapore Airlines",
+  LA: "LATAM Airlines",
+  AT: "Royal Air Maroc",
+};
+export const start = 14 * 3600 + 32 * 60;
+const schedule = `BA178 JFK LHR 54
+DL82 ATL CDG 36
+UA60 SFO FRA 42
+AA38 MIA MAD 48
+AF12 CDG JFK 28
+LH401 JFK FRA 76
+EK202 JFK DXB 62
+TP88 GRU LIS 73
+IB68 MAD MIA 38
+KL602 LAX AMS 65
+TK31 IST ATL 16
+FI614 JFK KEF 61
+AC866 YYZ LHR 24
+BA215 LHR BOS 81
+AA100 JFK LHR 12
+DL178 BOS DUB 42
+UA924 ORD LHR 37
+EK215 DXB LAX 22
+BA58 CPT LHR 63
+AF718 CDG DKR 65
+AT200 CMN JFK 28
+TP186 PDL LIS 67
+IB316 MAD ATH 52
+KL461 AMS CAI 55
+LH590 FRA NBO 37
+BA78 ACC LHR 48
+TK12 GRU IST 41
+LA812 GIG LIS 38
+DL41 ATL SJU 66
+AA91 MIA BOG 49
+UA32 LAX JFK 66
+DL70 DFW ATL 56
+AC120 YVR YYZ 69
+AA66 MEX MIA 54
+DL25 BOS MIA 48
+UA19 ORD MEX 29
+FI52 KEF OSL 58
+BA786 LHR HEL 62
+KL49 AMS IST 37
+TK54 IST SIN 33
+EK71 DXB CDG 38
+AF22 CDG FCO 54
+IB56 MAD RAK 47
+BA442 LHR LIS 51
+LH22 FRA OSL 32
+QF1 SYD SIN 47
+SQ12 SIN HND 57
+EK52 DXB DEL 45
+UA875 SFO HND 62
+QF12 LAX SYD 38
+LA54 GRU EZE 56
+AC23 YVR HKG 77
+UA92 HNL SFO 38
+SQ88 SIN HKG 39
+BA302 CDG LHR 74
+BA411 AMS LHR 68
+BA907 FRA LHR 87
+BA833 DUB LHR 84
+BA561 FCO LHR 91
+BA473 BCN LHR 92
+BA799 HEL LHR 93
+BA397 BRU LHR 81
+BA713 ZRH LHR 96
+BA705 VIE LHR 97`;
+export const flights = schedule.split("\n").map((row, i) => {
+  const [id, from, to, p] = row.split(" ");
+  const path = geoInterpolate(coord(from), coord(to));
+  const speed = [482, 453, 466, 491, 474][i % 5];
+  const distance = geoDistance(coord(from), coord(to));
+  const duration = Math.round(((distance * 3440) / speed) * 3600);
+  return {
+    distance,
+    id,
+    from,
+    to,
+    path,
+    duration,
+    offset: Number(p) / 100,
+    speed,
+    airline: airlines[id.slice(0, 2)],
+    model: [
+      "Boeing 777-300ER",
+      "Airbus A330-300",
+      "Boeing 787-9",
+      "Airbus A350-900",
+    ][i % 4],
+    alt: [37000, 32000, 39000, 35000, 34000, 41000][i % 6],
+  };
+});
+export type Flight = (typeof flights)[number];
+export const progress = (f: Flight, t: number) =>
+  (((f.offset + (t - start) / f.duration) % 1) + 1) % 1;
+export const altitude = (f: Flight, p: number) =>
+  Math.round(Math.min(f.alt, Math.min(p, 1 - p) * f.duration * 30) / 100) * 100;
+export const clock = (t: number) =>
+  new Date(t * 1000).toISOString().slice(11, 19);
