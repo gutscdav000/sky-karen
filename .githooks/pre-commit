@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Reject a commit that stages build output, dependencies or large files, or
-# whose code is not formatted or has clippy warnings.
+# Reject a commit that stages build output, dependencies or large files
+# (images in client/public/ excepted), or whose code is not formatted or has
+# clippy warnings.
 # Skip once with `git commit --no-verify`.
 set -euo pipefail
 
@@ -16,6 +17,8 @@ while IFS= read -r -d '' path; do
       continue
       ;;
   esac
+  # Served images are expected to be large.
+  [[ "$path" == client/public/* ]] && continue
   size=$(git cat-file -s ":$path")
   if ((size > max_bytes)); then
     echo "pre-commit: $path is $size bytes (limit $max_bytes)" >&2
