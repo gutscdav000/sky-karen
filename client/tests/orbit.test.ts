@@ -133,3 +133,26 @@ test("airport zoom keeps the TPA center and returns to the globe on framing", ()
   orbit.frame(flights[0], false);
   assert.equal(orbit.local, false);
 });
+
+test("zoom prepares tiles before the globe texture loses regional detail", () => {
+  for (const [width, height] of [
+    [390, 844],
+    [1440, 900],
+    [844, 390],
+  ]) {
+    const { orbit } = setup(width, height);
+    const flight = flights.find((f) => f.id === "DL420")!;
+    orbit.overview(flight);
+    assert.equal(orbit.local, false);
+    assert.equal(orbit.prepareMap, false);
+    orbit.frame(flight, false);
+    assert.equal(orbit.local, false);
+    assert.equal(orbit.prepareMap, true);
+    orbit.zoom(1.25);
+    assert.equal(orbit.local, true);
+    orbit.zoom(0.8);
+    assert.equal(orbit.local, false);
+    orbit.pose.range = 0.4;
+    assert.equal(orbit.local, true);
+  }
+});

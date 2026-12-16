@@ -76,7 +76,8 @@ export class OrbitCamera {
     const to = {
       lon: lon * rad,
       lat: clampLat(lat * rad),
-      range: 0.48,
+      // Leave a framed 3D route one zoom step outside the map.
+      range: Math.max(0.48, this.detailRange * 1.08),
       tilt: 0,
     };
     const { up, east, north } = basis(to);
@@ -103,7 +104,11 @@ export class OrbitCamera {
       : undefined;
     if (!animate) this.pose = to;
   }
-  apply(camera: PerspectiveCamera, now = performance.now()) {
+  apply(
+    camera: PerspectiveCamera,
+    now = performance.now(),
+    waitingForMap = false,
+  ) {
     if (this.transition) {
       const { from, to, start } = this.transition;
       const t = MathUtils.smoothstep(now - start, 0, 850);
@@ -116,7 +121,11 @@ export class OrbitCamera {
       if (t === 1) this.transition = undefined;
     }
     const { up, north } = basis(this.pose);
-    const { tilt, range } = this.pose;
+    const { tilt } = this.pose;
+    // Keep the requested zoom in pose while the first map tiles load.
+    const range = waitingForMap
+      ? Math.max(this.detailRange, this.pose.range)
+      : this.pose.range;
     camera.position
       .copy(up)
       .multiplyScalar(1 + range * Math.cos(tilt))
@@ -128,8 +137,22 @@ export class OrbitCamera {
     camera.lookAt(up);
     return this.pose.tilt / rad;
   }
+  private get detailRange() {
+    // At the center, a texel spans 2π * focal / (width * range) CSS pixels.
+    // Use the coarsest theme for a stable transition when changing styles.
+    // Bound the range so a very tall viewport still gets a globe overview.
+    const terrainWidth = 2048;
+    return MathUtils.clamp(
+      (2 * Math.PI * this.focal) / (terrainWidth * 4),
+      0.42,
+      0.95,
+    );
+  }
+  get prepareMap() {
+    return this.pose.range <= this.detailRange * 1.6;
+  }
   get local() {
-    return this.pose.range <= 0.22;
+    return this.pose.range <= this.detailRange;
   }
   focus([lon, lat]: Point) {
     this.manual();

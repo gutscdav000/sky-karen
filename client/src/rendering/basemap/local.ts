@@ -123,6 +123,9 @@ export function createLocal(
     }
     if (loaded && theme !== style) paint(style);
   }
+  function prepare(style: Style) {
+    show({ ...view(), bearing: 0, elevation: 0 }, style);
+  }
   function drawChase(
     view: {
       center: Point;
@@ -166,7 +169,7 @@ export function createLocal(
     glyph: HTMLCanvasElement,
   ) {
     const camera = view();
-    show({ ...camera, bearing: 0, elevation: 0 }, style);
+
     const { accent } = themes[style];
     ctx.save();
     ctx.clearRect(0, 0, innerWidth, innerHeight);
@@ -222,5 +225,14 @@ export function createLocal(
     }
     ctx.restore();
   }
-  return { draw, drawChase, hit, dispose: () => map.remove() };
+  return {
+    get loaded() {
+      return loaded;
+    },
+    prepare,
+    draw,
+    drawChase,
+    hit,
+    dispose: () => map.remove(),
+  };
 }

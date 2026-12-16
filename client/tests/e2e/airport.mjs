@@ -2,8 +2,14 @@ import assert from "node:assert/strict";
 
 // Use a small source to exercise the packaged MapLibre worker without a live tile service.
 export async function airport(page) {
-  await page.route("https://tiles.openfreemap.org/styles/dark", (route) =>
-    route.fulfill({
+  const styleUrl = "https://tiles.openfreemap.org/styles/dark";
+  let release;
+  const delayed = new Promise((resolve) => {
+    release = resolve;
+  });
+  await page.route(styleUrl, async (route) => {
+    await delayed;
+    await route.fulfill({
       json: {
         version: 8,
         sources: {
@@ -17,13 +23,35 @@ export async function airport(page) {
           { id: "point", type: "circle", source: "airport" },
         ],
       },
-    }),
-  );
+    });
+  });
+  // Earlier camera tests may have already warmed the map. Start cold.
+  await page.reload();
+  await page.locator("canvas[data-engine]").waitFor();
   const globe = page.locator("canvas[data-engine]");
   const map = page.locator(
     '#detail-map[data-mode="map"][data-status="ready"] canvas',
   );
   const chaseMap = page.locator('#detail-map[data-mode="chase"] canvas');
+  // Hold the style request to reproduce zooming faster than the map can load.
+  const request = page.waitForRequest(styleUrl);
+  await page.getByRole("textbox").fill("DL420");
+  await page.getByRole("textbox").press("Enter");
+  await request;
+  assert.ok(
+    await globe.isVisible(),
+    "The short route is framed in 3D while tiles preload",
+  );
+  await page.getByTitle("Zoom in", { exact: true }).click();
+  await page.getByText("Loading map…").waitFor();
+  assert.ok(
+    await globe.isVisible(),
+    "The globe stays visible during a slow download",
+  );
+  release();
+  await map.waitFor();
+  await page.getByTitle("Zoom out", { exact: true }).click();
+  await globe.waitFor();
   await page
     .getByRole("slider", { name: "Simulation time in UTC" })
     .press("Home");

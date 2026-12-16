@@ -29,6 +29,7 @@ export function createScene(
   let local: ReturnType<typeof createLocal> | undefined;
   let requested = false,
     disposed = false;
+  let mapVisible = false;
   function requestLocal() {
     if (requested) return;
     requested = true;
@@ -270,7 +271,7 @@ export function createScene(
   const ray = new T.Raycaster();
   function hit(x: number, y: number) {
     if (chase) return;
-    if (orbit.local) return local?.hit(x, y);
+    if (mapVisible) return local?.hit(x, y);
     ray.setFromCamera(
       new T.Vector2((x / innerWidth) * 2 - 1, 1 - (y / innerHeight) * 2),
       camera,
@@ -282,14 +283,19 @@ export function createScene(
     return flights[markers.findIndex((m) => m === obj && m.visible)];
   }
   function render(t: number, f: Flight) {
-    const tilt = chase ? 0 : orbit.apply(camera);
-    const detailed = !chase && orbit.local;
-    renderer.domElement.style.display = detailed ? "none" : "block";
-    if (detailed) {
-      container.dataset.mode = "map";
+    const tilt = chase
+      ? 0
+      : orbit.apply(camera, performance.now(), !local?.loaded);
+    mapVisible = false;
+    if (!chase && orbit.prepareMap) {
       requestLocal();
-      if (local) local.draw(context, t, f, style, glyph);
-      else context.clearRect(0, 0, innerWidth, innerHeight);
+      local?.prepare(style);
+      mapVisible = orbit.local && !!local?.loaded;
+    }
+    renderer.domElement.style.display = mapVisible ? "none" : "block";
+    if (mapVisible && local) {
+      container.dataset.mode = "map";
+      local.draw(context, t, f, style, glyph);
       return tilt;
     }
     if (current !== f) rebuild(f);
