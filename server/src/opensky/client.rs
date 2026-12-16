@@ -1,25 +1,26 @@
-//! The OpenSky HTTP client.
+//! The OpenSky client: construction, the endpoints, and the request path
+//! every endpoint shares.
 
 use std::fmt;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use jiff::{SignedDuration, Timestamp};
+use jiff::Timestamp;
 use reqwest::StatusCode;
-use reqwest::header::HeaderMap;
 use url::Url;
 
-use super::auth::{AccessToken, Credentials, TokenProvider};
+use super::auth::{Credentials, TokenProvider};
+use super::credits::{self, Bucket, CreditLedger};
 use super::dto;
 use super::error::{Error, truncate};
-use super::types::{Area, At, Bucket, StatesQuery};
+use super::http::Http;
+use super::types::{At, StatesQuery};
 use crate::domain::{Icao24, Snapshot, Track};
 
 const DEFAULT_API_BASE_URL: &str = "https://opensky-network.org/api/";
 const DEFAULT_TOKEN_URL: &str =
     "https://auth.opensky-network.org/auth/realms/opensky-network/protocol/openid-connect/token";
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
-const HISTORY_WINDOW: SignedDuration = SignedDuration::from_hours(1);
 const USER_AGENT: &str = concat!("sky-karen/", env!("CARGO_PKG_VERSION"));
 
 /// A client for the OpenSky Network REST API.
@@ -32,16 +33,8 @@ pub struct Client {
 }
 
 struct Inner {
-    http: reqwest::Client,
-    api_base_url: Url,
-    auth: TokenProvider,
-    credits: Mutex<Credits>,
-}
-
-#[derive(Default)]
-struct Credits {
-    states: Option<u32>,
-    tracks: Option<u32>,
+    http: Http,
+    credits: CreditLedger,
 }
 
 impl Client {
@@ -76,35 +69,16 @@ impl Client {
     /// before sending), plus the errors described on [`Error`].
     #[tracing::instrument(skip(self, query), fields(cost = query.cost()))]
     pub async fn states(&self, query: &StatesQuery) -> Result<Snapshot, Error> {
-        let mut params = vec![("extended", "1".to_owned())];
-        if let Area::Region(bbox) = query.area {
-            params.extend([
-                ("lamin", bbox.south().degrees().to_string()),
-                ("lomin", bbox.west().degrees().to_string()),
-                ("lamax", bbox.north().degrees().to_string()),
-                ("lomax", bbox.east().degrees().to_string()),
-            ]);
-        }
-        if let At::Time(requested) = query.at {
-            let now = Timestamp::now();
-            if requested > now || requested < now - HISTORY_WINDOW {
-                return Err(Error::TimeOutOfRange { requested });
-            }
-            params.push(("time", requested.as_second().to_string()));
-        }
-
-        match self.get(Bucket::States, "states/all", &params).await {
-            Ok(Some(body)) => dto::decode_snapshot(&body).map_err(|e| Error::Decode(Box::new(e))),
-            Ok(None) => Err(Error::Provider {
-                status: StatusCode::NOT_FOUND.as_u16(),
-                message: "no state vectors returned".to_owned(),
-            }),
+        query.check_window(Timestamp::now())?;
+        let reply = self
+            .call(Bucket::States, "states/all", &query.params())
+            .await?;
+        match (reply.status, query.at) {
             // OpenSky answers 403 for history it won't serve, e.g. under clock skew.
-            Err(error @ Error::Provider { status: 403, .. }) => match query.at {
-                At::Time(requested) => Err(Error::TimeOutOfRange { requested }),
-                At::Latest => Err(error),
-            },
-            Err(error) => Err(error),
+            (StatusCode::FORBIDDEN, At::Time(requested)) => {
+                Err(Error::TimeOutOfRange { requested })
+            }
+            _ => dto::decode_snapshot(&reply.success()?).map_err(|e| Error::Decode(Box::new(e))),
         }
     }
 
@@ -122,56 +96,34 @@ impl Client {
     #[tracing::instrument(skip(self), fields(%icao24))]
     pub async fn live_track(&self, icao24: Icao24) -> Result<Option<Track>, Error> {
         let params = [("icao24", icao24.to_string()), ("time", "0".to_owned())];
-        match self.get(Bucket::Tracks, "tracks/all", &params).await? {
-            Some(body) => dto::decode_track(&body).map_err(|e| Error::Decode(Box::new(e))),
-            None => Ok(None),
+        let reply = self.call(Bucket::Tracks, "tracks/all", &params).await?;
+        // OpenSky answers 404 when it has no live track for the aircraft.
+        if reply.status == StatusCode::NOT_FOUND {
+            return Ok(None);
         }
+        dto::decode_track(&reply.success()?).map_err(|e| Error::Decode(Box::new(e)))
     }
 
     /// The bucket's remaining credits as of the last response that reported
     /// them, or `None` before any did.
     #[must_use]
     pub fn remaining_credits(&self, bucket: Bucket) -> Option<u32> {
-        let credits = self
-            .inner
-            .credits
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        match bucket {
-            Bucket::States => credits.states,
-            Bucket::Tracks => credits.tracks,
-        }
+        self.inner.credits.remaining(bucket)
     }
 
-    //TODO: I just don't like this. too little separation of concerns
-    /// Sends an authenticated GET, retrying once with a new token on 401.
-    /// Returns the body on success and `None` on 404.
-    async fn get(
+    /// Sends one request and handles what is the same for every endpoint:
+    /// records the credit balance, logs, and turns 429 into
+    /// [`Error::RateLimited`]. Every other status is left to the endpoint.
+    async fn call(
         &self,
         bucket: Bucket,
         path: &str,
         params: &[(&str, String)],
-    ) -> Result<Option<Vec<u8>>, Error> {
-        let url = self
-            .inner
-            .api_base_url
-            .join(path)
-            .map_err(|e| Error::Configuration(e.to_string()))?;
+    ) -> Result<Reply, Error> {
         let started = Instant::now();
-
-        let token = self.inner.auth.token().await?;
-        let mut response = self.send(&url, params, &token).await?;
-        if response.status() == StatusCode::UNAUTHORIZED {
-            tracing::debug!("access token rejected; refreshing");
-            let token = self.inner.auth.refresh(&token).await?;
-            response = self.send(&url, params, &token).await?;
-            if response.status() == StatusCode::UNAUTHORIZED {
-                return Err(Error::Unauthorized);
-            }
-        }
-
+        let response = self.inner.http.get(path, params).await?;
         let status = response.status();
-        let remaining = self.record_credits(bucket, response.headers());
+        let remaining = self.inner.credits.record(bucket, response.headers());
         tracing::debug!(
             %bucket,
             status = status.as_u16(),
@@ -181,68 +133,44 @@ impl Client {
         );
 
         if status == StatusCode::TOO_MANY_REQUESTS {
-            let retry_after = header_u64(response.headers(), "x-rate-limit-retry-after-seconds")
-                .map(Duration::from_secs);
-            tracing::warn!(%bucket, ?retry_after, "OpenSky credits exhausted");
-            return Err(Error::RateLimited {
-                bucket,
-                retry_after,
-            });
+            return Err(credits::exhausted(bucket, response.headers()));
         }
-        if status == StatusCode::NOT_FOUND {
-            return Ok(None);
-        }
-
         let body = response
             .bytes()
             .await
             .map_err(|e| Error::Transport(Box::new(e)))?;
-        if status.is_success() {
-            Ok(Some(body.to_vec()))
+        Ok(Reply {
+            status,
+            body: body.to_vec(),
+        })
+    }
+}
+
+/// A response that got past authorization and rate limiting. What its status
+/// means is up to the endpoint that asked.
+struct Reply {
+    status: StatusCode,
+    body: Vec<u8>,
+}
+
+impl Reply {
+    /// The body of a 2xx response; any other status is [`Error::Provider`].
+    fn success(self) -> Result<Vec<u8>, Error> {
+        if self.status.is_success() {
+            Ok(self.body)
         } else {
             Err(Error::Provider {
-                status: status.as_u16(),
-                message: truncate(&String::from_utf8_lossy(&body)),
+                status: self.status.as_u16(),
+                message: truncate(&String::from_utf8_lossy(&self.body)),
             })
         }
-    }
-
-    async fn send(
-        &self,
-        url: &Url,
-        params: &[(&str, String)],
-        token: &AccessToken,
-    ) -> Result<reqwest::Response, Error> {
-        self.inner
-            .http
-            .get(url.clone())
-            .query(params)
-            .bearer_auth(token.secret())
-            .send()
-            .await
-            .map_err(|e| Error::Transport(Box::new(e)))
-    }
-
-    fn record_credits(&self, bucket: Bucket, headers: &HeaderMap) -> Option<u32> {
-        let remaining = header_u64(headers, "x-rate-limit-remaining")
-            .and_then(|value| u32::try_from(value).ok())?;
-        let mut credits = self
-            .inner
-            .credits
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        match bucket {
-            Bucket::States => credits.states = Some(remaining),
-            Bucket::Tracks => credits.tracks = Some(remaining),
-        }
-        Some(remaining)
     }
 }
 
 impl fmt::Debug for Client {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Client")
-            .field("api_base_url", &self.inner.api_base_url.as_str())
+            .field("api_base_url", &self.inner.http.base_url().as_str())
             .finish_non_exhaustive()
     }
 }
@@ -269,10 +197,6 @@ fn with_trailing_slash(mut url: Url) -> Url {
         url.set_path(&path);
     }
     url
-}
-
-fn header_u64(headers: &HeaderMap, name: &str) -> Option<u64> {
-    headers.get(name)?.to_str().ok()?.trim().parse().ok()
 }
 
 /// Configures a [`Client`]. Defaults target the production OpenSky API.
@@ -325,10 +249,12 @@ impl ClientBuilder {
 
         Ok(Client {
             inner: Arc::new(Inner {
-                auth: TokenProvider::new(http.clone(), token_url, self.credentials),
-                http,
-                api_base_url,
-                credits: Mutex::default(),
+                http: Http::new(
+                    http.clone(),
+                    api_base_url,
+                    TokenProvider::new(http, token_url, self.credentials),
+                ),
+                credits: CreditLedger::default(),
             }),
         })
     }

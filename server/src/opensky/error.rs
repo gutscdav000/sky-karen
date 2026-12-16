@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 
-use super::types::Bucket;
+use super::credits::Bucket;
 
 /// Anything that can go wrong talking to OpenSky.
 ///
