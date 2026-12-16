@@ -11,6 +11,10 @@
 //! | `OPENSKY_API_BASE_URL` | no | Override the OpenSky API base URL |
 //! | `OPENSKY_TOKEN_URL` | no | Override the OpenSky OAuth2 token URL |
 //! | `OPENSKY_TIMEOUT_SECS` | no | Per-request timeout, a positive integer |
+//! | `ADSB_LOL_API_KEY` | no | ADSB.lol API key; unset means keyless access |
+//! | `ADSB_LOL_API_BASE_URL` | no | Override the ADSB.lol API base URL |
+//! | `ADSB_LOL_TIMEOUT_SECS` | no | Per-request timeout, a positive integer |
+//! | `ADSB_LOL_DAILY_REQUEST_LIMIT` | no | Requests allowed per 24-hour quota window |
 //! | `LOG_FORMAT` | no | `text` (default) or `json` |
 //! | `RUST_LOG` | no | Log filter directives (default `warn`) |
 
@@ -22,6 +26,7 @@ use thiserror::Error;
 use tracing_subscriber::EnvFilter;
 use url::Url;
 
+use crate::adsblol::ApiKey;
 use crate::opensky::Credentials;
 
 const DEFAULT_LOG_FILTER: &str = "warn";
@@ -31,6 +36,8 @@ const DEFAULT_LOG_FILTER: &str = "warn";
 pub struct Config {
     /// How to reach OpenSky.
     pub opensky: OpenSkyConfig,
+    /// How to reach ADSB.lol.
+    pub adsblol: AdsbLolConfig,
     /// How to log.
     pub logging: LoggingConfig,
 }
@@ -48,6 +55,21 @@ pub struct OpenSkyConfig {
     pub token_url: Option<Url>,
     /// Replacement for the default per-request timeout.
     pub timeout: Option<Duration>,
+}
+
+/// Settings for the ADSB.lol client.
+///
+/// `None` means "use the client's own default".
+#[derive(Debug)]
+pub struct AdsbLolConfig {
+    /// The API key; `None` for keyless access.
+    pub api_key: Option<ApiKey>,
+    /// Replacement for the production API base URL.
+    pub api_base_url: Option<Url>,
+    /// Replacement for the default per-request timeout.
+    pub timeout: Option<Duration>,
+    /// Replacement for the default daily request limit.
+    pub daily_request_limit: Option<u32>,
 }
 
 /// Settings for log output. Logs always go to stderr.
@@ -126,6 +148,13 @@ impl Config {
         let api_base_url = reader.optional_parsed("OPENSKY_API_BASE_URL", parse_url);
         let token_url = reader.optional_parsed("OPENSKY_TOKEN_URL", parse_url);
         let timeout = reader.optional_parsed("OPENSKY_TIMEOUT_SECS", parse_timeout);
+        let adsblol = AdsbLolConfig {
+            api_key: reader.optional("ADSB_LOL_API_KEY").map(ApiKey::new),
+            api_base_url: reader.optional_parsed("ADSB_LOL_API_BASE_URL", parse_url),
+            timeout: reader.optional_parsed("ADSB_LOL_TIMEOUT_SECS", parse_timeout),
+            daily_request_limit: reader
+                .optional_parsed("ADSB_LOL_DAILY_REQUEST_LIMIT", parse_request_limit),
+        };
         let format = reader
             .optional_parsed("LOG_FORMAT", parse_log_format)
             .unwrap_or(LogFormat::Text);
@@ -143,6 +172,7 @@ impl Config {
                     token_url,
                     timeout,
                 },
+                adsblol,
                 logging: LoggingConfig { format, filter },
             }),
             (.., problems) => Err(ConfigError { problems }),
@@ -153,6 +183,13 @@ impl Config {
 fn parse_timeout(value: &str) -> Result<Duration, String> {
     match value.parse::<u64>() {
         Ok(secs) if secs > 0 => Ok(Duration::from_secs(secs)),
+        _ => Err(format!("expected a positive integer, got {value:?}")),
+    }
+}
+
+fn parse_request_limit(value: &str) -> Result<u32, String> {
+    match value.parse::<u32>() {
+        Ok(limit) if limit > 0 => Ok(limit),
         _ => Err(format!("expected a positive integer, got {value:?}")),
     }
 }
@@ -273,6 +310,10 @@ mod tests {
             ("OPENSKY_API_BASE_URL", "http://localhost:1/api/"),
             ("OPENSKY_TOKEN_URL", "http://localhost:1/token"),
             ("OPENSKY_TIMEOUT_SECS", "5"),
+            ("ADSB_LOL_API_KEY", "adsb-key"),
+            ("ADSB_LOL_API_BASE_URL", "http://localhost:2/"),
+            ("ADSB_LOL_TIMEOUT_SECS", "7"),
+            ("ADSB_LOL_DAILY_REQUEST_LIMIT", "250"),
             ("LOG_FORMAT", "json"),
             ("RUST_LOG", "sky_karen=debug"),
         ]);
@@ -287,6 +328,13 @@ mod tests {
             Some("http://localhost:1/token")
         );
         assert_eq!(config.opensky.timeout, Some(Duration::from_secs(5)));
+        assert!(config.adsblol.api_key.is_some());
+        assert_eq!(
+            config.adsblol.api_base_url.as_ref().map(Url::as_str),
+            Some("http://localhost:2/")
+        );
+        assert_eq!(config.adsblol.timeout, Some(Duration::from_secs(7)));
+        assert_eq!(config.adsblol.daily_request_limit, Some(250));
         assert_eq!(config.logging.format, LogFormat::Json);
         assert_eq!(config.logging.filter.to_string(), "sky_karen=debug");
     }
@@ -298,6 +346,10 @@ mod tests {
         assert_eq!(config.opensky.api_base_url, None);
         assert_eq!(config.opensky.token_url, None);
         assert_eq!(config.opensky.timeout, None);
+        assert!(config.adsblol.api_key.is_none());
+        assert_eq!(config.adsblol.api_base_url, None);
+        assert_eq!(config.adsblol.timeout, None);
+        assert_eq!(config.adsblol.daily_request_limit, None);
         assert_eq!(config.logging.format, LogFormat::Text);
         assert_eq!(config.logging.filter.to_string(), DEFAULT_LOG_FILTER);
     }
@@ -334,6 +386,8 @@ mod tests {
             ("OPENSKY_API_BASE_URL", "not a url"),
             ("OPENSKY_TOKEN_URL", "ftp://example.com/token"),
             ("OPENSKY_TIMEOUT_SECS", "soon"),
+            ("ADSB_LOL_API_BASE_URL", "api.adsb.lol"),
+            ("ADSB_LOL_DAILY_REQUEST_LIMIT", "0"),
             ("LOG_FORMAT", "xml"),
         ]);
         let error = load(&vars).unwrap_err();
@@ -344,6 +398,8 @@ mod tests {
                 "OPENSKY_API_BASE_URL",
                 "OPENSKY_TOKEN_URL",
                 "OPENSKY_TIMEOUT_SECS",
+                "ADSB_LOL_API_BASE_URL",
+                "ADSB_LOL_DAILY_REQUEST_LIMIT",
                 "LOG_FORMAT"
             ]
         );
@@ -377,8 +433,18 @@ mod tests {
     }
 
     #[test]
-    fn debug_output_hides_the_secret() {
-        let config = load(&required()).unwrap();
-        assert!(!format!("{config:?}").contains(SECRET));
+    fn debug_output_hides_the_secrets() {
+        let mut vars = required();
+        vars.push(("ADSB_LOL_API_KEY", "adsb-s3cr3t"));
+        let shown = format!("{:?}", load(&vars).unwrap());
+        assert!(!shown.contains(SECRET));
+        assert!(!shown.contains("adsb-s3cr3t"));
+    }
+
+    #[test]
+    fn empty_adsb_lol_key_means_keyless() {
+        let mut vars = required();
+        vars.push(("ADSB_LOL_API_KEY", ""));
+        assert!(load(&vars).unwrap().adsblol.api_key.is_none());
     }
 }
