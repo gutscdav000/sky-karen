@@ -17,10 +17,16 @@
   - `src/opensky/`: the OpenSky API client. Its JSON shapes stay private.
   - `src/main.rs`, `config.rs`, `setup.rs`: the binary only, not the library.
   - `tests/`: integration tests; fixtures in `tests/fixtures/`.
-- `client/`: the frontend (planned, not created yet). Keep its tooling,
-  dependencies and build output inside `client/`.
-- Root: `justfile` (delegates to each project's justfile), `flake.nix` and
-  `.envrc` (Nix dev shell), `.githooks/` (pre-commit checks), `.github/` (CI).
+- `client/`: the frontend, a Vite + TypeScript app (three.js, d3-geo). Run
+  `npm` from `client/` (Node 22.22+): `npm ci`, `npm run dev`, `npm test`,
+  `npm run build` (writes `client/dist/`). It currently simulates fictional
+  flights and does not call the server. Its dependencies, build output and
+  tooling stay inside `client/`; see `client/README.md`.
+  - `src/`: the app; `tests/`: unit tests (`*.test.ts`) and Playwright
+    browser checks (`*.mjs`); `public/`: images served as-is.
+- Root: `justfile` (runs `server/justfile` recipes; the client has npm scripts
+  instead), `flake.nix` and `.envrc` (Nix dev shell), `.githooks/`
+  (pre-commit checks), `.github/` (CI, which covers the server only).
 
 ## Git
 
@@ -29,8 +35,9 @@
   repository, including untracked build output.
 - Run `git status --short` before every commit and check every path in it.
 - Never commit build output, dependencies or files over 1 MiB. If
-  `git status` shows any, fix `.gitignore` instead. `.githooks/pre-commit`
-  rejects them when `core.hooksPath` is `.githooks` (set by `.envrc`).
+  `git status` shows any, fix `.gitignore` instead. Images in
+  `client/public/` are exempt from the size limit. `.githooks/pre-commit`
+  enforces these rules when `core.hooksPath` is `.githooks` (set by `.envrc`).
 
 ## Dev machine
 
