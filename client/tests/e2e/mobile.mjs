@@ -23,10 +23,14 @@ export async function mobile(browser, url) {
       await page.setViewportSize({ width, height });
       const frame = await page.getByTitle("Frame route").boundingBox();
       const button = await chase.boundingBox();
+      const controls = await page.locator("#orbit-controls").boundingBox();
       assert.ok(
         button &&
+          controls &&
           button.x >= frame.x + frame.width - 1 &&
-          button.x + button.width <= width &&
+          button.x + button.width < controls.x + controls.width &&
+          button.y - controls.y >= 3 &&
+          controls.y + controls.height - (button.y + button.height) >= 3 &&
           Math.abs(button.y - frame.y) < 5 &&
           button.height >= 44,
         "Chase must fit next to Frame route at " + width,
