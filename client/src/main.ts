@@ -54,10 +54,11 @@ function isSpace(view: View): view is "orbit" | "chase" | "fusion" {
 let t = start,
   speed = 1,
   playing = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+const compact = matchMedia("(max-width:759px), (max-height:550px)");
 let hasSelection = false;
 let chosen = flights[0],
   open = true,
-  collapsed = false;
+  collapsed = compact.matches;
 let space: typeof import("./space.ts") | undefined;
 $("nav").innerHTML = Object.entries(views)
   .map(([key, [name, glyph]]) => `<a href="#/${key}">${icon(glyph)}${name}</a>`)
@@ -103,18 +104,18 @@ function select(f: Flight, focus = false) {
   hasSelection = true;
   chosen = f;
   open = true;
-  collapsed = false;
+  collapsed = compact.matches;
+  card();
   if (usesOrbit(mode)) frameRoute();
   else if (mode === "chase") space?.reset(true, chosen);
   else if (focus) map.focus(f, t);
-  card();
 }
 function card() {
   const a = $("article"),
     f = chosen;
   a.hidden = !open;
   a.classList.toggle("collapsed", collapsed);
-  a.innerHTML = `<div class="identity"><div class="badge">${icon(Plane)}</div><div><h2>${f.id}</h2><small>${f.airline}</small></div><button title="Toggle details">${icon(collapsed ? ChevronDown : ChevronUp)}</button><button title="Close details">${icon(X)}</button></div>
+  a.innerHTML = `<div class="identity"><div class="badge">${icon(Plane)}</div><div><h2>${f.id}</h2><small>${f.airline}</small></div><div class="summary">${f.from} → ${f.to}</div><button title="Toggle details" aria-expanded="${!collapsed}">${icon(collapsed ? ChevronDown : ChevronUp)}</button><button title="Close details">${icon(X)}</button></div>
  <div class="detail"><div class="route"><div><b>${f.from}</b><small>${city(f.from)}</small></div><div class="track"><div>${icon(Plane)}</div></div><div><b>${f.to}</b><small>${city(f.to)}</small></div></div>
  <div class="stats"><div>Altitude<strong id="alt"></strong></div><div>Ground speed<strong>${f.speed} <em>kt</em></strong></div></div>
  <div class="model">${icon(Plane)}${f.model}</div></div>`;
@@ -126,6 +127,7 @@ function card() {
     open = false;
     card();
   };
+  if (compact.matches && usesOrbit(mode)) space?.layoutCamera();
   update();
 }
 function update() {
@@ -199,8 +201,7 @@ async function page() {
   const key = location.hash.slice(2);
   mode = Object.hasOwn(views, key) ? (key as View) : "blue-hour";
   document.body.dataset.page = mode;
-  search.placeholder =
-    mode === "fusion" ? "Search flights" : "Search flights or airports";
+
   document.title = views[mode][0] + " · SkyKaren";
   document.querySelectorAll("nav a").forEach((a) => {
     if (a.getAttribute("href") === "#/" + mode) {
@@ -257,45 +258,75 @@ $("#tools")
       (b.onclick = () => (i === 2 ? reset() : zoom(i === 0 ? 1.25 : 0.8))),
   );
 const surface = $("#map");
-let pointer: { x: number; y: number; moved: boolean } | undefined;
+type Contact = { x: number; y: number };
+const contacts = new Map<number, Contact>();
+let gesturing = false;
+function pair() {
+  const [a, b] = contacts.values();
+  return {
+    x: (a.x + b.x) / 2,
+    y: (a.y + b.y) / 2,
+    span: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+  };
+}
 surface.onpointerdown = (e) => {
+  if (contacts.size >= 2) return;
   surface.setPointerCapture(e.pointerId);
-  pointer = { x: e.clientX, y: e.clientY, moved: false };
+  contacts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (contacts.size === 2) gesturing = true;
 };
 surface.onpointermove = (e) => {
-  if (!pointer) {
-    surface.style.cursor = (isSpace(mode) ? space : map)?.hit(
-      e.clientX,
-      e.clientY,
-    )
-      ? "pointer"
-      : "grab";
+  const previous = contacts.get(e.pointerId);
+  if (!previous) {
+    if (e.pointerType === "mouse")
+      surface.style.cursor = (isSpace(mode) ? space : map)?.hit(
+        e.clientX,
+        e.clientY,
+      )
+        ? "pointer"
+        : "grab";
     return;
   }
-  const dx = e.clientX - pointer.x,
-    dy = e.clientY - pointer.y;
-  if (!pointer.moved && Math.hypot(dx, dy) < 4) return;
-  map.drag(true);
-  if (usesOrbit(mode)) space?.orbit.drag(dx, dy, pointer.x, pointer.y);
+  const next = { x: e.clientX, y: e.clientY };
+  if (contacts.size === 2) {
+    const before = pair();
+    contacts.set(e.pointerId, next);
+    const after = pair();
+    if (usesOrbit(mode))
+      space?.zoom(after.span / before.span, after.x, after.y);
+    else zoom(after.span / before.span);
+    return;
+  }
+  const dx = next.x - previous.x,
+    dy = next.y - previous.y;
+  if (!gesturing && Math.hypot(dx, dy) < (e.pointerType === "touch" ? 7 : 4))
+    return;
+  gesturing = true;
+  if (!isSpace(mode)) map.drag(true);
+  if (usesOrbit(mode))
+    space?.orbit.drag(dx, dy, previous.x, previous.y, mode === "fusion");
   else move(dx, dy);
-  pointer = { x: e.clientX, y: e.clientY, moved: true };
+  contacts.set(e.pointerId, next);
 };
-surface.onpointerup = (e) => {
-  if (pointer && !pointer.moved) {
+function release(e: PointerEvent) {
+  if (!contacts.delete(e.pointerId)) return;
+  if (!gesturing && e.type === "pointerup") {
     const f = (isSpace(mode) ? space : map)?.hit(e.clientX, e.clientY);
     if (f) select(f);
-    else if (isSpace(mode)) {
+    else if (isSpace(mode) && !open) {
       open = true;
       card();
     }
   }
-  pointer = undefined;
-  map.drag(false);
-};
-surface.onpointercancel = () => {
-  pointer = undefined;
-  map.drag(false);
-};
+  if (!contacts.size) {
+    gesturing = false;
+    if (!isSpace(mode)) map.drag(false);
+  }
+}
+surface.onpointerup =
+  surface.onpointercancel =
+  surface.onlostpointercapture =
+    release;
 surface.onwheel = (e) => {
   e.preventDefault();
   if (usesOrbit(mode)) {
@@ -339,7 +370,11 @@ const hint = document.createElement("div");
 hint.id = "hint";
 document.body.append(hint);
 hint.innerHTML =
-  icon(Move3d) + "Drag or use arrow keys · Scroll to zoom <span></span>";
+  icon(Move3d) +
+  (navigator.maxTouchPoints
+    ? "Drag to rotate · Pinch to zoom"
+    : "Drag or use arrow keys · Scroll to zoom") +
+  " <span></span>";
 const controls = document.createElement("div");
 controls.id = "orbit-controls";
 controls.className = "panel";
@@ -369,9 +404,17 @@ tilt.oninput = () => {
 $("#north").onclick = () => space?.orbit.tilt(0);
 $("#frame-route").onclick = frameRoute;
 function resize() {
+  search.placeholder = compact.matches
+    ? "Search"
+    : "Search flights or airports";
   map.resize();
   space?.resize();
 }
+compact.onchange = () => {
+  collapsed = compact.matches;
+  card();
+  resize();
+};
 window.onresize = resize;
 window.onhashchange = page;
 resize();

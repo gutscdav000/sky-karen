@@ -138,6 +138,9 @@ let current: Flight | undefined,
   distance = 0;
 export function setStyle(next?: Style) {
   style = next;
+  // Drop the previous map overlay before the first frame of the new style.
+  const overlay = document.querySelector<HTMLCanvasElement>("#traffic")!;
+  overlay.getContext("2d")!.clearRect(0, 0, overlay.width, overlay.height);
   if (style === "blue-hour" && !stars) {
     stars = starfield();
     document.body.style.setProperty("--stars", stars);
@@ -158,17 +161,34 @@ export function reset(close: boolean, f: Flight, preset?: Style) {
   distance = 0.19;
   setStyle(preset);
   current = undefined;
-  viewport();
+  layoutCamera();
   if (preset) orbit.overview(f);
   else if (!close) orbit.frame(f, false);
 }
 export function resize() {
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.setSize(innerWidth, innerHeight, false);
-  viewport();
+  layoutCamera();
 }
-function viewport() {
-  if (!chase) return orbit.resize(camera, innerWidth, innerHeight);
+export function layoutCamera() {
+  if (!chase) {
+    const compact = innerWidth < 760 || innerHeight <= 550;
+    const landscape = innerHeight <= 550 && innerWidth >= 560;
+    const bounds = compact
+      ? {
+          left: landscape ? 214 : 12,
+          right: innerWidth - (landscape ? 64 : 12),
+          top: landscape
+            ? 58
+            : document.querySelector(".search")!.getBoundingClientRect()
+                .bottom + 6,
+          bottom:
+            document.querySelector("#orbit-controls")!.getBoundingClientRect()
+              .top - 6,
+        }
+      : undefined;
+    return orbit.resize(camera, innerWidth, innerHeight, bounds);
+  }
   camera.aspect = innerWidth / innerHeight;
   camera.setViewOffset(
     innerWidth,
@@ -180,7 +200,7 @@ function viewport() {
   );
 }
 export function rotate(dx: number, dy: number) {
-  if (!chase) return orbit.drag(dx, dy);
+  if (!chase) return orbit.drag(dx, dy, undefined, undefined, Boolean(style));
   azimuth += dx * 0.009;
   pitch = T.MathUtils.clamp(pitch + dy * 0.008, 0.025, 1.55);
 }

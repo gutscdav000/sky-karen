@@ -35,13 +35,19 @@ export class OrbitCamera {
   private halfHeight = 0;
   private framed?: Flight;
   private wholeGlobe = false;
-  resize(camera: PerspectiveCamera, w: number, h: number) {
+  resize(
+    camera: PerspectiveCamera,
+    w: number,
+    h: number,
+    bounds?: { left: number; right: number; top: number; bottom: number },
+  ) {
     // Keep the route between the flight panel, zoom buttons and playback controls.
     const mobile = w < 760;
-    const left = mobile ? 16 : w <= 970 ? 290 : 344;
-    const right = w - (mobile ? 16 : 94);
-    const top = w <= 970 ? 164 : 96;
-    const bottom = h - (mobile ? (h <= 550 ? 150 : 312) : 164);
+    const left = bounds?.left ?? (mobile ? 16 : w <= 970 ? 290 : 344);
+    const right = bounds?.right ?? w - (mobile ? 16 : 94);
+    const top = bounds?.top ?? (w <= 970 ? 164 : 96);
+    const bottom =
+      bounds?.bottom ?? h - (mobile ? (h <= 550 ? 150 : 312) : 164);
     this.x = (left + right) / 2;
     this.y = (top + bottom) / 2;
     this.halfWidth = (right - left) * 0.43;
@@ -163,8 +169,20 @@ export class OrbitCamera {
     this.pose.lon += wrap(lon - this.pose.lon);
     this.pose.lat = lat;
   }
-  drag(dx: number, dy: number, x = this.x, y = this.y) {
+  drag(dx: number, dy: number, x = this.x, y = this.y, consistent = false) {
     this.manual();
+    // Fusion follows Blue Hour. A swipe moves each axis independently,
+    // even when it crosses the horizon or starts over a pole.
+    if (consistent) {
+      const step = Math.min(this.pose.range / this.focal, 0.007);
+      this.pose.lon -= dx * step;
+      this.pose.lat = MathUtils.clamp(
+        this.pose.lat + dy * step,
+        -82 * rad,
+        82 * rad,
+      );
+      return;
+    }
     const before = this.surface(x, y),
       after = this.surface(x + dx, y + dy);
     if (before && after) this.anchor(before, after);

@@ -1,3 +1,4 @@
+import {mobile} from "./mobile.mjs";
 import { chromium } from "playwright-core";
 import assert from "node:assert/strict";
 import { preview } from "vite";
@@ -8,6 +9,7 @@ try {
     channel: "chrome",
     args: ["--enable-unsafe-swiftshader"],
   });
+  await mobile(browser,server.resolvedUrls.local[0]);
   const p = await browser.newPage({ reducedMotion: "reduce" });
   p.setDefaultTimeout(6000);
   const errors = [];

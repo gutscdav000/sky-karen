@@ -101,3 +101,20 @@ test("framing animates along the short longitude arc and yields to manual contro
     ) < 1e-8,
   );
 });
+
+// Camera unit test. A horizontal swipe has the same direction at every latitude.
+test("Fusion swipes turn consistently at the rim, center and outside the globe", () => {
+  const { orbit } = setup(390, 844);
+  const changes = [227, 277, 347, 447, 540].map((y) => {
+    orbit.overview(flights[0]);
+    const { lon, lat } = orbit.pose;
+    orbit.drag(35, 0, 195, y, true);
+    assert.equal(orbit.pose.lat, lat);
+    return orbit.pose.lon - lon;
+  });
+  assert.ok(changes.every((d) => d < 0 && d === changes[0]));
+  const before = orbit.pose.lon;
+  orbit.zoom(2);
+  orbit.drag(35, 0, 195, 347, true);
+  assert.ok(Math.abs(orbit.pose.lon - before) < Math.abs(changes[0]));
+});

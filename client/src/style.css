@@ -481,32 +481,6 @@ input[type="range"]::-webkit-slider-thumb {
   }
 }
 @media (max-width: 759px) {
-  nav {
-    justify-content: start;
-  }
-  section {
-    width: calc(100% - 32px);
-    top: 116px;
-  }
-  .search {
-    width: 230px;
-  }
-  label {
-    height: 40px;
-  }
-  kbd {
-    display: none;
-  }
-  article {
-    position: fixed !important;
-    bottom: 88px;
-    left: 16px;
-    right: 16px;
-    padding: 12px 16px;
-  }
-  .identity {
-    gap: 10px;
-  }
   .badge {
     width: 35px;
     height: 35px;
@@ -543,21 +517,6 @@ input[type="range"]::-webkit-slider-thumb {
   .stats div:last-child strong {
     justify-content: end;
   }
-  #tools {
-    top: 116px;
-    bottom: auto;
-    padding: 1px;
-  }
-  #tools button {
-    width: 36px;
-    height: 35px;
-  }
-  footer {
-    height: 58px;
-    bottom: 14px;
-    padding: 0 9px;
-    gap: 8px;
-  }
   time {
     font-size: 12px;
     padding: 0;
@@ -566,20 +525,11 @@ input[type="range"]::-webkit-slider-thumb {
   time em {
     font-size: 10px;
   }
-  #ticks,
-  #reset {
-    display: none;
-  }
-  #play {
-    width: 32px;
-    height: 32px;
-  }
   #speed {
     width: 40px;
     font-size: 11px;
   }
   #hint {
-    bottom: 277px;
     left: 50%;
     font-size: 10px;
     padding: 6px;
@@ -601,19 +551,8 @@ input[type="range"]::-webkit-slider-thumb {
   }
 }
 @media (max-height: 550px) {
-  .detail {
-    display: none;
-  }
   #hint {
     display: none !important;
-  }
-  #tools {
-    bottom: 88px;
-    top: auto;
-  }
-  footer {
-    bottom: 8px;
-    height: 55px;
   }
 }
 body:not([data-page="orbit"], [data-page="chase"], [data-page="fusion"])
@@ -662,16 +601,6 @@ body:is([data-page="orbit"], [data-page="fusion"]) #orbit-controls {
   --p: 0%;
 }
 @media (max-width: 759px) {
-  body:is([data-page="orbit"], [data-page="fusion"]) #orbit-controls {
-    bottom: 264px;
-    left: 50%;
-    gap: 6px;
-    padding: 3px 8px;
-    font-size: 11px;
-  }
-  #orbit-controls #tilt {
-    width: clamp(45px, 17vw, 100px);
-  }
   #frame-route {
     font-size: 11px;
     padding: 0;
@@ -686,12 +615,6 @@ body:is([data-page="orbit"], [data-page="fusion"]) #orbit-controls {
   #orbit-controls > span,
   #frame-route svg {
     display: none;
-  }
-}
-@media (max-height: 550px) {
-  body:is([data-page="orbit"], [data-page="fusion"]) #orbit-controls {
-    bottom: 70px;
-    left: 50%;
   }
 }
 #style-picker {
@@ -775,14 +698,6 @@ body[data-page="fusion"] #style-picker {
   }
 }
 @media (max-width: 759px) {
-  body[data-page="fusion"] #style-picker {
-    top: 116px;
-    right: 62px;
-    padding: 1px;
-  }
-  body[data-page="fusion"] .search {
-    width: calc(100% - 182px);
-  }
   #style-picker button {
     gap: 5px;
     height: 38px;
@@ -796,12 +711,312 @@ body[data-page="fusion"] #style-picker {
     padding: 0 8px;
     gap: 5px;
   }
-  body[data-page="fusion"] nav a {
-    padding: 0 9px;
-  }
 }
 body[data-page="fusion"][data-style="blue-hour"] #map {
   background:
     var(--stars, none),
     radial-gradient(ellipse at 59% 48%, #0a2751, transparent 55%), #030914;
+}
+html,
+body {
+  width: 100%;
+  height: 100%;
+  overscroll-behavior: none;
+}
+body {
+  height: 100dvh;
+  position: relative;
+}
+button,
+nav a {
+  touch-action: manipulation;
+}
+.summary {
+  display: none;
+}
+@media (max-width: 759px), (max-height: 550px) {
+  body {
+    --pad: 10px;
+  }
+  header {
+    height: 88px;
+    padding: 7px 12px 0;
+    align-items: start;
+  }
+  header strong {
+    font-size: 18px;
+  }
+  header strong svg {
+    width: 26px;
+  }
+  aside {
+    margin-top: 4px;
+  }
+  header nav {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    width: 100%;
+    height: 46px;
+    display: grid;
+    grid-template-columns: 1.24fr 1.1fr repeat(3, 1fr);
+    overflow: visible;
+  }
+  header nav a,
+  body[data-page="fusion"] header nav a {
+    padding: 0;
+    font-size: clamp(11px, 3.3vw, 14px);
+  }
+  header nav a svg {
+    display: none;
+  }
+  section {
+    top: 96px;
+    width: calc(100% - 20px);
+  }
+  .search {
+    width: calc(100% - 54px);
+    max-width: 310px;
+    margin: 0;
+  }
+  label {
+    height: 42px;
+  }
+  label input {
+    font-size: 16px;
+  }
+  label input::placeholder {
+    font-size: 13px;
+  }
+  #results button {
+    height: 44px;
+  }
+  body[data-page="fusion"] #style-picker {
+    top: 96px;
+    right: 64px;
+    padding: 1px;
+  }
+  body[data-page="fusion"] .search {
+    width: calc(100% - 190px);
+  }
+  #style-picker button {
+    height: 40px;
+  }
+  #style-toggle {
+    min-width: 123px;
+  }
+  #tools {
+    top: 96px;
+    right: 10px;
+    bottom: auto;
+    padding: 0;
+  }
+  #tools button {
+    width: 44px;
+    height: 44px;
+  }
+  footer {
+    height: 52px;
+    bottom: 8px;
+    padding: 0 8px;
+    gap: 6px;
+  }
+  #play,
+  #speed {
+    height: 40px;
+    width: 40px;
+  }
+  #timeline input {
+    height: 40px;
+    display: block;
+    margin: 0;
+  }
+  #ticks,
+  #reset,
+  kbd {
+    display: none;
+  }
+  article {
+    position: fixed !important;
+    bottom: 68px;
+    left: 10px;
+    right: 10px;
+    padding: 7px 12px;
+  }
+  article.collapsed {
+    padding: 4px 6px 4px 12px;
+  }
+  .identity {
+    gap: 6px;
+  }
+  .identity button {
+    height: 44px;
+    width: 44px;
+  }
+  .collapsed .identity small {
+    display: none;
+  }
+  .collapsed .summary {
+    display: block;
+    font: 12px var(--mono);
+    color: var(--muted);
+  }
+  .collapsed .badge {
+    width: 30px;
+    height: 30px;
+    margin-right: 3px;
+  }
+  .collapsed .badge svg {
+    width: 18px;
+  }
+  body:is([data-page="orbit"], [data-page="fusion"]) #orbit-controls {
+    left: 50%;
+    bottom: 130px;
+    width: min(360px, calc(100% - 20px));
+    justify-content: space-between;
+    gap: 4px;
+    padding: 0 6px;
+    font-size: 11px;
+  }
+  #orbit-controls button,
+  #orbit-controls #tilt {
+    height: 44px;
+  }
+  #orbit-controls #tilt {
+    flex: 1;
+    min-width: 40px;
+    max-width: 100px;
+  }
+  #frame-route {
+    padding: 0;
+    font-size: 11px;
+  }
+  #orbit-controls small {
+    font-size: 10px;
+    padding-left: 4px;
+  }
+  #hint {
+    bottom: 130px;
+    left: 50%;
+    font-size: 10px;
+  }
+  body:has(article:not(.collapsed):not([hidden])) :is(#orbit-controls, #hint) {
+    bottom: 266px;
+  }
+  body:has(article[hidden]) :is(#orbit-controls, #hint) {
+    bottom: 68px;
+  }
+  section:focus-within {
+    z-index: 4;
+  }
+}
+@media (max-width: 365px) {
+  .collapsed .badge,
+  #lens {
+    display: none;
+  }
+  #style-toggle svg:first-child {
+    display: none;
+  }
+  #style-toggle {
+    min-width: 104px;
+  }
+  body[data-page="fusion"] .search {
+    width: calc(100% - 174px);
+  }
+  #speed {
+    width: 36px;
+  }
+  #orbit-controls #frame-route svg {
+    display: none;
+  }
+}
+@media (max-height: 550px) and (min-width: 560px) {
+  header {
+    height: 50px;
+    padding: 0 var(--pad);
+    align-items: center;
+  }
+  header nav {
+    position: static;
+    width: min(68%, 500px);
+    height: 100%;
+  }
+  header nav a,
+  body[data-page="fusion"] header nav a {
+    font-size: 12px;
+  }
+  aside {
+    display: none;
+  }
+  section {
+    top: 58px;
+    width: 192px;
+  }
+  .search,
+  body[data-page="fusion"] .search {
+    width: 100%;
+  }
+  body[data-page="fusion"] #style-picker {
+    top: 58px;
+    right: 64px;
+  }
+  #style-picker button {
+    font-size: 12px;
+    gap: 6px;
+    padding: 0 6px;
+  }
+  #tools {
+    top: 58px;
+  }
+  article,
+  article.collapsed {
+    position: relative !important;
+    inset: auto;
+    margin-top: 6px;
+    padding: 5px 6px;
+  }
+  .identity .badge,
+  .identity .summary,
+  .identity small {
+    display: none;
+  }
+  h2 {
+    font-size: 15px;
+  }
+  .identity {
+    gap: 2px;
+  }
+  .detail {
+    display: block;
+  }
+  .route {
+    padding: 0;
+    margin: 0;
+    border: 0;
+  }
+  .route b {
+    font-size: 16px;
+  }
+  .route small,
+  .stats,
+  .model {
+    display: none;
+  }
+  #orbit-controls #frame-route svg {
+    display: none;
+  }
+  body:has(article) :is(#orbit-controls, #hint),
+  body:is([data-page="orbit"], [data-page="fusion"]) #orbit-controls,
+  #hint {
+    top: auto;
+    bottom: 68px;
+    left: 50%;
+    width: min(360px, calc(100% - 24px));
+  }
+}
+@media (max-height: 550px) and (min-width: 560px) {
+  body:has(article:not(.collapsed):not([hidden])) :is(#orbit-controls, #hint) {
+    bottom: 68px;
+  }
 }

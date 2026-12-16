@@ -25,6 +25,12 @@ Press / to search by flight, airline, city, or airport code. Press Enter for the
 
 All flights are fictional. Each aircraft follows a repeating great-circle route with a simplified climb and descent. The simulation restarts at midnight UTC. It uses no live feeds. Altitude starts with local examples.
 
+## Touch controls
+
+Tap a view in the top row. Drag with one finger and pinch with two fingers to zoom. On small screens, tap the chevron beside the flight number to show details.
+
+Fusion uses Blue Hour’s separate horizontal and vertical rotation. Swipe anywhere on the map, including outside the globe. Zoom in for finer control. Orbit keeps its surface tracking.
+
 ## Verification
 
 - `npm test` checks route endpoints, time wrapping, and altitude.
