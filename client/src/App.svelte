@@ -63,6 +63,14 @@
       <path d="M1 14 39 1 16 34 15 21 32 7 11 18Z" />
     </svg>SkyKaren
   </strong>
+  <button
+    id="airport"
+    title="Preview Tampa International Airport traffic at 14:32 UTC"
+    disabled={!app.scene}
+    onclick={() => app.previewTampa()}
+  >
+    TPA
+  </button>
   <aside><i></i>Simulation</aside>
 </header>
 <section>
@@ -72,3 +80,24 @@
 <CameraControls {app} bind:controls />
 <StylePicker {app} />
 <PlaybackBar {app} />
+
+<style>
+  #airport {
+    margin-left: auto;
+    width: 54px;
+    min-height: 34px;
+    color: var(--accent);
+    border: 1px solid var(--line);
+    font-weight: 800;
+    letter-spacing: 1px;
+    background: color-mix(in srgb, var(--accent) 8%, transparent);
+  }
+  @media (max-width: 370px) {
+    header {
+      gap: 6px;
+    }
+    #airport {
+      width: 46px;
+    }
+  }
+</style>

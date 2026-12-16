@@ -49,4 +49,9 @@
     color: var(--muted);
     font: 10px var(--mono);
   }
+  @media (max-width: 759px), (max-height: 550px) {
+    #ticks {
+      display: none;
+    }
+  }
 </style>

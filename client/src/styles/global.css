@@ -46,7 +46,7 @@ button:focus-visible {
   outline: 2px solid var(--accent);
 }
 #map,
-canvas {
+#map > canvas {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -634,7 +634,6 @@ button {
     display: block;
     margin: 0;
   }
-  #ticks,
   #reset,
   kbd {
     display: none;
@@ -851,6 +850,9 @@ body[data-style="orbit"] {
     font-size: 0;
     padding: 0;
     border: 0;
+  }
+  #orbit-controls small[hidden] {
+    display: none;
   }
   #orbit-controls:not(.chasing) small:after {
     content: "×60";
