@@ -43,7 +43,10 @@ pub enum Error {
         message: String,
     },
 
-    /// The client could not be configured, for example because of an invalid URL.
+    /// The HTTP client could not be created, or a request path did not
+    /// resolve against the base URL. Settings are checked when they are made
+    /// ([`super::ApiKey::parse`], [`crate::net::BaseUrl::parse`]), so this
+    /// does not report bad input.
     #[error("invalid ADSB.lol client configuration: {0}")]
     Configuration(String),
 

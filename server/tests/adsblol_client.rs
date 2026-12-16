@@ -2,12 +2,14 @@
 //! status mapping and the daily request budget. Uses only the public API.
 
 use std::io::Write;
+use std::num::NonZeroU32;
 use std::time::Duration;
 
 use flate2::Compression;
 use flate2::write::GzEncoder;
-use sky_karen::adsblol::{ApiKey, Client, Error, TraceSpan};
+use sky_karen::adsblol::{ApiKey, Client, Error, Settings, TraceSpan};
 use sky_karen::domain::Icao24;
+use sky_karen::net::BaseUrl;
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -19,10 +21,16 @@ fn aircraft() -> Icao24 {
 }
 
 fn client(server: &MockServer, key: Option<&str>) -> Client {
-    Client::builder(key.map(ApiKey::new))
-        .api_base_url(server.uri().parse().unwrap())
-        .build()
-        .unwrap()
+    Client::new(Settings {
+        api_key: key.map(|key| ApiKey::parse(key).unwrap()),
+        api_base_url: Some(base_url(server)),
+        ..Settings::default()
+    })
+    .unwrap()
+}
+
+fn base_url(server: &MockServer) -> BaseUrl {
+    BaseUrl::parse(&server.uri()).unwrap()
 }
 
 /// The fixture as ADSB.lol sends it: gzip-encoded whatever the request asked.
@@ -196,11 +204,12 @@ async fn a_body_that_is_not_a_trace_is_a_decode_error() {
 async fn a_spent_budget_stops_requests_before_sending() {
     let server = MockServer::start().await;
     respond(&server, FULL_PATH, ResponseTemplate::new(404)).await;
-    let client = Client::builder(None)
-        .api_base_url(server.uri().parse().unwrap())
-        .daily_request_limit(2)
-        .build()
-        .unwrap();
+    let client = Client::new(Settings {
+        api_base_url: Some(base_url(&server)),
+        daily_request_limit: NonZeroU32::new(2),
+        ..Settings::default()
+    })
+    .unwrap();
 
     assert_eq!(client.remaining_requests(), 2);
     // A 404 still spends a request.
@@ -218,32 +227,30 @@ async fn a_spent_budget_stops_requests_before_sending() {
 
 #[test]
 fn default_budget_depends_on_the_key() {
-    let keyless = Client::new(None).unwrap();
-    let keyed = Client::new(Some(ApiKey::new("k"))).unwrap();
+    let keyless = Client::new(Settings::default()).unwrap();
+    let keyed = Client::new(Settings {
+        api_key: Some(ApiKey::parse("k").unwrap()),
+        ..Settings::default()
+    })
+    .unwrap();
     assert_eq!(keyless.remaining_requests(), 500);
     assert_eq!(keyed.remaining_requests(), 1_000);
 }
 
 #[test]
 fn the_key_never_appears_in_debug_output() {
-    let key = ApiKey::new("very-secret-key");
-    let client = Client::new(Some(key.clone())).unwrap();
+    let key = ApiKey::parse("very-secret-key").unwrap();
+    let settings = Settings {
+        api_key: Some(key.clone()),
+        ..Settings::default()
+    };
+    assert!(!format!("{settings:?}").contains("very-secret"));
+    let client = Client::new(settings).unwrap();
     assert!(!format!("{key:?}").contains("very-secret"));
     assert!(!format!("{client:?}").contains("very-secret"));
 }
 
 #[test]
-fn a_key_that_cannot_be_a_header_is_a_configuration_error() {
-    let error = Client::new(Some(ApiKey::new("bad\nkey"))).unwrap_err();
-    assert!(matches!(error, Error::Configuration(_)), "{error:?}");
-}
-
-#[test]
-fn a_base_url_that_is_not_http_is_rejected() {
-    let error = Client::builder(None)
-        .api_base_url("ftp://api.adsb.lol/".parse().unwrap())
-        .build()
-        .unwrap_err();
-
-    assert!(matches!(error, Error::Configuration(_)), "{error:?}");
+fn a_key_that_cannot_be_a_header_is_rejected() {
+    assert!(ApiKey::parse("bad\nkey").is_err());
 }

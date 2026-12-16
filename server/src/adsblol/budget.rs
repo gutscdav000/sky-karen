@@ -4,6 +4,8 @@
 //! fixed 24-hour window aligned to the Unix epoch (not a local or UTC midnight
 //! reset), so each window starts at a multiple of 86,400 seconds.
 
+use std::num::NonZeroU32;
+
 use jiff::{SignedDuration, Timestamp};
 
 const WINDOW_SECONDS: i64 = 86_400;
@@ -17,9 +19,9 @@ pub(super) struct Budget {
 }
 
 impl Budget {
-    pub(super) const fn new(limit: u32) -> Self {
+    pub(super) const fn new(limit: NonZeroU32) -> Self {
         Self {
-            limit,
+            limit: limit.get(),
             window: i64::MIN,
             spent: 0,
         }
@@ -67,9 +69,13 @@ mod tests {
         Timestamp::from_second(seconds).unwrap()
     }
 
+    fn limit(n: u32) -> NonZeroU32 {
+        NonZeroU32::new(n).unwrap()
+    }
+
     #[test]
     fn spends_up_to_the_limit_then_reports_the_window_end() {
-        let mut budget = Budget::new(2);
+        let mut budget = Budget::new(limit(2));
         let now = at(1_797_432_608); // 2026-12-16T14:50:08Z
         assert_eq!(budget.remaining(now), 2);
         assert_eq!(budget.try_spend(now), Ok(()));
@@ -81,17 +87,11 @@ mod tests {
 
     #[test]
     fn a_new_window_starts_exactly_at_a_multiple_of_one_day() {
-        let mut budget = Budget::new(1);
+        let mut budget = Budget::new(limit(1));
         let last_second = at(WINDOW_SECONDS * 20_000 - 1);
         let next_window = at(WINDOW_SECONDS * 20_000);
         assert_eq!(budget.try_spend(last_second), Ok(()));
         assert!(budget.try_spend(last_second).is_err());
         assert_eq!(budget.try_spend(next_window), Ok(()));
-    }
-
-    #[test]
-    fn a_zero_limit_refuses_everything() {
-        let mut budget = Budget::new(0);
-        assert!(budget.try_spend(at(0)).is_err());
     }
 }

@@ -8,7 +8,7 @@
 //! These confirm ADSB.lol still behaves the way our fixtures and
 //! `docs/providers/adsblol.md` assume.
 
-use sky_karen::adsblol::{self, ApiKey, TraceSpan};
+use sky_karen::adsblol::{self, ApiKey, Settings, TraceSpan};
 use sky_karen::domain::{BoundingBox, Icao24};
 use sky_karen::opensky::{self, Area, Credentials, StatesQuery};
 
@@ -16,8 +16,12 @@ fn adsblol_client() -> adsblol::Client {
     let key = std::env::var("ADSB_LOL_API_KEY")
         .ok()
         .filter(|key| !key.is_empty())
-        .map(ApiKey::new);
-    adsblol::Client::new(key).unwrap()
+        .map(|key| ApiKey::parse(&key).unwrap());
+    adsblol::Client::new(Settings {
+        api_key: key,
+        ..Settings::default()
+    })
+    .unwrap()
 }
 
 /// An aircraft that is airborne now, found through OpenSky (the live source).
@@ -67,7 +71,11 @@ async fn traces_of_an_airborne_aircraft_decode() {
 #[ignore = "spends ADSB.lol quota"]
 async fn an_invalid_key_is_rejected() {
     // Undocumented: ADSB.lol answers 401 here, while no key at all succeeds.
-    let client = adsblol::Client::new(Some(ApiKey::new("sky-karen-invalid-key"))).unwrap();
+    let client = adsblol::Client::new(Settings {
+        api_key: Some(ApiKey::parse("sky-karen-invalid-key").unwrap()),
+        ..Settings::default()
+    })
+    .unwrap();
     let error = client
         .trace("a00001".parse().unwrap(), TraceSpan::Recent)
         .await

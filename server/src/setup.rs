@@ -6,7 +6,7 @@ use std::error::Error as StdError;
 
 use thiserror::Error;
 
-use crate::config::{AdsbLolConfig, Config, LogFormat, LoggingConfig, OpenSkyConfig};
+use crate::config::{Config, LogFormat, LoggingConfig, OpenSkyConfig};
 use sky_karen::adsblol;
 use sky_karen::opensky::{self, Client};
 
@@ -45,7 +45,7 @@ pub(crate) fn setup(config: Config) -> Result<App, SetupError> {
     init_logging(config.logging)?;
     Ok(App {
         opensky: build_opensky(config.opensky)?,
-        adsblol: build_adsblol(config.adsblol)?,
+        adsblol: adsblol::Client::new(config.adsblol)?,
     })
 }
 
@@ -70,20 +70,6 @@ fn build_opensky(config: OpenSkyConfig) -> Result<Client, opensky::Error> {
     }
     if let Some(timeout) = config.timeout {
         builder = builder.timeout(timeout);
-    }
-    builder.build()
-}
-
-fn build_adsblol(config: AdsbLolConfig) -> Result<adsblol::Client, adsblol::Error> {
-    let mut builder = adsblol::Client::builder(config.api_key);
-    if let Some(url) = config.api_base_url {
-        builder = builder.api_base_url(url);
-    }
-    if let Some(timeout) = config.timeout {
-        builder = builder.timeout(timeout);
-    }
-    if let Some(limit) = config.daily_request_limit {
-        builder = builder.daily_request_limit(limit);
     }
     builder.build()
 }
