@@ -55,10 +55,10 @@ fn init_logging(config: LoggingConfig) -> Result<(), SetupError> {
 fn build_opensky(config: OpenSkyConfig) -> Result<Client, opensky::Error> {
     let mut builder: ClientBuilder = Client::builder(config.credentials);
     if let Some(url) = config.api_base_url {
-        builder = builder.api_base_url(url.as_str());
+        builder = builder.api_base_url(url);
     }
     if let Some(url) = config.token_url {
-        builder = builder.token_url(url.as_str());
+        builder = builder.token_url(url);
     }
     if let Some(timeout) = config.timeout {
         builder = builder.timeout(timeout);

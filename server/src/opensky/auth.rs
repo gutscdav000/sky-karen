@@ -5,10 +5,11 @@
 //! single-flight: when several requests are rejected at once, only the first
 //! fetches a new token and the rest reuse it.
 
-use reqwest::{StatusCode, Url};
+use reqwest::StatusCode;
 use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 use tokio::sync::Mutex;
+use url::Url;
 
 use super::error::Error;
 
