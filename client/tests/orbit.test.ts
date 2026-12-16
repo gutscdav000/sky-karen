@@ -1,4 +1,4 @@
-import test from "node:test";
+import {test} from "vitest";
 import assert from "node:assert/strict";
 import { PerspectiveCamera, Raycaster, Sphere, Vector2, Vector3 } from "three";
 import { OrbitCamera, flightPoint, earthPoint } from "../src/orbit.ts";
