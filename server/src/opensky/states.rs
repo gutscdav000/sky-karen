@@ -117,7 +117,7 @@ impl Client {
             (StatusCode::FORBIDDEN, At::Time(requested)) => {
                 Err(Error::TimeOutOfRange { requested })
             }
-            _ => wire::decode_snapshot(&reply.success()?).map_err(|e| Error::Decode(Box::new(e))),
+            _ => Ok(wire::decode_snapshot(&reply.success()?)?),
         }
     }
 }

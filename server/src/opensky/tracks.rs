@@ -28,6 +28,6 @@ impl Client {
         if reply.status == StatusCode::NOT_FOUND {
             return Ok(None);
         }
-        wire::decode_track(&reply.success()?).map_err(|e| Error::Decode(Box::new(e)))
+        Ok(wire::decode_track(&reply.success()?)?)
     }
 }
