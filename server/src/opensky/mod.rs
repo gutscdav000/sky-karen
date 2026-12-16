@@ -6,8 +6,9 @@
 //! - `GET /tracks/all?time=0`: the path an aircraft has flown on its current
 //!   flight ([`Client::live_track`]).
 //!
-//! Everything shaped like OpenSky's JSON stays private to this module; callers
-//! only see the types re-exported here. Provider quirks are recorded in
+//! Everything shaped like OpenSky's JSON stays private to this module. Results
+//! are the provider-neutral types in [`crate::domain`]; only the query and error
+//! types here are OpenSky's own. Provider quirks are recorded in
 //! `docs/providers/opensky.md`.
 
 mod auth;
@@ -19,6 +20,4 @@ mod types;
 pub use auth::Credentials;
 pub use client::{Client, ClientBuilder};
 pub use error::Error;
-pub use types::{
-    Area, At, Bucket, PositionSource, Snapshot, StateVector, StatesQuery, Track, Waypoint,
-};
+pub use types::{Area, At, Bucket, StatesQuery};

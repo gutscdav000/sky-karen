@@ -22,13 +22,13 @@ use thiserror::Error;
 use tracing_subscriber::EnvFilter;
 use url::Url;
 
-use crate::opensky::Credentials;
+use sky_karen::opensky::Credentials;
 
 const DEFAULT_LOG_FILTER: &str = "warn";
 
 /// Everything the program reads from its environment.
 #[derive(Debug)]
-pub struct Config {
+pub(crate) struct Config {
     /// How to reach OpenSky.
     pub opensky: OpenSkyConfig,
     /// How to log.
@@ -39,7 +39,7 @@ pub struct Config {
 ///
 /// `None` means "use the client's own default".
 #[derive(Debug)]
-pub struct OpenSkyConfig {
+pub(crate) struct OpenSkyConfig {
     /// The API client ID and secret.
     pub credentials: Credentials,
     /// Replacement for the production API base URL.
@@ -52,7 +52,7 @@ pub struct OpenSkyConfig {
 
 /// Settings for log output. Logs always go to stderr.
 #[derive(Debug)]
-pub struct LoggingConfig {
+pub(crate) struct LoggingConfig {
     /// How each event is rendered.
     pub format: LogFormat,
     /// Which events are kept.
@@ -61,7 +61,7 @@ pub struct LoggingConfig {
 
 /// How log events are rendered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LogFormat {
+pub(crate) enum LogFormat {
     /// Human-readable lines.
     Text,
     /// One JSON object per event.
@@ -70,17 +70,17 @@ pub enum LogFormat {
 
 /// One variable that is missing or unusable.
 #[derive(Debug, Error, PartialEq, Eq)]
-#[error("{variable}: {problem}")]
-pub struct Problem {
+#[error("{variable}: {reason}")]
+pub(crate) struct Problem {
     /// The variable's name.
     pub variable: &'static str,
     /// What is wrong with it. Never contains a secret value.
-    pub problem: String,
+    pub reason: String,
 }
 
 /// Every problem found in the environment.
 #[derive(Debug, PartialEq, Eq)]
-pub struct ConfigError {
+pub(crate) struct ConfigError {
     /// At least one problem, in the order the variables are documented.
     pub problems: Vec<Problem>,
 }
@@ -103,19 +103,14 @@ impl Config {
     /// # Errors
     ///
     /// Returns every missing or invalid variable at once.
-    pub fn from_env() -> Result<Self, ConfigError> {
+    pub(crate) fn from_env() -> Result<Self, ConfigError> {
         Self::from_lookup(|name| std::env::var(name))
     }
 
     /// Reads variables through `lookup`, which has the signature of
-    /// [`std::env::var`]. Empty values count as missing.
-    ///
-    /// # Errors
-    ///
-    /// Returns every missing or invalid variable at once.
-    pub fn from_lookup(
-        lookup: impl Fn(&str) -> Result<String, VarError>,
-    ) -> Result<Self, ConfigError> {
+    /// [`std::env::var`]. Empty values count as missing. Separate from
+    /// [`Config::from_env`] so tests can supply variables.
+    fn from_lookup(lookup: impl Fn(&str) -> Result<String, VarError>) -> Result<Self, ConfigError> {
         let mut reader = Reader {
             lookup,
             problems: Vec::new(),
@@ -183,10 +178,10 @@ struct Reader<F> {
 }
 
 impl<F: Fn(&str) -> Result<String, VarError>> Reader<F> {
-    fn problem(&mut self, variable: &'static str, problem: impl Into<String>) {
+    fn problem(&mut self, variable: &'static str, reason: impl Into<String>) {
         self.problems.push(Problem {
             variable,
-            problem: problem.into(),
+            reason: reason.into(),
         });
     }
 
@@ -373,7 +368,7 @@ mod tests {
         .unwrap_err();
 
         assert_eq!(error.problems.len(), 1);
-        assert!(error.problems[0].problem.contains("UTF-8"));
+        assert!(error.problems[0].reason.contains("UTF-8"));
     }
 
     #[test]

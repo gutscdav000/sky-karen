@@ -31,5 +31,5 @@ unsafe_code = "forbid"
 [lints.clippy]
 pedantic = { level = "warn", priority = -1 }
 # Module paths such as `opensky::OpenSkyError` would be redundant; we avoid them,
-# but the lint also fires on unavoidable cases like `core::geo::GeoError`.
+# but the lint also fires on unavoidable cases like `domain::geo::GeoError`.
 module_name_repetitions = "allow"
