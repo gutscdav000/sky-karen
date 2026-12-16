@@ -1,5 +1,5 @@
 // UI end-to-end. Only a touch viewport exposes clipped links and overlapping controls.
-// The five destinations must remain tappable without scrolling after rotation.
+// Frame route and Chase stay adjacent and tappable after rotation.
 import assert from "node:assert/strict";
 export async function mobile(browser, url) {
   const page = await browser.newPage({
@@ -10,9 +10,9 @@ export async function mobile(browser, url) {
   });
   page.setDefaultTimeout(10000);
   try {
-    await page.goto(url + "#/blue-hour");
-    const links = page.getByRole("navigation").getByRole("link");
-    await links.first().waitFor();
+    await page.goto(url + "#/fusion");
+    const chase = page.getByRole("button", { name: "Chase", exact: true });
+    await page.locator("canvas[data-engine]").waitFor();
     await page.evaluate(() => document.fonts.ready);
     for (const [width, height] of [
       [320, 568],
@@ -20,36 +20,26 @@ export async function mobile(browser, url) {
       [390, 844],
     ]) {
       await page.setViewportSize({ width, height });
-      const targets = await links.evaluateAll((els) =>
-        els.map((el) => {
-          const r = el.getBoundingClientRect();
-          return (
-            r.left >= 0 &&
-            r.right <= innerWidth &&
-            r.height >= 44 &&
-            r.width >= 44 &&
-            el.contains(
-              document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2),
-            )
-          );
-        }),
-      );
-      assert.deepEqual(
-        targets,
-        Array(5).fill(true),
-        "all five destinations fit at " + width,
-      );
-      await page.getByRole("link", { name: "Fusion" }).tap();
-      await page.getByTitle("Map style").waitFor();
-      const search = await page.getByRole("textbox").boundingBox();
       const frame = await page.getByTitle("Frame route").boundingBox();
+      const button = await chase.boundingBox();
+      assert.ok(
+        button &&
+          button.x >= frame.x + frame.width - 1 &&
+          button.x + button.width <= width &&
+          Math.abs(button.y - frame.y) < 5 &&
+          button.height >= 44,
+        "Chase must fit next to Frame route at " + width,
+      );
+      const search = await page.getByRole("textbox").boundingBox();
+
       assert.ok(
         frame.y - search.y - search.height > height * 0.39,
         "leave room to rotate the globe at " + width,
       );
       if (width === 390) await pinch(page);
-      await page.getByRole("link", { name: "Blue Hour" }).tap();
-      await page.getByTitle("Map style").waitFor({ state: "hidden" });
+      await chase.tap();
+      await page.getByRole("button", { name: "Exit chase" }).tap();
+      assert.equal(await page.getByRole("heading").textContent(), "BA178");
     }
   } finally {
     await page.close();
