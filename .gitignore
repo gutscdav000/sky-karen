@@ -1,5 +1,5 @@
 # Rust build output
-/target/
+/server/target/
 # Nix build output links
 /result
 /result-*
