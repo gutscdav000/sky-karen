@@ -1,9 +1,13 @@
-//! Public query types for the OpenSky client.
+//! `GET /states/all`: aircraft states for an area, now or up to an hour back.
 
 use jiff::{SignedDuration, Timestamp};
+use reqwest::StatusCode;
 
+use super::client::Client;
+use super::credits::Bucket;
 use super::error::Error;
-use crate::domain::BoundingBox;
+use super::wire;
+use crate::domain::{BoundingBox, Snapshot};
 
 /// How far back OpenSky serves state history.
 const HISTORY_WINDOW: SignedDuration = SignedDuration::from_hours(1);
@@ -46,7 +50,7 @@ impl StatesQuery {
         }
     }
 
-    /// Credits this query will consume from the [`Bucket::States`](super::Bucket::States) budget.
+    /// Credits this query will consume from the [`Bucket::States`] budget.
     ///
     /// Regions cost 1 credit up to 25 square degrees, 2 up to 100, 3 up to 400,
     /// and 4 beyond that; a global query costs 4.
@@ -64,7 +68,7 @@ impl StatesQuery {
     }
 
     /// Rejects a past moment OpenSky would not serve, before spending credits.
-    pub(super) fn check_window(&self, now: Timestamp) -> Result<(), Error> {
+    fn check_window(&self, now: Timestamp) -> Result<(), Error> {
         match self.at {
             At::Time(requested) if requested > now || requested < now - HISTORY_WINDOW => {
                 Err(Error::TimeOutOfRange { requested })
@@ -74,7 +78,7 @@ impl StatesQuery {
     }
 
     /// The query string. Categories (`extended=1`) are always requested.
-    pub(super) fn params(&self) -> Vec<(&'static str, String)> {
+    fn params(&self) -> Vec<(&'static str, String)> {
         let mut params = vec![("extended", "1".to_owned())];
         if let Area::Region(bbox) = self.area {
             params.extend([
@@ -88,6 +92,33 @@ impl StatesQuery {
             params.push(("time", requested.as_second().to_string()));
         }
         params
+    }
+}
+
+impl Client {
+    /// Aircraft states for an area, now or up to one hour back.
+    ///
+    /// An aircraft's `last_position_at` is `None` when OpenSky received no
+    /// position in the 15 seconds before the snapshot.
+    ///
+    /// Costs [`StatesQuery::cost`] credits from [`Bucket::States`].
+    ///
+    /// # Errors
+    /// [`Error::TimeOutOfRange`] for a moment outside the last hour (checked
+    /// before sending), plus the errors described on [`Error`].
+    #[tracing::instrument(skip(self, query), fields(cost = query.cost()))]
+    pub async fn states(&self, query: &StatesQuery) -> Result<Snapshot, Error> {
+        query.check_window(Timestamp::now())?;
+        let reply = self
+            .call(Bucket::States, "states/all", &query.params())
+            .await?;
+        match (reply.status, query.at) {
+            // OpenSky answers 403 for history it won't serve, e.g. under clock skew.
+            (StatusCode::FORBIDDEN, At::Time(requested)) => {
+                Err(Error::TimeOutOfRange { requested })
+            }
+            _ => wire::decode_snapshot(&reply.success()?).map_err(|e| Error::Decode(Box::new(e))),
+        }
     }
 }
 

@@ -1,21 +1,17 @@
-//! The OpenSky client: construction, the endpoints, and the request path
-//! every endpoint shares.
+//! The OpenSky client: construction, and the request path every endpoint
+//! shares. The endpoints themselves live in `states.rs` and `tracks.rs`.
 
 use std::fmt;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use jiff::Timestamp;
 use reqwest::StatusCode;
 use url::Url;
 
 use super::auth::{Credentials, TokenProvider};
 use super::credits::{self, Bucket, CreditLedger};
-use super::dto;
 use super::error::{Error, truncate};
 use super::http::Http;
-use super::types::{At, StatesQuery};
-use crate::domain::{Icao24, Snapshot, Track};
 
 const DEFAULT_API_BASE_URL: &str = "https://opensky-network.org/api/";
 const DEFAULT_TOKEN_URL: &str =
@@ -57,53 +53,6 @@ impl Client {
         }
     }
 
-    /// Aircraft states for an area, now or up to one hour back.
-    ///
-    /// An aircraft's `last_position_at` is `None` when OpenSky received no
-    /// position in the 15 seconds before the snapshot.
-    ///
-    /// Costs [`StatesQuery::cost`] credits from [`Bucket::States`].
-    ///
-    /// # Errors
-    /// [`Error::TimeOutOfRange`] for a moment outside the last hour (checked
-    /// before sending), plus the errors described on [`Error`].
-    #[tracing::instrument(skip(self, query), fields(cost = query.cost()))]
-    pub async fn states(&self, query: &StatesQuery) -> Result<Snapshot, Error> {
-        query.check_window(Timestamp::now())?;
-        let reply = self
-            .call(Bucket::States, "states/all", &query.params())
-            .await?;
-        match (reply.status, query.at) {
-            // OpenSky answers 403 for history it won't serve, e.g. under clock skew.
-            (StatusCode::FORBIDDEN, At::Time(requested)) => {
-                Err(Error::TimeOutOfRange { requested })
-            }
-            _ => dto::decode_snapshot(&reply.success()?).map_err(|e| Error::Decode(Box::new(e))),
-        }
-    }
-
-    /// The path an aircraft has flown on its current flight, or `None` if
-    /// OpenSky has no live track for it.
-    ///
-    /// Waypoints are sparse: OpenSky adds one when the track turns by more than
-    /// 2.5°, the altitude changes by more than 100 m, the on-ground state
-    /// changes, or 15 minutes pass.
-    ///
-    /// Costs 4 credits from [`Bucket::Tracks`].
-    ///
-    /// # Errors
-    /// See [`Error`].
-    #[tracing::instrument(skip(self), fields(%icao24))]
-    pub async fn live_track(&self, icao24: Icao24) -> Result<Option<Track>, Error> {
-        let params = [("icao24", icao24.to_string()), ("time", "0".to_owned())];
-        let reply = self.call(Bucket::Tracks, "tracks/all", &params).await?;
-        // OpenSky answers 404 when it has no live track for the aircraft.
-        if reply.status == StatusCode::NOT_FOUND {
-            return Ok(None);
-        }
-        dto::decode_track(&reply.success()?).map_err(|e| Error::Decode(Box::new(e)))
-    }
-
     /// The bucket's remaining credits as of the last response that reported
     /// them, or `None` before any did.
     #[must_use]
@@ -114,7 +63,7 @@ impl Client {
     /// Sends one request and handles what is the same for every endpoint:
     /// records the credit balance, logs, and turns 429 into
     /// [`Error::RateLimited`]. Every other status is left to the endpoint.
-    async fn call(
+    pub(super) async fn call(
         &self,
         bucket: Bucket,
         path: &str,
@@ -148,14 +97,14 @@ impl Client {
 
 /// A response that got past authorization and rate limiting. What its status
 /// means is up to the endpoint that asked.
-struct Reply {
-    status: StatusCode,
+pub(super) struct Reply {
+    pub(super) status: StatusCode,
     body: Vec<u8>,
 }
 
 impl Reply {
     /// The body of a 2xx response; any other status is [`Error::Provider`].
-    fn success(self) -> Result<Vec<u8>, Error> {
+    pub(super) fn success(self) -> Result<Vec<u8>, Error> {
         if self.status.is_success() {
             Ok(self.body)
         } else {
