@@ -1,0 +1,188 @@
+import { MathUtils, PerspectiveCamera, Ray, Sphere, Vector3 } from "three";
+import { altitude, type Flight, type Point } from "./data.ts";
+
+const rad = Math.PI / 180;
+const globe = new Sphere(new Vector3(), 1);
+const clampLat = (lat: number) => MathUtils.clamp(lat, -89.9 * rad, 89.9 * rad);
+const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+export function earthPoint([a, b]: Point) {
+  const x = a * rad,
+    y = b * rad;
+  return new Vector3(
+    Math.cos(y) * Math.cos(x),
+    Math.sin(y),
+    -Math.cos(y) * Math.sin(x),
+  );
+}
+export function flightPoint(f: Flight, p: number, heightScale: number) {
+  return earthPoint(f.path(p)).multiplyScalar(
+    1 + (altitude(f, p) * heightScale) / 20902260,
+  );
+}
+type Pose = { lon: number; lat: number; range: number; tilt: number };
+function basis({ lon, lat }: Pose) {
+  const up = earthPoint([lon / rad, lat / rad]);
+  const east = new Vector3(-Math.sin(lon), 0, -Math.cos(lon));
+  return { up, east, north: up.clone().cross(east) };
+}
+export class OrbitCamera {
+  pose: Pose = { lon: 0, lat: 0, range: 2, tilt: 0 };
+  private transition?: { from: Pose; to: Pose; start: number };
+  private x = 0;
+  private y = 0;
+  private focal = 0;
+  private halfWidth = 0;
+  private halfHeight = 0;
+  private framed?: Flight;
+  private wholeGlobe = false;
+  resize(camera: PerspectiveCamera, w: number, h: number) {
+    // Keep the route between the flight panel, zoom buttons and playback controls.
+    const mobile = w < 760;
+    const left = mobile ? 16 : w <= 970 ? 290 : 344;
+    const right = w - (mobile ? 16 : 94);
+    const top = w <= 970 ? 164 : 96;
+    const bottom = h - (mobile ? (h <= 550 ? 150 : 312) : 164);
+    this.x = (left + right) / 2;
+    this.y = (top + bottom) / 2;
+    this.halfWidth = (right - left) * 0.43;
+    this.halfHeight = Math.max(55, (bottom - top) * 0.42);
+    this.focal = h / (2 * Math.tan((camera.fov * rad) / 2));
+    camera.setViewOffset(w, h, w / 2 - this.x, h / 2 - this.y, w, h);
+    if (this.framed) {
+      const tilt = this.pose.tilt;
+      if (this.wholeGlobe) this.overview(this.framed);
+      else this.frame(this.framed, false);
+      this.pose.tilt = tilt;
+    }
+  }
+  overview(f: Flight) {
+    this.frame(f, false);
+    this.wholeGlobe = true;
+    // Fit the globe's visible disc, leaving room for the atmosphere.
+    const radius = Math.min(this.halfWidth, this.halfHeight) * 1.06;
+    this.pose.range = Math.max(
+      this.pose.range,
+      Math.hypot(1, this.focal / radius) - 1,
+    );
+  }
+  frame(f: Flight, animate: boolean, now = performance.now()) {
+    const [lon, lat] = f.path(0.5);
+    const to = {
+      lon: lon * rad,
+      lat: clampLat(lat * rad),
+      range: 0.48,
+      tilt: 0,
+    };
+    const { up, east, north } = basis(to);
+    // Bound the elevated path and its ground track in the perspective frustum.
+    for (let i = 0; i <= 200; i++) {
+      const v = flightPoint(f, i / 200, 60);
+      const depth = v.dot(up);
+      to.range = Math.max(
+        to.range,
+        depth -
+          1 +
+          this.focal *
+            Math.max(
+              Math.abs(v.dot(east)) / this.halfWidth,
+              Math.abs(v.dot(north)) / this.halfHeight,
+            ),
+        v.length() / Math.max(0.001, depth) - 0.96,
+      );
+    }
+    this.framed = f;
+    this.wholeGlobe = false;
+    this.transition = animate
+      ? { from: { ...this.pose }, to, start: now }
+      : undefined;
+    if (!animate) this.pose = to;
+  }
+  apply(camera: PerspectiveCamera, now = performance.now()) {
+    if (this.transition) {
+      const { from, to, start } = this.transition;
+      const t = MathUtils.smoothstep(now - start, 0, 850);
+      this.pose = {
+        lon: from.lon + wrap(to.lon - from.lon) * t,
+        lat: MathUtils.lerp(from.lat, to.lat, t),
+        range: MathUtils.lerp(from.range, to.range, t),
+        tilt: from.tilt * (1 - t),
+      };
+      if (t === 1) this.transition = undefined;
+    }
+    const { up, north } = basis(this.pose);
+    const { tilt, range } = this.pose;
+    camera.position
+      .copy(up)
+      .multiplyScalar(1 + range * Math.cos(tilt))
+      .addScaledVector(north, -range * Math.sin(tilt));
+    camera.up
+      .copy(north)
+      .multiplyScalar(Math.cos(tilt))
+      .addScaledVector(up, Math.sin(tilt));
+    camera.lookAt(up);
+    return this.pose.tilt / rad;
+  }
+  private manual() {
+    this.transition = undefined;
+    this.framed = undefined;
+  }
+  tilt(degrees: number) {
+    if (this.transition) this.manual();
+    this.pose.tilt = MathUtils.clamp(degrees, 0, 70) * rad;
+  }
+  // Ray in the target's local east, north, up coordinates.
+  private surface(x: number, y: number) {
+    const { tilt, range } = this.pose;
+    const c = Math.cos(tilt),
+      s = Math.sin(tilt);
+    const v = (this.y - y) / this.focal;
+    return new Ray(
+      new Vector3(0, -range * s, 1 + range * c),
+      new Vector3((x - this.x) / this.focal, v * c + s, v * s - c).normalize(),
+    ).intersectSphere(globe, new Vector3());
+  }
+  private anchor(before: Vector3, after: Vector3) {
+    const { up, north, east } = basis(this.pose);
+    const point = up
+      .multiplyScalar(before.z)
+      .addScaledVector(north, before.y)
+      .addScaledVector(east, before.x);
+    // Solve for latitude first so the globe never rolls around the viewing axis.
+    const angle = Math.asin(
+      MathUtils.clamp(point.y / Math.hypot(after.y, after.z), -1, 1),
+    );
+    const offset = Math.atan2(after.y, after.z);
+    const a = wrap(angle - offset),
+      b = wrap(Math.PI - angle - offset);
+    const lat = clampLat(
+      Math.abs(a - this.pose.lat) < Math.abs(b - this.pose.lat) ? a : b,
+    );
+    const lon =
+      Math.atan2(-point.z, point.x) -
+      Math.atan2(after.x, after.z * Math.cos(lat) - after.y * Math.sin(lat));
+    this.pose.lon += wrap(lon - this.pose.lon);
+    this.pose.lat = lat;
+  }
+  drag(dx: number, dy: number, x = this.x, y = this.y) {
+    this.manual();
+    const before = this.surface(x, y),
+      after = this.surface(x + dx, y + dy);
+    if (before && after) this.anchor(before, after);
+    else {
+      const sensitivity = Math.min(this.pose.range / this.focal, 0.006);
+      this.pose.lon -= dx * sensitivity;
+      this.pose.lat = clampLat(this.pose.lat + dy * sensitivity);
+    }
+  }
+  zoom(factor: number, x = this.x, y = this.y) {
+    this.manual();
+    const before = this.surface(x, y);
+    this.pose.range = MathUtils.clamp(
+      this.pose.range / factor,
+      0.22,
+      Math.max(6, this.pose.range),
+    );
+    const after = this.surface(x, y);
+    if (before && after) this.anchor(before, after);
+  }
+}

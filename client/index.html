@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>SkyKaren • Flight explorer</title>
+  </head>
+  <body>
+    <main id="map" aria-label="Interactive flight map">
+      <canvas id="base"></canvas><canvas id="traffic"></canvas>
+    </main>
+    <header>
+      <strong
+        ><svg viewBox="0 0 40 36">
+          <path d="M1 14 39 1 16 34 15 21 32 7 11 18Z" /></svg
+        >SkyKaren</strong
+      >
+      <nav></nav>
+      <aside><i></i>Simulation</aside>
+    </header>
+    <section>
+      <div class="search panel">
+        <label
+          ><span id="lens"></span
+          ><input
+            placeholder="Search flights or airports"
+            aria-label="Search flights or airports"
+          /><kbd>/</kbd></label
+        >
+        <div id="results"></div>
+      </div>
+      <article class="panel"></article>
+    </section>
+    <div id="tools"></div>
+    <footer class="panel">
+      <button id="play"></button><button id="speed">1×</button><time></time>
+      <div id="timeline">
+        <input
+          type="range"
+          min="0"
+          max="86399"
+          aria-label="Simulation time in UTC"
+        />
+        <div id="ticks"></div>
+      </div>
+      <button id="reset" title="Restart simulation"></button>
+    </footer>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
