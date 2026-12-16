@@ -68,14 +68,14 @@ export function createScene(
       import("./globe/region.ts")
         .then(({ regionLayer }) => {
           if (disposed) return;
-          region = regionLayer(earth.geometry);
-          scene.add(region.surface);
+          region = regionLayer();
+          scene.add(region.outlines);
         })
         .catch((error) => {
           console.warn("Regional outlines unavailable", error);
         });
     }
-    region?.update(style, blend);
+    region?.update(earth.material, style, blend);
     renderer.domElement.dataset.surface =
       region && blend === 1 ? "regional" : "globe";
   }
@@ -331,7 +331,6 @@ export function createScene(
       local.draw(context, t, f, style, glyph);
       return tilt;
     }
-    regionalSurface(chase ? 0 : orbit.regionBlend);
     pixelScale.value =
       (3 * Math.tan(T.MathUtils.degToRad(camera.fov / 2))) / innerHeight;
     if (current !== f) rebuild(f);
@@ -442,6 +441,7 @@ export function createScene(
     });
     routeProgress.value = style === "blue-hour" ? p : 1;
     if (style !== "orbit") earth.material = globeMaterial(style) ?? night;
+    regionalSurface(chase ? 0 : orbit.regionBlend);
     if (!chase) annotate(context, camera, style, f, t, orbit.regionBlend);
     renderer.render(scene, camera);
     return tilt;

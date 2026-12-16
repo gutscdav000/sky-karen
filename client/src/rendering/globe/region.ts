@@ -15,7 +15,7 @@ const colors = {
   orbit: ["#091322", "#292c34", "#e4c993"],
   altitude: ["#101e2c", "#343337", "#cbb597"],
 };
-export function regionLayer(geometry: T.SphereGeometry) {
+export function regionLayer() {
   const canvas = document.createElement("canvas");
   canvas.width = 4096;
   canvas.height = 2048;
@@ -45,28 +45,31 @@ export function regionLayer(geometry: T.SphereGeometry) {
     mask: { value: mask },
     blend: { value: 0 },
   };
-  const fill = new T.ShaderMaterial({
-    uniforms,
-    transparent: true,
-    depthWrite: false,
-    vertexShader: `varying vec2 coord;
- void main(){coord=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
-    fragmentShader: `uniform sampler2D mask;
- uniform vec3 land,water;
- uniform float blend;
- varying vec2 coord;
- void main(){
-   float coverage=texture2D(mask,coord).a;
-   vec2 grid=coord*vec2(36.,18.);
-   vec2 distanceToLine=abs(fract(grid+0.5)-0.5)/max(fwidth(grid),vec2(0.00001));
-   float line=1.-smoothstep(0.,1.,min(distanceToLine.x,distanceToLine.y));
-   vec3 color=mix(water,land,coverage);
-   gl_FragColor=vec4(color+vec3(0.012)*line,blend);
-   #include <colorspace_fragment>
- }`,
-  });
-  const surface = new T.Mesh(geometry, fill);
-  surface.renderOrder = -2;
+  // Blend before the globe writes depth. A second mesh at the same radius
+  // competes for depth samples and exposes random patches of the base image.
+  const blendRegion: T.Material["onBeforeCompile"] = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.fragmentShader =
+      `
+      uniform sampler2D mask;
+      uniform vec3 land, water;
+      uniform float blend;
+    ` +
+      shader.fragmentShader.replace(
+        "#include <opaque_fragment>",
+        `
+      if (blend > 0.0) {
+        float coverage = texture2D(mask, vMapUv).a;
+        vec2 grid = vMapUv * vec2(36., 18.);
+        vec2 distanceToLine = abs(fract(grid + 0.5) - 0.5) / max(fwidth(grid), vec2(0.00001));
+        float line = 1. - smoothstep(0., 1., min(distanceToLine.x, distanceToLine.y));
+        vec3 color = mix(water, land, coverage) + vec3(0.012) * line;
+        outgoingLight = mix(outgoingLight, color, blend);
+      }
+      #include <opaque_fragment>
+    `,
+      );
+  };
   const vertices: number[] = [];
   for (const line of mesh(topology, countries).coordinates.concat(
     lakes.rings,
@@ -84,15 +87,21 @@ export function regionLayer(geometry: T.SphereGeometry) {
   const ink = new T.LineBasicMaterial({ transparent: true, depthWrite: false });
   const outlines = new T.LineSegments(edges, ink);
   outlines.renderOrder = -1;
-  surface.add(outlines);
+
   return {
-    surface,
-    update(style: Style, blend: number) {
-      surface.visible = blend > 0;
+    outlines,
+    update(material: T.Material, style: Style, blend: number) {
+      outlines.visible = blend > 0;
+      uniforms.blend.value = blend;
+      if (!outlines.visible) return;
+      if (material.onBeforeCompile !== blendRegion) {
+        material.onBeforeCompile = blendRegion;
+        material.needsUpdate = true;
+      }
       const [water, land, line] = colors[style];
       uniforms.land.value.set(land);
       uniforms.water.value.set(water);
-      uniforms.blend.value = blend;
+
       ink.color.set(line);
       ink.opacity = blend * 0.8;
     },
