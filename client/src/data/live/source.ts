@@ -3,7 +3,15 @@
 // the model.
 import type { ApiClient } from "../../api/client.ts";
 import type { LiveMeta } from "../../api/types.ts";
-import type { Flight, FlightMeta, Position } from "../../domain/flight.ts";
+import type {
+  AircraftDetails,
+  DetailsResult,
+  Flight,
+  FlightMeta,
+  Position,
+  PositionSource,
+  Telemetry,
+} from "../../domain/flight.ts";
 import type {
   ChaseDamping,
   FeedState,
@@ -23,10 +31,18 @@ import {
   type Timer,
 } from "./poller.ts";
 import { LiveStore, toSample, type LiveRow } from "./store.ts";
+import { AircraftDetailsCache } from "./aircraft.ts";
 
 const FEET_PER_M = 1 / 0.3048;
 const KNOTS_PER_MPS = 3600 / 1852;
 const FPM_PER_MPS = 60 * FEET_PER_M;
+/** OpenSky `position_source` codes (contract column `src`). */
+const POSITION_SOURCES: readonly PositionSource[] = [
+  "ADS-B",
+  "ASTERIX",
+  "MLAT",
+  "FLARM",
+];
 /** A frame this close to the requested time is reused (the details card asks per whole second). */
 const FRAME_REUSE_S = 1;
 
@@ -59,11 +75,22 @@ class LiveFlight implements Flight {
   position(t: number): Position {
     return this.source.positionOf(this.icao24, t);
   }
+  telemetry(t: number): Telemetry {
+    return this.source.telemetryOf(this.icao24, t);
+  }
 }
 
 function flightMeta(meta: LiveMeta | undefined): FlightMeta | undefined {
-  return meta?.type ? { model: meta.type } : undefined;
+  if (!meta) return undefined;
+  const out: FlightMeta = {};
+  if (meta.type) out.model = meta.type;
+  if (meta.from) out.from = meta.from;
+  if (meta.to) out.to = meta.to;
+  return Object.keys(out).length ? out : undefined;
 }
+
+const sameMeta = (a?: FlightMeta, b?: FlightMeta) =>
+  a?.model === b?.model && a?.from === b?.from && a?.to === b?.to;
 
 export class LiveSource implements FlightSource {
   readonly label: string;
@@ -71,6 +98,7 @@ export class LiveSource implements FlightSource {
   private readonly model: MotionModel;
   private readonly clock: ClockOffset;
   private readonly store = new LiveStore();
+  private readonly aircraft: AircraftDetailsCache;
   private readonly poller: LivePoller;
   private readonly byId = new Map<string, LiveFlight>();
   private list: readonly Flight[] = [];
@@ -92,6 +120,7 @@ export class LiveSource implements FlightSource {
     this.model = new MotionModel(options.motion);
     this.clock = new ClockOffset(this.model.config);
     this.fixedPollS = options.fixedPollS ?? false;
+    this.aircraft = new AircraftDetailsCache(options.client);
     this.poller = new LivePoller(
       options.client,
       () => this.wanted,
@@ -136,6 +165,14 @@ export class LiveSource implements FlightSource {
       this.listeners.delete(listener);
       if (this.listeners.size === 0) this.poller.stop();
     };
+  }
+
+  details(icao24: string): Promise<DetailsResult> {
+    return this.aircraft.get(icao24);
+  }
+
+  loadedDetails(icao24: string): AircraftDetails | undefined {
+    return this.aircraft.loaded(icao24);
   }
 
   /** Apply one poll result. Public for tests; the poller calls it. */
@@ -217,6 +254,25 @@ export class LiveSource implements FlightSource {
     };
   }
 
+  /** What the feed reports about aircraft `id` at time t; missing values stay undefined. */
+  telemetryOf(id: string, t: number): Telemetry {
+    const s = this.frame(t).get(id);
+    const row = this.store.rows.get(id);
+    if (!row) return {};
+    return {
+      altitude:
+        row.alt === null
+          ? undefined
+          : Math.round((s?.alt ?? row.alt) * FEET_PER_M),
+      onGround: row.gnd,
+      speed:
+        row.gs === null ? undefined : (s ? s.speed : row.gs) * KNOTS_PER_MPS,
+      verticalRate: row.vr === null ? undefined : row.vr * FPM_PER_MPS,
+      positionSource: POSITION_SOURCES[row.src],
+      motion: s?.phase ?? (row.stale ? "stale" : undefined),
+    };
+  }
+
   /** The model's draw states at time t, computed once per frame. */
   private frame(t: number): Map<string, DrawState> {
     if (this.frameT !== undefined && Math.abs(t - this.frameT) < FRAME_REUSE_S)
@@ -256,7 +312,7 @@ export class LiveSource implements FlightSource {
     const callsign = row.cs?.trim() || row.id.toUpperCase();
     const meta = flightMeta(this.store.meta.get(row.id));
     const old = this.byId.get(row.id);
-    if (old && old.callsign === callsign && old.meta?.model === meta?.model)
+    if (old && old.callsign === callsign && sameMeta(old.meta, meta))
       return old;
     return new LiveFlight(row.id, callsign, meta, this);
   }

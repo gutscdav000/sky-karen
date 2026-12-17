@@ -1,11 +1,49 @@
 <script lang="ts">
   import { Plane, ChevronDown, ChevronUp, X } from "@lucide/svelte";
+  import type { DetailsResult } from "../../data.ts";
   import type { Explorer } from "../../state/explorer.svelte";
+  import {
+    DASH,
+    altitudeFt,
+    flightLevel,
+    knots,
+    motionLabel,
+    routeCodes,
+    sourcesLine,
+    text,
+    verticalRate,
+  } from "./format.ts";
   let { app }: { app: Explorer } = $props();
   const f = $derived(app.selected);
-  const route = $derived(f?.route);
+  const live = $derived(!!f?.telemetry);
   const now = $derived(f?.position(app.second));
+  const report = $derived(f?.telemetry?.(app.second));
+  const icao24 = $derived(f?.icao24);
+  // Live flights: details from the source, loaded once per selected address.
+  let lookup = $state.raw<{ icao24: string; result?: DetailsResult }>();
+  $effect(() => {
+    const id = icao24;
+    if (!id || !live) return;
+    lookup = { icao24: id };
+    let current = true;
+    app.loadDetails(id)?.then((result) => {
+      if (current) lookup = { icao24: id, result };
+    });
+    return () => {
+      current = false;
+    };
+  });
+  const result = $derived(
+    lookup?.icao24 === icao24 ? lookup?.result : undefined,
+  );
+  const details = $derived(
+    result?.kind === "found" ? result.details : undefined,
+  );
+  const route = $derived(live ? details?.route : f?.route);
   const phase = $derived(f?.plan?.progress(app.second) ?? 0);
+  const typeText = $derived(
+    text(details?.typeName ?? details?.typeCode ?? f?.meta?.model),
+  );
 </script>
 
 {#if f && now}
@@ -14,11 +52,11 @@
       <div class="badge"><Plane /></div>
       <div>
         <h2>{f.callsign}</h2>
-        <small>{f.meta?.airline ?? ""}</small>
+        <small>
+          {live ? (details?.operator ?? "") : (f.meta?.airline ?? "")}
+        </small>
       </div>
-      <div class="summary">
-        {route ? `${route.from.code} → ${route.to.code}` : ""}
-      </div>
+      <div class="summary">{routeCodes(route)}</div>
       <button
         title="Toggle details"
         aria-expanded={!app.collapsed}
@@ -44,9 +82,11 @@
               <b>{route.from.code}</b>
             </button><small>{route.from.city}</small>
           </div>
-          <div class="track">
-            <div style:width={phase * 100 + "%"}><Plane size={18} /></div>
-          </div>
+          {#if !live}
+            <div class="track">
+              <div style:width={phase * 100 + "%"}><Plane size={18} /></div>
+            </div>
+          {/if}
           <div>
             <button
               class="port"
@@ -57,22 +97,82 @@
             </button><small>{route.to.city}</small>
           </div>
         </div>
+      {:else if live}
+        <p id="lookup" class="route">
+          {#if !result}
+            Loading aircraft details…
+          {:else if result.kind === "unknown"}
+            Unknown aircraft
+          {:else if result.kind === "unavailable"}
+            Aircraft details unavailable
+          {:else}
+            Route unknown
+          {/if}
+        </p>
       {/if}
-      <div class="stats">
-        <div>
-          Altitude<strong id="alt">
-            {now.altitude.toLocaleString("en-US")} <em>ft</em>
-          </strong>
+      {#if report}
+        <div class="stats">
+          <div>
+            Altitude<strong id="alt">
+              {#if report.onGround && report.altitude === undefined}
+                Ground
+              {:else}
+                {altitudeFt(report.altitude)} <em>ft</em>
+              {/if}
+            </strong>
+          </div>
+          <div>
+            Flight level<strong id="fl">{flightLevel(report.altitude)}</strong>
+          </div>
+          <div>
+            Ground speed<strong>{knots(report.speed)} <em>kt</em></strong>
+          </div>
+          <div>
+            Vertical rate<strong id="vr">
+              {verticalRate(report.verticalRate)} <em>ft/min</em>
+            </strong>
+          </div>
+          <div>
+            Position<strong id="motion" class={report.motion}>
+              {motionLabel(report.motion)}
+            </strong>
+          </div>
+          <div>
+            Source<strong id="src">{report.positionSource ?? DASH}</strong>
+          </div>
         </div>
-        <div>
-          Ground speed<strong>
-            {now.speed === undefined ? "–" : Math.round(now.speed)}
-            <em>kt</em>
-          </strong>
+        <dl class="facts">
+          <dt>ICAO 24</dt>
+          <dd>{f.icao24}</dd>
+          <dt>Registration</dt>
+          <dd id="reg">{text(details?.registration)}</dd>
+          <dt>Type</dt>
+          <dd id="type">{typeText}</dd>
+          <dt>Operator</dt>
+          <dd>{text(details?.operator)}</dd>
+        </dl>
+        {#if details}
+          <p id="sources" class="sources">
+            Details: {sourcesLine(details.sources)}
+          </p>
+        {/if}
+      {:else}
+        <div class="stats">
+          <div>
+            Altitude<strong id="alt">
+              {now.altitude.toLocaleString("en-US")} <em>ft</em>
+            </strong>
+          </div>
+          <div>
+            Ground speed<strong>
+              {now.speed === undefined ? "–" : Math.round(now.speed)}
+              <em>kt</em>
+            </strong>
+          </div>
         </div>
-      </div>
-      {#if f.meta?.model}
-        <div class="model"><Plane size={18} />{f.meta.model}</div>
+        {#if f.meta?.model}
+          <div class="model"><Plane size={18} />{f.meta.model}</div>
+        {/if}
       {/if}
     </div>
   </article>
@@ -92,5 +192,40 @@
     line-height: 1.25;
     margin: 0;
     letter-spacing: -0.4px;
+  }
+  #lookup {
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .stats {
+    row-gap: 12px;
+  }
+  .stats .predicted {
+    color: var(--accent);
+  }
+  .stats .stale {
+    color: var(--muted);
+  }
+  .facts {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 6px 14px;
+    margin: 16px 0 0;
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+    font-size: 12px;
+  }
+  .facts dt {
+    color: var(--muted);
+  }
+  .facts dd {
+    margin: 0;
+    font-family: var(--mono);
+    overflow-wrap: anywhere;
+  }
+  .sources {
+    margin: 12px 0 0;
+    font-size: 11px;
+    color: var(--muted);
   }
 </style>

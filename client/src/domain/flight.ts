@@ -42,7 +42,57 @@ export interface Route {
 export interface FlightMeta {
   airline?: string;
   model?: string;
+  /** Live sources only: ICAO code of the departure airport, for example `EDDF`. */
+  from?: string;
+  /** Live sources only: ICAO code of the arrival airport. */
+  to?: string;
 }
+
+/** How a position source located the aircraft. */
+export type PositionSource = "ADS-B" | "ASTERIX" | "MLAT" | "FLARM";
+
+/**
+ * How the drawn position relates to the reports: `interpolated` between two
+ * reports, `predicted` by dead reckoning past the last one, `stale` held in
+ * place while it fades out.
+ */
+export type MotionState = "interpolated" | "predicted" | "stale";
+
+/** Live sources only: what the feed reports about one aircraft at time t. Every field may be missing. */
+export interface Telemetry {
+  /** Feet above mean sea level, if the last report had an altitude. */
+  altitude?: number;
+  onGround?: boolean;
+  /** Ground speed in knots. */
+  speed?: number;
+  /** Vertical rate in feet per minute; positive is a climb. */
+  verticalRate?: number;
+  positionSource?: PositionSource;
+  motion?: MotionState;
+}
+
+/** Static details of one aircraft from a lookup by ICAO 24-bit address. */
+export interface AircraftDetails {
+  registration?: string;
+  /** ICAO type designator, for example `A320`. */
+  typeCode?: string;
+  /** Manufacturer and model, for example `Airbus A320-214`. */
+  typeName?: string;
+  operator?: string;
+  /** The current route, or null when it is unknown. */
+  route: Route | null;
+  /** Data sources to credit, for example `ADSB.lol`. */
+  sources: readonly string[];
+}
+
+/**
+ * The result of a details lookup: `found`, `unknown` when the source knows
+ * no aircraft with this address, or `unavailable` when the lookup failed.
+ */
+export type DetailsResult =
+  | { kind: "found"; details: AircraftDetails }
+  | { kind: "unknown" }
+  | { kind: "unavailable"; message: string };
 
 /**
  * The planned path from departure to arrival. Only sources that know the
@@ -67,6 +117,8 @@ export interface Flight {
   route?: Route | null;
   plan?: FlightPlan;
   position(t: number): Position;
+  /** Live sources only: the reported state at time t, for the details card. */
+  telemetry?(t: number): Telemetry;
 }
 
 /** Sample a plan with n + 1 evenly spaced points, both endpoints included. */

@@ -8,6 +8,7 @@ import {
   type Mode,
   type ModeAction,
   type Airport,
+  type DetailsResult,
   type FeedState,
   type Flight,
   type FlightSource,
@@ -21,6 +22,12 @@ export class Explorer {
   selected = $state.raw<Flight | undefined>();
   /** Live sources only: status and attribution of the feed. */
   feed = $state.raw<FeedState | undefined>();
+  /**
+   * Counts the aircraft whose details have loaded. Search reads it to index
+   * their registrations.
+   */
+  detailsLoaded = $state(0);
+  private withDetails = new Set<string>();
   /** The source's render delay, read again after each source update. */
   private renderDelay = $state<number | undefined>();
   style = $state<Style>("blue-hour");
@@ -64,6 +71,19 @@ export class Explorer {
     this.selected = undefined;
     // Without a selection, the scene frames where the chased aircraft was last drawn.
     if (chasing) this.chase(false);
+  }
+  /**
+   * Live sources only: the static details of one aircraft. The source caches
+   * them, so each address is fetched once per session.
+   */
+  loadDetails(icao24: string): Promise<DetailsResult> | undefined {
+    const result = this.source.details?.(icao24);
+    result?.then((r) => {
+      if (r.kind !== "found" || this.withDetails.has(icao24)) return;
+      this.withDetails.add(icao24);
+      this.detailsLoaded++;
+    });
+    return result;
   }
   /** Tell a live source what is in view. Called every frame; cheap. */
   syncFocus() {

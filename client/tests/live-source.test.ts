@@ -62,7 +62,7 @@ describe("LiveSource", () => {
     ]);
     const [dlh, , ground] = flights;
     expect(dlh.callsign).toBe("DLH4AB");
-    expect(dlh.meta).toEqual({ model: "A320" });
+    expect(dlh.meta).toEqual({ model: "A320", from: "EDDF", to: "LEMD" });
     expect(dlh.route).toBeNull();
     expect(dlh.plan).toBeUndefined();
     expect(ground.callsign).toBe("A1B2C3");
@@ -113,6 +113,8 @@ describe("LiveSource", () => {
     expect(after.find((f) => f.icao24 === "3c6444")).toBe(before[0]);
     expect(after.find((f) => f.icao24 === "3c66b1")?.meta).toEqual({
       model: "A21N",
+      from: "LEBL",
+      to: "EDDF",
     });
   });
 

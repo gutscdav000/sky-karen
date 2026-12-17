@@ -1,6 +1,8 @@
 // Live mode on the in-page mock server (?source=mock-live): the contract
 // fixtures replayed with advancing time. Aircraft appear, move, and leave.
 import assert from "node:assert/strict";
+const text = async (locator) => (await locator.textContent()).trim();
+
 export async function mockLive(browser, url) {
   const page = await browser.newPage({ reducedMotion: "reduce" });
   page.setDefaultTimeout(8000);
@@ -39,6 +41,15 @@ export async function mockLive(browser, url) {
     );
     await ryanair.click();
     assert.equal(await page.locator("h2").textContent(), "RYR12KP");
+    // The mock knows no details for it: the lookup answers 404.
+    await page.waitForFunction(
+      () =>
+        document.querySelector("#lookup")?.textContent.trim() ===
+        "Unknown aircraft",
+    );
+    assert.equal(await text(page.locator("#src")), "MLAT");
+    assert.match(await text(page.locator("#fl")), /^FL\d{3}$/);
+    assert.match(await text(page.locator("#vr")), /^\+[\d,]+ ft\/min$/);
     // It climbs at 7.8 m/s: the drawn altitude changes as time passes.
     const alt = await page.locator("#alt").textContent();
     await page.waitForFunction(
@@ -58,6 +69,34 @@ export async function mockLive(browser, url) {
       0,
     );
     assert.ok(await page.locator("#chase").isDisabled());
+
+    // Search by callsign, then Enter, selects an aircraft. Its card shows type
+    // and route from /aircraft and credits the details sources.
+    await page.keyboard.press("/");
+    await page.keyboard.type("dlh4ab");
+    await page.keyboard.press("Enter");
+    assert.equal(await page.locator("h2").textContent(), "DLH4AB");
+    await page.locator(".route b", { hasText: "MAD" }).waitFor();
+    assert.equal(await text(page.locator(".summary")), "FRA → MAD");
+    assert.equal(await text(page.locator("#type")), "Airbus A320-214");
+    assert.equal(await text(page.locator("#reg")), "D-AIUA");
+    assert.match(await text(page.locator("#sources")), /ADSB\.lol/);
+    // The parked aircraft has no callsign, altitude or route.
+    await page.locator("input[placeholder]").fill("a1b2c3");
+    await page.keyboard.press("Enter");
+    assert.equal(await page.locator("h2").textContent(), "A1B2C3");
+    await page.waitForFunction(
+      () =>
+        document.querySelector("#lookup")?.textContent.trim() ===
+        "Route unknown",
+    );
+    assert.equal(await text(page.locator("#type")), "—");
+    assert.equal(await text(page.locator("#fl")), "—");
+    assert.equal(await text(page.locator("#alt")), "Ground");
+    // A loaded registration is searchable.
+    await page.locator("input[placeholder]").fill("D-AIUA");
+    await page.keyboard.press("Enter");
+    assert.equal(await page.locator("h2").textContent(), "DLH4AB");
     assert.deepEqual(errors, []);
   } finally {
     await page.close();

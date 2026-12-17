@@ -24,6 +24,7 @@ import {
 import type { Style } from "./themes/styles.ts";
 
 import { aircraft } from "./aircraft/model.ts";
+import { createFleet } from "./aircraft/fleet.ts";
 export type Bounds = {
   left: number;
   right: number;
@@ -128,26 +129,26 @@ export function createScene(
     ),
   );
   const texture = new T.CanvasTexture(glyph);
-  const markers: T.Sprite[] = [];
-  let markerColor = 0xffffff;
-  // The flights that the markers showed in the last frame, in marker order.
-  let shown: readonly Flight[] = [];
-  function syncMarkers(count: number) {
-    while (markers.length < count) {
-      const dot = new T.Sprite(
-        new T.SpriteMaterial({
-          map: texture,
-          sizeAttenuation: false,
-          transparent: true,
-          depthWrite: false,
-        }),
-      );
-      dot.scale.setScalar(0.014);
-      dot.material.color.set(markerColor);
-      scene.add(dot);
-      markers.push(dot);
-    }
+  // Instance i draws the i-th flight of the last frame's list; the selected
+  // flight uses the detailed model. The fleet grows when the list does.
+  let markerColor: T.ColorRepresentation = 0xffffff;
+  let fleet = createFleet(64, texture);
+  scene.add(fleet.mesh);
+  function syncFleet(count: number) {
+    if (count <= fleet.capacity) return;
+    scene.remove(fleet.mesh);
+    fleet.dispose();
+    fleet = createFleet(Math.max(count, fleet.capacity * 2), texture);
+    fleet.material.color.set(markerColor);
+    scene.add(fleet.mesh);
   }
+  // The flights that the fleet showed in the last frame, in instance order.
+  let shown: readonly Flight[] = [];
+  const position = new T.Vector3(),
+    ahead = new T.Vector3(),
+    up = new T.Vector3(),
+    east = new T.Vector3(),
+    north = new T.Vector3();
   const route = new T.Group();
   scene.add(route);
   let current: Flight | undefined,
@@ -169,7 +170,7 @@ export function createScene(
     ribPaint.color.set(palette.ribs);
     chasePaint.color.set(palette.route);
     markerColor = palette.marker;
-    for (const m of markers) m.material.color.set(markerColor);
+    fleet.material.color.set(markerColor);
     trim.color.set(palette.trim);
     sun.color.set(palette.sun);
     earth.material = night;
@@ -363,11 +364,10 @@ export function createScene(
       new T.Vector2((x / innerWidth) * 2 - 1, 1 - (y / innerHeight) * 2),
       camera,
     );
-    const obj = ray.intersectObjects(
-      [earth, ...markers.filter((m) => m.visible)],
-      false,
-    )[0]?.object;
-    return shown[markers.findIndex((m) => m === obj && m.visible)];
+    if (!fleet.mesh.visible) return;
+    const first = ray.intersectObjects([earth, fleet.mesh], false)[0];
+    if (first?.object !== fleet.mesh || first.instanceId === undefined) return;
+    return shown[first.instanceId];
   }
   /** The area in view for a live feed's bbox, or null for the whole world. */
   function viewBox(f: Flight | undefined, t: number): BBox | null {
@@ -605,36 +605,46 @@ export function createScene(
     t: number,
   ) {
     camera.updateMatrixWorld();
-    syncMarkers(list.length);
+    syncFleet(list.length);
     shown = list;
-    markers.forEach((m, i) => {
-      const other = list[i];
-      m.visible = !chase && !!other && other !== f;
-      if (!m.visible) return;
-      const there = other.position(t);
-      // Live aircraft fade in when they appear and out when their data is stale.
-      m.material.opacity = there.opacity ?? 1;
-      m.visible = m.material.opacity > 0;
-      if (!m.visible) return;
-      m.position.copy(location(there));
-      const ahead = m.position
-        .clone()
-        .addScaledVector(
-          headingVector(
-            there.lon,
-            there.heading,
-            m.position.clone().normalize(),
-          ),
-          0.0001,
+    fleet.mesh.visible = !chase;
+    fleet.mesh.count = list.length;
+    if (!chase) {
+      for (let i = 0; i < list.length; i++) {
+        const other = list[i];
+        if (other === f) {
+          fleet.hide(i);
+          continue;
+        }
+        const there = other.position(t);
+        // Live aircraft fade in when they appear and out when their data is stale.
+        const opacity = there.opacity ?? 1;
+        if (opacity <= 0) {
+          fleet.hide(i);
+          continue;
+        }
+        fleet.fade(i, opacity);
+        airPoint(there, 60, position);
+        // A point just ahead along the heading, on the local tangent plane.
+        const lon = there.lon * (Math.PI / 180),
+          heading = there.heading * (Math.PI / 180);
+        up.copy(position).normalize();
+        east.set(-Math.sin(lon), 0, -Math.cos(lon));
+        north.copy(up).cross(east);
+        ahead
+          .copy(position)
+          .addScaledVector(north, 0.0001 * Math.cos(heading))
+          .addScaledVector(east, 0.0001 * Math.sin(heading));
+        // Match the old screen-sized sprites: about 1.4% of the view depth.
+        fleet.place(
+          i,
+          position,
+          ahead,
+          0.014 * camera.position.distanceTo(position),
         );
-      const direction = ahead
-        .project(camera)
-        .sub(m.position.clone().project(camera));
-      m.material.rotation = Math.atan2(
-        -direction.x * camera.aspect,
-        direction.y,
-      );
-    });
+      }
+      fleet.commit();
+    }
   }
 
   function dispose() {
@@ -642,15 +652,12 @@ export function createScene(
     local?.dispose();
     region?.dispose();
     scene.traverse((object) => {
-      if (
-        object instanceof T.Mesh ||
-        object instanceof T.Line ||
-        object instanceof T.Sprite
-      ) {
-        if (!(object instanceof T.Sprite)) object.geometry.dispose();
+      if (object instanceof T.Mesh || object instanceof T.Line) {
+        object.geometry.dispose();
         object.material.dispose();
       }
     });
+    fleet.dispose();
     night.map?.dispose();
     night.dispose();
     texture.dispose();

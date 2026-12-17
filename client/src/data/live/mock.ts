@@ -17,6 +17,9 @@ import delta from "../../../../contracts/fixtures/v1/live-delta.json";
 import degraded from "../../../../contracts/fixtures/v1/live-degraded.json";
 import stale from "../../../../contracts/fixtures/v1/live-stale.json";
 import badRequest from "../../../../contracts/fixtures/v1/error-bad_request.json";
+import notFound from "../../../../contracts/fixtures/v1/error-not_found.json";
+import aircraft from "../../../../contracts/fixtures/v1/aircraft.json";
+import aircraftNoRoute from "../../../../contracts/fixtures/v1/aircraft-no-route.json";
 import { readRows, type LiveRow } from "./store.ts";
 
 /** Steps in one loop of the script. */
@@ -125,8 +128,35 @@ const json = (
     headers: { "Content-Type": "application/json", ...headers },
   });
 
+/** Aircraft details the mock knows; every other address is a 404. */
+const AIRCRAFT: Record<string, unknown> = {
+  [aircraft.icao24]: aircraft,
+  [aircraftNoRoute.icao24]: aircraftNoRoute,
+};
+
+/** GET .../aircraft/{icao24} from the contract fixtures. */
+function aircraftResponse(icao24: string): Response {
+  if (!/^[0-9a-f]{6}$/.test(icao24))
+    return json(
+      { error: { ...badRequest.error, message: `invalid icao24: ${icao24}` } },
+      400,
+    );
+  const body = AIRCRAFT[icao24];
+  if (body) return json(body, 200, { "Cache-Control": "max-age=600" });
+  return json(
+    {
+      error: {
+        ...notFound.error,
+        message: `no aircraft with icao24 ${icao24}`,
+      },
+    },
+    404,
+  );
+}
+
 /**
- * A fetch function that answers GET .../live like the server would. A new
+ * A fetch function that answers GET .../live like the server would, and
+ * GET .../aircraft/{icao24} from the aircraft fixtures. A new
  * snapshot (epoch) starts every pollS seconds of `now`.
  */
 export function mockLiveFetch(
@@ -137,6 +167,8 @@ export function mockLiveFetch(
   const startS = now();
   return async (url, init) => {
     const u = new URL(url, "http://mock.invalid");
+    const lookup = /\/aircraft\/([^/]+)$/.exec(u.pathname);
+    if (lookup) return aircraftResponse(decodeURIComponent(lookup[1]));
     const unknown = [...u.searchParams.keys()].find(
       (k) => !ALLOWED.includes(k),
     );
