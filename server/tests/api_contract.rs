@@ -432,8 +432,6 @@ async fn aircraft_with_a_route_matches_the_fixture() {
     assert_eq!(reply.header(header::CACHE_CONTROL), Some("max-age=600"));
     assert_eq!(reply.header(header::CONTENT_TYPE), Some("application/json"));
     let body = reply.json();
-    let expected = fixture("aircraft.json");
-    assert_eq!(without_sources(&body), without_sources(&expected));
     assert_eq!(
         body["sources"],
         json!([
@@ -442,9 +440,12 @@ async fn aircraft_with_a_route_matches_the_fixture() {
             "vradarserver standing-data"
         ])
     );
-    assert_eq!(sorted_keys(&body), sorted_keys(&expected));
 
+    // The fixtures live next to the contract, so they skip with it.
     let Some(contract) = contract() else { return };
+    let expected = fixture("aircraft.json");
+    assert_eq!(without_sources(&body), without_sources(&expected));
+    assert_eq!(sorted_keys(&body), sorted_keys(&expected));
     assert_valid(&contract, "AircraftResponse", &body);
 }
 
@@ -455,12 +456,13 @@ async fn aircraft_without_a_route_matches_the_fixture() {
     assert_eq!(reply.status, StatusCode::OK);
     assert_eq!(reply.header(header::CACHE_CONTROL), Some("max-age=600"));
     let body = reply.json();
+    assert_eq!(body["sources"], json!(["tar1090-db"]));
+
+    // The fixtures live next to the contract, so they skip with it.
+    let Some(contract) = contract() else { return };
     let expected = fixture("aircraft-no-route.json");
     assert_eq!(without_sources(&body), without_sources(&expected));
-    assert_eq!(body["sources"], json!(["tar1090-db"]));
     assert_eq!(sorted_keys(&body), sorted_keys(&expected));
-
-    let Some(contract) = contract() else { return };
     assert_valid(&contract, "AircraftResponse", &body);
 }
 
