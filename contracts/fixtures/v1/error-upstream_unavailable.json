@@ -1,0 +1,1 @@
+{ "error": { "code": "upstream_unavailable", "message": "OpenSky did not respond and no snapshot is available", "retry_after_s": 60 } }

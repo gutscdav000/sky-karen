@@ -1,0 +1,10 @@
+{
+  "icao24": "a1b2c3",
+  "reg": "N123AB",
+  "type_code": null,
+  "type_name": null,
+  "operator": null,
+  "callsign": null,
+  "route": null,
+  "sources": ["OpenSky Network"]
+}
