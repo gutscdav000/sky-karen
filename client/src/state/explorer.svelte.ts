@@ -12,11 +12,46 @@ import {
   type FeedState,
   type Flight,
   type FlightSource,
+  type Position,
 } from "../data.ts";
 import type { TraceState } from "../features/flight-mode/view.ts";
 import type { Trace } from "../domain/trace.ts";
+import {
+  lastTracePoint,
+  playScrub,
+  sampleTrace,
+  scrubAt,
+  scrubRange,
+  type ScrubPhase,
+  type ScrubRange,
+} from "../features/playback/scrub.ts";
 import type { Style } from "../rendering/themes/styles.ts";
 import type { Scene } from "../rendering/scene.ts";
+/** Seconds between trace refreshes while flight mode stays open (the server caches 5 min). */
+export const TRACE_REFRESH_S = 300;
+
+/** Flight mode with a found trace: what the playback bar shows, each frame. */
+export interface ScrubView {
+  range: ScrubRange;
+  /** The scrubbed time; null at the live end. */
+  at: number | null;
+  /** The shown time: `at`, or the live end. */
+  t: number;
+  /** True if the tracked aircraft is in the live data. */
+  live: boolean;
+  /** `live` while the aircraft is drawn at its live position. */
+  phase: ScrubPhase | "live";
+  /** The drawn position of the tracked aircraft. */
+  position: Position;
+  ground: boolean;
+}
+
+/** The dashed join from the last trace position to the live position. */
+export interface TraceJoin {
+  from: Position;
+  to: Position;
+}
+
 export class Explorer {
   readonly source: FlightSource;
   flights = $state.raw<readonly Flight[]>([]);
@@ -39,6 +74,16 @@ export class Explorer {
   trace = $state.raw<TraceState | undefined>();
   /** Counts trace requests, so an old answer never replaces a newer one. */
   private traceRequest = 0;
+  /** The next trace refresh while flight mode stays open. */
+  private refreshTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Flight mode with a found trace: the scrub state, updated by tick. */
+  scrub = $state.raw<ScrubView | undefined>();
+  /** Flight mode: the join to the live position while the aircraft is live; set by tick. */
+  join: TraceJoin | undefined;
+  /** The tracked aircraft at its trace position, while it is not drawn live. */
+  private scrubbed: Flight | undefined;
+  private drawn:
+    { from: readonly Flight[]; with: Flight; list: Flight[] } | undefined;
   second = $state(start);
   private time = start;
   compact = $state(matchMedia("(max-width:759px), (max-height:550px)").matches);
@@ -102,17 +147,23 @@ export class Explorer {
   get now() {
     return this.time;
   }
-  /** The simulator speed; live data always runs at real time. */
+  /** The simulator or flight playback speed; live data always runs at real time. */
   get speed() {
     return scrubs(this.mode) ? this.mode.speed : 1;
   }
   /** Seconds behind real time with live data, or undefined in the simulator. */
   get delayS() {
-    return scrubs(this.mode) ? undefined : this.renderDelay;
+    return this.mode.kind === "sim" ? undefined : this.renderDelay;
   }
   dispatch(action: ModeAction) {
     this.mode = reduceMode(this.mode, this.source.capabilities, action);
-    if (this.mode.kind !== "flight") this.trace = undefined;
+    if (this.mode.kind !== "flight") {
+      this.trace = undefined;
+      this.scrub = undefined;
+      this.join = undefined;
+      clearTimeout(this.refreshTimer);
+      this.refreshTimer = undefined;
+    }
   }
   /** True if "Track this flight" can enter flight mode now. */
   get canTrack() {
@@ -128,18 +179,31 @@ export class Explorer {
   untrack() {
     this.dispatch({ type: "untrack" });
   }
-  /** Flight mode only: request the trace of the tracked aircraft (again). */
-  loadTrace() {
+  /**
+   * Flight mode only: request the trace of the tracked aircraft (again). A
+   * refresh keeps the shown trace, the camera and the scrub position, and a
+   * failed refresh keeps the old trace. While a trace is shown, it refreshes
+   * every TRACE_REFRESH_S.
+   */
+  loadTrace(refresh = false) {
     const mode = this.mode;
     const load = this.source.trace;
+    clearTimeout(this.refreshTimer);
+    this.refreshTimer = undefined;
     if (mode.kind !== "flight" || !load) return;
     const { icao24 } = mode;
     const request = ++this.traceRequest;
-    this.trace = { icao24 };
+    const keep = refresh && !!this.shownTrace;
+    if (!keep) this.trace = { icao24 };
     load.call(this.source, icao24).then((result) => {
       if (request !== this.traceRequest || this.mode.kind !== "flight") return;
-      this.trace = { icao24, result };
-      if (result.kind === "found") this.frameTrace();
+      if (!keep || result.kind === "found") this.trace = { icao24, result };
+      if (result.kind === "found" && !keep) this.frameTrace();
+      if (this.shownTrace)
+        this.refreshTimer = setTimeout(
+          () => this.loadTrace(true),
+          TRACE_REFRESH_S * 1000,
+        );
     });
   }
   /** Flight mode only: the found trace of the tracked aircraft, to draw. */
@@ -171,15 +235,123 @@ export class Explorer {
     return Date.now() / 1000 - (this.source.renderDelayS?.() ?? 0);
   }
   tick(elapsed: number) {
-    // Live mode follows the wall clock and ignores pause.
-    if (!scrubs(this.mode)) this.time = this.liveTime();
+    // Live and flight mode follow the wall clock and ignore pause.
+    if (this.mode.kind !== "sim") this.time = this.liveTime();
     else if (this.playing)
       this.time = advance(this.time, elapsed, this.mode.speed);
     this.second = Math.floor(this.time);
+    this.updateScrub(elapsed);
     return this.time;
   }
+  /** Flight mode: play the scrub position, and place the tracked aircraft. */
+  private updateScrub(elapsed: number) {
+    const trace = this.shownTrace;
+    const mode = this.mode;
+    if (!trace || mode.kind !== "flight") {
+      this.scrub = undefined;
+      this.join = undefined;
+      return;
+    }
+    const flight = this.flights.find((f) => f.icao24 === mode.icao24);
+    const now = flight?.position(this.time);
+    const live =
+      flight && now && (now.opacity ?? 1) > 0
+        ? { t: this.time, position: now }
+        : undefined;
+    const range = scrubRange(trace, live?.t);
+    let at = mode.at;
+    if (at !== null && this.playing && elapsed > 0)
+      at = playScrub(at, elapsed, mode.speed, range);
+    // The live end moved back (the aircraft left the feed): stop there.
+    if (at !== null && at > range.end) at = null;
+    if (at !== mode.at) this.dispatch({ type: "scrub", at });
+    const t = at ?? range.end;
+    const sample =
+      at === null && live ? undefined : sampleTrace(trace, t, live);
+    this.join = live
+      ? { from: lastTracePoint(trace), to: live.position }
+      : undefined;
+    this.scrub = {
+      range,
+      at,
+      t,
+      live: !!live,
+      phase: sample?.phase ?? "live",
+      position: sample?.position ?? now!,
+      ground:
+        sample?.ground ?? flight?.telemetry?.(this.time).onGround ?? false,
+    };
+  }
+  /** Flight mode: the tracked aircraft drawn at its trace position, if it is not drawn live. */
+  private get scrubbedFlight(): Flight | undefined {
+    const mode = this.mode;
+    const s = this.scrub;
+    if (mode.kind !== "flight" || !s || s.phase === "live") return undefined;
+    if (this.scrubbed?.icao24 !== mode.icao24) {
+      const app = this;
+      const { icao24 } = mode;
+      this.scrubbed = {
+        icao24,
+        get callsign() {
+          return (
+            app.flights.find((f) => f.icao24 === icao24)?.callsign ??
+            icao24.toUpperCase()
+          );
+        },
+        position: () => app.scrub?.position ?? s.position,
+      };
+    }
+    return this.scrubbed;
+  }
+  /**
+   * The aircraft the scene draws as selected. In flight mode, while the
+   * tracked aircraft is scrubbed back or not live, it is drawn at its trace
+   * position instead of its live one.
+   */
+  get drawnSelected(): Flight | undefined {
+    const s = this.scrubbedFlight;
+    if (!s) return this.selected;
+    return !this.selected || this.selected.icao24 === s.icao24
+      ? s
+      : this.selected;
+  }
+  /** The aircraft the scene draws: the live ones, with the tracked one at its trace position. */
+  get drawnFlights(): readonly Flight[] {
+    const s = this.scrubbedFlight;
+    if (!s) return this.flights;
+    const d = this.drawn;
+    if (d?.from === this.flights && d.with === s) return d.list;
+    const list = this.flights.filter((f) => f.icao24 !== s.icao24);
+    list.push(s);
+    this.drawn = { from: this.flights, with: s, list };
+    return list;
+  }
+  /** True while the flight playback moves: at the live end, or playing. */
+  get flightPlaying() {
+    return (
+      this.mode.kind === "flight" && (this.mode.at === null || this.playing)
+    );
+  }
+  /** Play or pause. In flight mode, pausing at the live end holds that time. */
+  togglePlay() {
+    const s = this.scrub;
+    if (this.mode.kind === "flight" && s && this.mode.at === null) {
+      this.dispatch({ type: "scrub", at: s.t });
+      this.playing = false;
+    } else this.playing = !this.playing;
+  }
+  /** Flight mode: scrub to a bar value (Unix seconds); the right end is live. */
+  scrubTo(value: number) {
+    const s = this.scrub;
+    if (this.mode.kind !== "flight" || !s) return;
+    this.dispatch({ type: "scrub", at: scrubAt(value, s.range) });
+  }
+  /** Flight mode: back to the live end. */
+  toLive() {
+    this.dispatch({ type: "scrub", at: null });
+  }
   seek(t: number) {
-    if (!scrubs(this.mode)) return;
+    if (this.mode.kind !== "sim") return;
     this.second = this.time = t;
   }
   local = $state(false);
@@ -204,6 +376,9 @@ export class Explorer {
   }
   select(f?: Flight, keepView = false) {
     this.open = true;
+    // A pick of the scrubbed aircraft selects its live flight, if there is one.
+    if (f && f === this.scrubbed)
+      f = this.flights.find((live) => live.icao24 === f!.icao24) ?? f;
     if (!f) return;
     this.collapsed = this.compact;
     this.selected = f;

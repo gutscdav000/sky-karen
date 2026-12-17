@@ -1,11 +1,7 @@
 import { drawDelayS, motionConfig, type MotionConfig } from "./config.ts";
 import {
   EARTH_RADIUS_M,
-  TangentPlane,
   add,
-  angularDistance,
-  dot,
-  fromLatLon,
   greatCircle,
   norm,
   normalize,
@@ -13,9 +9,9 @@ import {
   sub,
   toLatLon,
   track,
-  velocity,
   type Vec3,
 } from "./geo.ts";
+import { interpolate, secant, toKnot, type Knot } from "./curve.ts";
 
 /** One position report of one aircraft, provider-neutral. */
 export interface MotionSample {
@@ -65,15 +61,6 @@ export interface DrawState extends DrawPose {
   phase: MotionPhase;
   /** During a cross-fade: the old position, held in place while it fades out. */
   ghost?: DrawPose;
-}
-
-interface Knot {
-  t: number;
-  p: Vec3;
-  /** 3D velocity in m/s, or null when the sample had none. */
-  v: Vec3 | null;
-  alt: number;
-  vr: number;
 }
 
 interface Track {
@@ -162,22 +149,7 @@ export class MotionModel {
     if (last && sample.t <= last.t) return;
 
     const before = tr.appearTau === null ? null : this.drawn(tr, tau);
-    const p = fromLatLon(sample.lat, sample.lon);
-    const hasVel =
-      sample.gs !== null &&
-      sample.trk !== null &&
-      Number.isFinite(sample.gs) &&
-      Number.isFinite(sample.trk);
-    tr.knots.push({
-      t: sample.t,
-      p,
-      v: hasVel ? velocity(p, sample.gs!, sample.trk!) : null,
-      alt:
-        sample.alt !== null && Number.isFinite(sample.alt)
-          ? sample.alt
-          : (last?.alt ?? 0),
-      vr: sample.vr !== null && Number.isFinite(sample.vr) ? sample.vr : 0,
-    });
+    tr.knots.push(toKnot(sample, last?.alt ?? 0));
     this.trim(tr, tau);
 
     if (!before) return;
@@ -331,12 +303,8 @@ export class MotionModel {
     }
     let i = ks.length - 2;
     while (ks[i].t > tau) i--;
-    const a = ks[i];
-    const b = ks[i + 1];
     return {
-      ...segment(a, b, tau, c),
-      alt: altitude(a, b, tau, c.altRateWeight),
-      vr: a.vr + ((b.vr - a.vr) * (tau - a.t)) / (b.t - a.t),
+      ...interpolate(ks[i], ks[i + 1], tau, c),
       phase: "interpolated",
       age: tau - last.t,
     };
@@ -355,79 +323,3 @@ export class MotionModel {
 }
 
 const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
-
-/** Mean great-circle velocity of segment i → i+1, if it exists. */
-function secant(ks: Knot[], i: number): Vec3 | null {
-  const a = ks[i];
-  const b = ks[i + 1];
-  if (!a || !b) return null;
-  const angle = angularDistance(a.p, b.p);
-  const dir = sub(b.p, scale(a.p, dot(a.p, b.p)));
-  const n = norm(dir);
-  if (n === 0) return ZERO;
-  return scale(dir, (angle * EARTH_RADIUS_M) / (b.t - a.t) / n);
-}
-
-/** Position and velocity between two samples: cubic Hermite in a tangent plane at the midpoint. */
-function segment(
-  a: Knot,
-  b: Knot,
-  tau: number,
-  c: MotionConfig,
-): { pos: Vec3; vel: Vec3 } {
-  const h = b.t - a.t;
-  const mid = add(a.p, b.p);
-  if (h > c.maxHermiteGapS || norm(mid) < 1e-9) {
-    // Long gap: constant-speed great circle. Hermite tangents scaled by a long h would loop.
-    return greatCircle(a.p, secant([a, b], 0)!, tau - a.t);
-  }
-  const plane = new TangentPlane(normalize(mid));
-  const [x0, y0] = plane.toPlane(a.p);
-  const [x1, y1] = plane.toPlane(b.p);
-  const sx = (x1 - x0) / h;
-  const sy = (y1 - y0) / h;
-  const [ax, ay] = a.v ? plane.project(a.v) : [sx, sy];
-  const [bx, by] = b.v ? plane.project(b.v) : [sx, sy];
-  const u = (tau - a.t) / h;
-  const u2 = u * u;
-  const u3 = u2 * u;
-  const h00 = 2 * u3 - 3 * u2 + 1;
-  const h10 = u3 - 2 * u2 + u;
-  const h01 = -2 * u3 + 3 * u2;
-  const h11 = u3 - u2;
-  const d00 = 6 * u2 - 6 * u;
-  const d10 = 3 * u2 - 4 * u + 1;
-  const d01 = -6 * u2 + 6 * u;
-  const d11 = 3 * u2 - 2 * u;
-  const x = h00 * x0 + h10 * h * ax + h01 * x1 + h11 * h * bx;
-  const y = h00 * y0 + h10 * h * ay + h01 * y1 + h11 * h * by;
-  const dx = (d00 * x0 + d01 * x1) / h + d10 * ax + d11 * bx;
-  const dy = (d00 * y0 + d01 * y1) / h + d10 * ay + d11 * by;
-  return { pos: plane.fromPlane(x, y), vel: plane.lift(dx, dy) };
-}
-
-/**
- * Altitude between two samples: cubic Hermite whose end tangents blend the vertical rate with
- * the mean climb rate and are limited (Fritsch–Carlson) so the curve never overshoots either
- * sample. Exaggerated 60× on the globe, an overshoot would show as a bounce.
- */
-function altitude(a: Knot, b: Knot, tau: number, w: number): number {
-  const h = b.t - a.t;
-  const s = (b.alt - a.alt) / h;
-  const limit = (vr: number) => {
-    const m = w * vr + (1 - w) * s;
-    if (s === 0 || Math.sign(m) !== Math.sign(s)) return 0;
-    return Math.sign(s) * Math.min(Math.abs(m), 3 * Math.abs(s));
-  };
-  const ma = limit(a.vr);
-  const mb = limit(b.vr);
-  const u = (tau - a.t) / h;
-  const u2 = u * u;
-  const u3 = u2 * u;
-  return (
-    (2 * u3 - 3 * u2 + 1) * a.alt +
-    (u3 - 2 * u2 + u) * h * ma +
-    (-2 * u3 + 3 * u2) * b.alt +
-    (u3 - u2) * h * mb
-  );
-}

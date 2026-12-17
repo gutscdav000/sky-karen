@@ -27,12 +27,19 @@ import { aircraft } from "./aircraft/model.ts";
 import { createFleet } from "./aircraft/fleet.ts";
 import type { Trace } from "../domain/trace.ts";
 import {
+  joinPoints,
   pathFrame,
   splitAntimeridian,
   tracePaths,
   type PathPoint,
 } from "./trace/path.ts";
-import { traceLines } from "./trace/mesh.ts";
+import { joinLine, traceLines } from "./trace/mesh.ts";
+
+/** Flight mode: the join from the last trace position to the live position. */
+export interface JoinEnds {
+  from: AirPoint;
+  to: AirPoint;
+}
 export type Bounds = {
   left: number;
   right: number;
@@ -166,6 +173,17 @@ export function createScene(
     flatPaths: PathPoint[][] = [],
     lines: ReturnType<typeof traceLines> | undefined,
     linesForChase = false;
+  // The dashed join from the trace's end to the live aircraft.
+  const join = joinLine();
+  scene.add(join.line);
+  /** Show the join (only with a trace on screen); mark it on the host for tests. */
+  function syncJoin(ends: JoinEnds | undefined) {
+    const shown = paths.length ? ends : undefined;
+    join.update(shown, chase ? 1 : 60, chase ? 0.0000015 : 0.0002);
+    if (shown) host.dataset.traceJoin = "1";
+    else if (host.dataset.traceJoin) delete host.dataset.traceJoin;
+    return shown;
+  }
   /** Show this trace's path, or none. Frees the previous path's GPU resources. */
   function setTrace(next: Trace | undefined) {
     if (next === trace) return;
@@ -429,9 +447,10 @@ export function createScene(
       T.MathUtils.radToDeg(visibleHalfAngle(range, Math.min(1.5, half + tilt))),
     );
   }
-  function render(t: number, f: Flight | undefined) {
+  function render(t: number, f: Flight | undefined, ends?: JoinEnds) {
     const list = flights();
     syncTrace();
+    const joined = syncJoin(ends);
     const tilt = chase
       ? 0
       : orbit.apply(camera, performance.now(), !local?.loaded);
@@ -445,7 +464,16 @@ export function createScene(
     renderer.domElement.style.display = mapVisible ? "none" : "block";
     if (mapVisible && local) {
       container.dataset.mode = "map";
-      local.draw(context, t, f, list, style, glyph, flatPaths);
+      local.draw(
+        context,
+        t,
+        f,
+        list,
+        style,
+        glyph,
+        flatPaths,
+        joined ? splitAntimeridian(joinPoints(joined.from, joined.to)) : [],
+      );
       return tilt;
     }
     pixelScale.value =
@@ -694,6 +722,7 @@ export function createScene(
   function dispose() {
     disposed = true;
     lines?.dispose();
+    join.dispose();
     local?.dispose();
     region?.dispose();
     scene.traverse((object) => {

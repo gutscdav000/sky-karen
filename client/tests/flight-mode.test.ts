@@ -46,7 +46,12 @@ describe("Explorer flight mode", () => {
     const { source, pending } = tracingSource();
     const app = new Explorer(source);
     app.track("3c6444");
-    expect(app.mode).toEqual({ kind: "flight", icao24: "3c6444" });
+    expect(app.mode).toEqual({
+      kind: "flight",
+      icao24: "3c6444",
+      speed: 1,
+      at: null,
+    });
     expect(app.trace).toEqual({ icao24: "3c6444" });
     expect(app.traceAttribution).toEqual([]);
     expect(pending.map((p) => p.icao24)).toEqual(["3c6444"]);

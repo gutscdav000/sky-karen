@@ -19,14 +19,18 @@ export interface LiveMode {
   kind: "live";
 }
 /**
- * One aircraft's stored history (its trace), entered from live data. The
- * clock still follows live time: scrubbing the trace comes later, and will
- * live in this mode (see `scrubs`).
+ * One aircraft's stored history (its trace), entered from live data. The other
+ * aircraft stay live; the tracked aircraft can be scrubbed along its trace,
+ * from the first position to the live end, and played at a speed.
  */
 export interface FlightMode {
   kind: "flight";
   /** ICAO 24-bit address of the tracked aircraft. */
   icao24: string;
+  /** Playback speed while scrubbed back from the live end. */
+  speed: number;
+  /** The scrubbed time, Unix seconds; null at the live end. */
+  at: number | null;
 }
 /**
  * How the clock may move. Real data has no 24 h scrub, ever.
@@ -42,7 +46,9 @@ export type ModeAction =
   /** Track one aircraft's history. Only live mode can enter flight mode. */
   | { type: "track"; icao24: string }
   /** Leave flight mode, back to live. */
-  | { type: "untrack" };
+  | { type: "untrack" }
+  /** Flight mode only: scrub to a time (Unix seconds), or null for the live end. */
+  | { type: "scrub"; at: number | null };
 
 /** The starting mode: scrub and speed only for a source that can do both. */
 export function modeFor(c: SourceCapabilities): Mode {
@@ -50,11 +56,11 @@ export function modeFor(c: SourceCapabilities): Mode {
 }
 
 /**
- * True if the mode shows the day slider, the speed button and restart.
- * Flight mode does not scrub yet; scrubbing a trace will extend this guard.
+ * True if the mode has a playback speed and can move away from live time: the
+ * simulator's day, or flight mode's trace (once the trace has loaded).
  */
-export function scrubs(mode: Mode): mode is SimMode {
-  return mode.kind === "sim";
+export function scrubs(mode: Mode): mode is SimMode | FlightMode {
+  return mode.kind === "sim" || mode.kind === "flight";
 }
 
 /** Apply one action. A source that cannot seek and speed stays live. */
@@ -67,15 +73,19 @@ export function reduceMode(
     case "speed":
       return scrubs(mode) ? { ...mode, speed: nextSpeed(mode.speed) } : mode;
     case "simulate":
-      return scrubs(mode) ? mode : modeFor(c);
+      return mode.kind === "sim" ? mode : modeFor(c);
     case "live":
       return { kind: "live" };
     case "track":
       return mode.kind === "live"
-        ? { kind: "flight", icao24: action.icao24 }
+        ? { kind: "flight", icao24: action.icao24, speed: 1, at: null }
         : mode;
     case "untrack":
       return mode.kind === "flight" ? { kind: "live" } : mode;
+    case "scrub":
+      return mode.kind === "flight" && mode.at !== action.at
+        ? { ...mode, at: action.at }
+        : mode;
   }
 }
 

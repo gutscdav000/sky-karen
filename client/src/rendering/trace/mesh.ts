@@ -1,10 +1,19 @@
 // The three.js lines of a trace path: one line per leg, coloured by altitude.
-import { Color, Group, SRGBColorSpace } from "three";
+import {
+  BufferAttribute,
+  BufferGeometry,
+  Color,
+  Group,
+  Line,
+  LineDashedMaterial,
+  SRGBColorSpace,
+} from "three";
 import { Line2 } from "three/addons/lines/Line2.js";
 import { LineGeometry } from "three/addons/lines/LineGeometry.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { airPoint } from "../camera/orbit.ts";
-import { altitudeColor, type PathPoint } from "./path.ts";
+import { altitudeColor, joinPoints, type PathPoint } from "./path.ts";
+import type { AirPoint } from "../../domain/flight.ts";
 
 /** Line width, CSS pixels. */
 const WIDTH = 3;
@@ -57,6 +66,68 @@ export function traceLines(
       group.clear();
       for (const g of geometries) g.dispose();
       geometries.length = 0;
+      material.dispose();
+    },
+  };
+}
+
+/** Points along the join line; one more than its segments. */
+const JOIN_POINTS = 49;
+
+/**
+ * The dashed line from the last trace position to the live position. Its
+ * ends move every frame, so it reuses one buffer: `update` rewrites it.
+ */
+export function joinLine() {
+  const positions = new Float32Array(JOIN_POINTS * 3);
+  const distances = new Float32Array(JOIN_POINTS);
+  const geometry = new BufferGeometry();
+  geometry.setAttribute("position", new BufferAttribute(positions, 3));
+  geometry.setAttribute("lineDistance", new BufferAttribute(distances, 1));
+  const material = new LineDashedMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.85,
+    dashSize: 1,
+    gapSize: 1,
+  });
+  const line = new Line(geometry, material);
+  line.name = "trace-join";
+  line.frustumCulled = false;
+  line.visible = false;
+  return {
+    line,
+    /** Draw the join from a to b, raised like the trace; hide it without ends. */
+    update(
+      ends: { from: AirPoint; to: AirPoint } | undefined,
+      heightScale: number,
+      lift: number,
+    ) {
+      line.visible = !!ends;
+      if (!ends) return;
+      const points = joinPoints(ends.from, ends.to, JOIN_POINTS - 1);
+      let total = 0;
+      for (let i = 0; i < points.length; i++) {
+        const v = airPoint(points[i], heightScale).multiplyScalar(1 + lift);
+        if (i) {
+          const j = (i - 1) * 3;
+          total += Math.hypot(
+            v.x - positions[j],
+            v.y - positions[j + 1],
+            v.z - positions[j + 2],
+          );
+        }
+        positions.set([v.x, v.y, v.z], i * 3);
+        distances[i] = total;
+      }
+      // About 24 dashes whatever the length.
+      material.dashSize = material.gapSize = Math.max(total, 1e-9) / 48;
+      geometry.attributes.position.needsUpdate = true;
+      geometry.attributes.lineDistance.needsUpdate = true;
+    },
+    dispose() {
+      line.removeFromParent();
+      geometry.dispose();
       material.dispose();
     },
   };
