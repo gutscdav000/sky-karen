@@ -1,0 +1,329 @@
+//! The HTTP API against `contracts/api-v1.openapi.yaml`.
+//!
+//! The router is called in memory (`tower::ServiceExt::oneshot`), and every
+//! response body is validated against the contract's JSON schemas, which
+//! are read from the repository at test time.
+//!
+//! The contract lives outside `server/`. The hermetic Nix test build only
+//! sees `server/`, so these schema checks skip there with a notice; `just ci`
+//! (run in CI from a full checkout) always runs them.
+
+use std::io::Read;
+use std::num::NonZeroU32;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use axum::response::IntoResponse;
+use http_body_util::BodyExt;
+use serde_json::{Map, Value, json};
+use tower::ServiceExt;
+
+use sky_karen::api::{self, ApiError, AppState, BuildInfo, NotStarted};
+
+fn contracts_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../contracts")
+}
+
+/// The contract as JSON, or `None` (with a notice) if it is not present.
+fn contract() -> Option<Value> {
+    let path = contracts_dir().join("api-v1.openapi.yaml");
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        eprintln!("skipping: contract not found at {}", path.display());
+        return None;
+    };
+    Some(serde_norway::from_str(&text).expect("contract is valid YAML"))
+}
+
+fn fixture(name: &str) -> Value {
+    let path = contracts_dir().join("fixtures/v1").join(name);
+    let text = std::fs::read_to_string(&path).expect("fixture exists");
+    serde_json::from_str(&text).expect("fixture is JSON")
+}
+
+/// Errors from validating `instance` against `components.schemas.<name>`.
+///
+/// The whole `OpenAPI` document is the root schema, so `$ref`s such as
+/// `#/components/schemas/Icao24` resolve inside it. `OpenAPI` 3.1 schemas
+/// are JSON Schema 2020-12.
+fn schema_errors(contract: &Value, name: &str, instance: &Value) -> Vec<String> {
+    assert!(
+        contract["components"]["schemas"].get(name).is_some(),
+        "no schema {name} in the contract"
+    );
+    let mut root = contract.as_object().expect("contract is a mapping").clone();
+    root.insert(
+        "$schema".into(),
+        json!("https://json-schema.org/draft/2020-12/schema"),
+    );
+    root.insert("$ref".into(), json!(format!("#/components/schemas/{name}")));
+    let validator = jsonschema::validator_for(&Value::Object(root)).expect("schema compiles");
+    validator
+        .iter_errors(instance)
+        .map(|e| format!("{} at {}", e, e.instance_path()))
+        .collect()
+}
+
+fn assert_invalid(contract: &Value, name: &str, instance: &Value) {
+    let errors = schema_errors(contract, name, instance);
+    assert_ne!(errors.len(), 0, "{instance} should not be a valid {name}");
+}
+
+fn assert_valid(contract: &Value, name: &str, instance: &Value) {
+    let errors = schema_errors(contract, name, instance);
+    assert!(
+        errors.is_empty(),
+        "{instance} is not a valid {name}: {errors:#?}"
+    );
+}
+
+/// The object keys of `value`, recursively, as dotted paths. Array items are
+/// described by their first element, if any.
+fn key_paths(value: &Value, prefix: &str, out: &mut Vec<String>) {
+    match value {
+        Value::Object(map) => {
+            for (key, child) in map {
+                let path = format!("{prefix}{key}");
+                out.push(path.clone());
+                key_paths(child, &format!("{path}."), out);
+            }
+        }
+        Value::Array(items) => {
+            if let Some(first) = items.first() {
+                key_paths(first, &format!("{prefix}[]."), out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn top_and_nested_keys(value: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    // Budgets are empty before the governor starts; compare everything else.
+    let mut value = value.clone();
+    if let Some(map) = value.as_object_mut() {
+        map.insert("budgets".into(), Value::Array(Vec::new()));
+    }
+    key_paths(&value, "", &mut out);
+    out.sort();
+    out
+}
+
+fn app() -> axum::Router {
+    api::router(AppState::new(Arc::new(NotStarted), BuildInfo::from_crate()))
+}
+
+struct Reply {
+    status: StatusCode,
+    headers: axum::http::HeaderMap,
+    body: Vec<u8>,
+}
+
+impl Reply {
+    fn json(&self) -> Value {
+        serde_json::from_slice(&self.body).expect("body is JSON")
+    }
+
+    fn header(&self, name: header::HeaderName) -> Option<&str> {
+        self.headers.get(name).map(|v| v.to_str().unwrap())
+    }
+}
+
+async fn call(request: Request<Body>) -> Reply {
+    let response = app().oneshot(request).await.unwrap();
+    let status = response.status();
+    let headers = response.headers().clone();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    Reply {
+        status,
+        headers,
+        body: body.to_vec(),
+    }
+}
+
+async fn get(path: &str) -> Reply {
+    call(Request::get(path).body(Body::empty()).unwrap()).await
+}
+
+#[test]
+fn the_validator_accepts_the_fixtures_and_rejects_a_broken_one() {
+    let Some(contract) = contract() else { return };
+    let status = fixture("status.json");
+    assert_valid(&contract, "StatusResponse", &status);
+    assert_valid(&contract, "Error", &fixture("error-not_found.json"));
+    assert_valid(&contract, "Error", &fixture("error-bad_request.json"));
+    for name in [
+        "error-upstream_unavailable.json",
+        "error-budget_exhausted.json",
+    ] {
+        assert_valid(&contract, "ErrorUnavailable", &fixture(name));
+    }
+
+    // Negative controls: the validator really checks nested refs and enums.
+    let mut broken = status.clone();
+    broken["status"] = json!("not_started");
+    assert_invalid(&contract, "StatusResponse", &broken);
+    let mut broken = status;
+    broken["intervals"]["overview_s"] = json!(0);
+    assert_invalid(&contract, "StatusResponse", &broken);
+    let missing_retry = json!({"error": {"code": "budget_exhausted", "message": "x"}});
+    assert_invalid(&contract, "ErrorUnavailable", &missing_retry);
+}
+
+#[tokio::test]
+async fn status_matches_the_contract() {
+    let reply = get("/api/v1/status").await;
+
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(reply.header(header::CACHE_CONTROL), Some("no-store"));
+    assert_eq!(reply.header(header::CONTENT_TYPE), Some("application/json"));
+    let body = reply.json();
+    assert_eq!(body["status"], "stale");
+    assert_eq!(body["governor"]["tier"], "not_started");
+    assert_eq!(body["build"]["version"], env!("CARGO_PKG_VERSION"));
+
+    let Some(contract) = contract() else { return };
+    assert_valid(&contract, "StatusResponse", &body);
+    assert_eq!(
+        top_and_nested_keys(&body),
+        top_and_nested_keys(&fixture("status.json")),
+        "the status body has the same fields as the fixture"
+    );
+}
+
+#[tokio::test]
+async fn unknown_routes_are_404_in_the_error_shape() {
+    for path in [
+        "/",
+        "/api/v1/nope",
+        "/api/v2/status",
+        "/api/v1/status/extra",
+    ] {
+        let reply = get(path).await;
+
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{path}");
+        assert_eq!(reply.header(header::RETRY_AFTER), None);
+        let body = reply.json();
+        assert_eq!(body["error"]["code"], "not_found", "{path}");
+        if let Some(contract) = contract() {
+            assert_valid(&contract, "Error", &body);
+        }
+    }
+}
+
+#[tokio::test]
+async fn every_error_kind_matches_the_contract() {
+    let retry = NonZeroU32::new(60).unwrap();
+    let cases = [
+        (
+            ApiError::BadRequest("unknown query parameter: time".into()),
+            "Error",
+        ),
+        (
+            ApiError::NotFound("no aircraft with icao24 ffffff".into()),
+            "Error",
+        ),
+        (
+            ApiError::UpstreamUnavailable {
+                message: "OpenSky did not respond".into(),
+                retry_after_s: retry,
+            },
+            "ErrorUnavailable",
+        ),
+        (
+            ApiError::BudgetExhausted {
+                message: "daily OpenSky credit budget is spent".into(),
+                retry_after_s: retry,
+            },
+            "ErrorUnavailable",
+        ),
+    ];
+    let contract = contract();
+    for (error, schema) in cases {
+        let code = error.code();
+        let response = error.into_response();
+        let retry_after = response
+            .headers()
+            .get(header::RETRY_AFTER)
+            .map(|v| v.to_str().unwrap().to_owned());
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+
+        assert_eq!(body["error"]["code"], code);
+        let fixture_name = format!("error-{code}.json");
+        let expected_keys: Vec<String> = {
+            let fixture = fixture(&fixture_name);
+            let mut keys = Vec::new();
+            key_paths(&fixture, "", &mut keys);
+            keys.sort();
+            keys
+        };
+        let mut keys = Vec::new();
+        key_paths(&body, "", &mut keys);
+        keys.sort();
+        assert_eq!(keys, expected_keys, "{code} has the fixture's fields");
+
+        if schema == "ErrorUnavailable" {
+            assert_eq!(retry_after.as_deref(), Some("60"));
+            assert_eq!(body["error"]["retry_after_s"], 60);
+        } else {
+            assert_eq!(retry_after, None);
+        }
+        if let Some(contract) = &contract {
+            assert_valid(contract, schema, &body);
+        }
+    }
+}
+
+#[tokio::test]
+async fn responses_are_gzipped_when_the_client_accepts_it() {
+    let reply = call(
+        Request::get("/api/v1/status")
+            .header(header::ACCEPT_ENCODING, "gzip")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(reply.header(header::CONTENT_ENCODING), Some("gzip"));
+    let mut text = String::new();
+    flate2::read::GzDecoder::new(reply.body.as_slice())
+        .read_to_string(&mut text)
+        .unwrap();
+    let body: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(body["governor"]["tier"], "not_started");
+
+    let plain = get("/api/v1/status").await;
+    assert_eq!(plain.header(header::CONTENT_ENCODING), None);
+}
+
+#[tokio::test]
+async fn serve_answers_on_a_socket_and_stops_on_shutdown() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(api::serve(listener, app(), async {
+        let _ = stopped.await;
+    }));
+
+    let response = reqwest::get(format!("http://{addr}/api/v1/status"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    let body: Map<String, Value> =
+        serde_json::from_slice(&response.bytes().await.unwrap()).unwrap();
+    assert!(body.contains_key("server_time"));
+
+    stop.send(()).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), server)
+        .await
+        .expect("server stops after the shutdown signal")
+        .unwrap()
+        .unwrap();
+    assert!(
+        tokio::net::TcpStream::connect(addr).await.is_err(),
+        "the port is closed after shutdown"
+    );
+}

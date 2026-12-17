@@ -3,11 +3,14 @@
 //! This is the one place that knows how the pieces are wired together.
 
 use std::error::Error as StdError;
+use std::net::SocketAddr;
+use std::sync::Arc;
 
 use thiserror::Error;
 
 use crate::config::{Config, LogFormat, LoggingConfig, OpenSkyConfig};
 use sky_karen::adsblol;
+use sky_karen::api::{self, AppState, BuildInfo, NotStarted};
 use sky_karen::opensky::{self, Client};
 
 /// The constructed application: every dependency, ready to use.
@@ -17,6 +20,10 @@ pub(crate) struct App {
     pub opensky: Client,
     /// The ADSB.lol client, for history.
     pub adsblol: adsblol::Client,
+    /// The HTTP API routes.
+    pub router: axum::Router,
+    /// Where the HTTP server listens.
+    pub http_bind_addr: SocketAddr,
 }
 
 /// Why [`setup`] failed.
@@ -46,7 +53,18 @@ pub(crate) fn setup(config: Config) -> Result<App, SetupError> {
     Ok(App {
         opensky: build_opensky(config.opensky)?,
         adsblol: adsblol::Client::new(config.adsblol)?,
+        router: api::router(AppState::new(Arc::new(NotStarted), build_info())),
+        http_bind_addr: config.http_bind_addr,
     })
+}
+
+/// The crate version, plus the commit from `SKY_KAREN_GIT_COMMIT` if it was
+/// set at compile time.
+fn build_info() -> BuildInfo {
+    BuildInfo {
+        commit: option_env!("SKY_KAREN_GIT_COMMIT").map(str::to_owned),
+        ..BuildInfo::from_crate()
+    }
 }
 
 fn init_logging(config: LoggingConfig) -> Result<(), SetupError> {
