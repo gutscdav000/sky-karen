@@ -1,8 +1,10 @@
 // Live mode, served by the dev-only stub source: no 24 h scrub controls exist.
 import assert from "node:assert/strict";
+import { testPage } from "./harness.mjs";
 export async function live(browser, url) {
-  const page = await browser.newPage({ reducedMotion: "reduce" });
-  page.setDefaultTimeout(6000);
+  const { page, blocked } = await testPage(browser, url, {
+    reducedMotion: "reduce",
+  });
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   try {
@@ -33,6 +35,7 @@ export async function live(browser, url) {
       first,
     );
     assert.deepEqual(errors, []);
+    assert.deepEqual(blocked, [], "requests that left the preview server");
   } finally {
     await page.close();
   }

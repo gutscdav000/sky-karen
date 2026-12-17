@@ -227,6 +227,45 @@ describe("mock-live", () => {
     expect(bad.status).toBe(400);
   });
 
+  test("with a script function, the script changes only when told; positions still advance", async () => {
+    let now = 1_800_000_000;
+    let step = 0;
+    const client = new ApiClient(
+      "/api/v1",
+      mockLiveFetch({ pollS: 10, now: () => now, script: () => step }),
+    );
+    const first = await client.live();
+    if (first.kind !== "data") throw new Error(first.kind);
+    expect(first.body.upd.id).toEqual(presentAt(0));
+
+    // Ten poll intervals later the script still holds step 0.
+    now += 100;
+    const held = await client.live({ since: first.body.epoch });
+    if (held.kind !== "data") throw new Error(held.kind);
+    expect(held.body.full).toBe(false);
+    expect(held.body.rm).toEqual([]);
+    expect(held.body.status).toBe("ok");
+    expect(held.body.upd.id).toEqual(presentAt(0));
+    expect(held.body.upd.lon[0]).toBeLessThan(first.body.upd.lon[0]);
+
+    // Within the same poll interval, a script change is a new epoch at once.
+    step = 4;
+    const moved = await client.live({
+      since: held.body.epoch,
+      etag: held.etag!,
+    });
+    if (moved.kind !== "data") throw new Error(moved.kind);
+    expect(moved.body.epoch).toBe(held.body.epoch + 4);
+    expect(moved.body.rm).toEqual(["4ca1b2"]);
+    expect(Object.keys(moved.body.meta)).toEqual(["3c66b1"]);
+    expect(moved.body.upd.id).toEqual(presentAt(4));
+
+    // An epoch the mock never served gets a full snapshot.
+    const unknown = await client.live({ since: moved.body.epoch - 1 });
+    if (unknown.kind !== "data") throw new Error(unknown.kind);
+    expect(unknown.body.full).toBe(true);
+  });
+
   test("a LiveSource on the mock shows moving aircraft", async () => {
     let now = 1_800_000_000;
     const s = new LiveSource({
