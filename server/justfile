@@ -72,6 +72,34 @@ serve:
 
 alias run := serve
 
+# ---- Static data -------------------------------------------------------------
+
+# Download routes, airports (standing-data, CC0) and aircraft (tar1090-db) into data/
+enrichment-data dir="data":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir -p "{{ dir }}"
+    tmp="$(mktemp -d)"
+    trap 'rm -rf "$tmp"' EXIT
+    # Shallow, sparse clone: only routes/schema-01 and airports/schema-01.
+    git clone --quiet --depth 1 --filter=blob:none --sparse \
+        https://github.com/vradarserver/standing-data.git "$tmp/standing-data"
+    git -C "$tmp/standing-data" sparse-checkout set routes/schema-01 airports/schema-01
+    commit="$(git -C "$tmp/standing-data" rev-parse HEAD)"
+    rm -rf "$tmp/standing-data/.git" "{{ dir }}/standing-data"
+    mv "$tmp/standing-data" "{{ dir }}/standing-data"
+    echo "$commit" > "{{ dir }}/standing-data/COMMIT"
+    curl --fail --silent --show-error --location --retry 3 \
+        --output "$tmp/aircraft.csv.gz" \
+        https://github.com/wiedehopf/tar1090-db/raw/refs/heads/csv/aircraft.csv.gz
+    gzip --test "$tmp/aircraft.csv.gz"
+    mv "$tmp/aircraft.csv.gz" "{{ dir }}/aircraft.csv.gz"
+    echo "standing-data $commit and aircraft.csv.gz are in {{ dir }}/"
+
+# Load data/ and report load time and memory
+enrichment-measure dir="data":
+    cargo run --release --example enrichment_load -- "{{ dir }}"
+
 # ---- Encrypted environments (sops) -----------------------------------------
 
 # Start the HTTP server with credentials from .env.prd.enc (decrypted in memory only)
