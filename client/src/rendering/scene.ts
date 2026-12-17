@@ -355,7 +355,9 @@ export function createScene(
       const baseline = 0.00016 + 1.35 * (pos.length() - 1);
       const distance = baseline * zoomScale;
       const height = altitude(f, p);
-      const nearGround = height <= 5000 && Math.abs(point[1]) < 80;
+      // Keep the globe near the poles, outside the chase basemap's coverage.
+      const canUseBasemap = Math.abs(point[1]) < 80;
+      const nearGround = height <= 5000 && canUseBasemap;
       const angle = T.MathUtils.clamp(
         pitch +
           T.MathUtils.lerp(
@@ -363,7 +365,8 @@ export function createScene(
             0.19,
             T.MathUtils.smoothstep(height, 3000, 10000),
           ),
-        nearGround ? T.MathUtils.degToRad(20) : 0.025,
+        // Match the MapLibre pitch limit so the map and aircraft stay aligned.
+        nearGround ? T.MathUtils.degToRad(20) : T.MathUtils.degToRad(5),
         1.55,
       );
       const horizontal = front
@@ -382,7 +385,7 @@ export function createScene(
       sun.position.copy(up).addScaledVector(side, 1.2);
       model.scale.setScalar(baseline * 0.07);
 
-      if (nearGround) {
+      if (canUseBasemap) {
         requestLocal();
         const longitude = T.MathUtils.degToRad(point[0]);
         const east = new T.Vector3(

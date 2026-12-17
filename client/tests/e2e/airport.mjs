@@ -89,6 +89,21 @@ export async function airport(page) {
   await page.getByTitle("Frame route").click();
   await globe.waitFor();
   assert.equal(await map.isVisible(), false);
+
+  // BA178 starts at cruise altitude, beyond the former 5,000 ft cutoff.
+  await page.getByRole("textbox").fill("BA178");
+  await page.getByRole("textbox").press("Enter");
+  await page.getByRole("button", { name: "Chase", exact: true }).click();
+  await chaseMap.waitFor();
+  await page.locator("#play").click();
+  await page.waitForFunction(
+    () => !document.querySelector("time").textContent.startsWith("14:32:00"),
+  );
+  await chaseMap.waitFor();
+  await globe.waitFor();
+  await page.locator("#play").click();
+  await page.getByRole("button", { name: "Exit chase" }).click();
+  await chaseMap.waitFor({ state: "hidden" });
 }
 
 // Read the composited Chrome frame, where the aircraft is the brightest
