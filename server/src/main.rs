@@ -33,6 +33,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!(
         opensky = ?app.opensky,
         adsblol = ?app.adsblol,
+        live = ?app.live,
         "configuration loaded and dependencies built; no server to start yet",
     );
     Ok(())
