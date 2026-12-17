@@ -16,6 +16,7 @@
 //! | `ADSB_LOL_TIMEOUT_SECS` | no | Per-request timeout, a positive integer |
 //! | `ADSB_LOL_DAILY_REQUEST_LIMIT` | no | Requests allowed per 24-hour quota window |
 //! | `HTTP_BIND_ADDR` | no | Address the HTTP server listens on (default `127.0.0.1:8080`) |
+//! | `ENRICHMENT_DATA_DIR` | no | Folder of static enrichment data from `just enrichment-data` (default `data`, relative to the working directory, so `server/data` under `just serve`) |
 //! | `LOG_FORMAT` | no | `text` (default) or `json` |
 //! | `RUST_LOG` | no | Log filter directives (default `warn`) |
 
@@ -23,6 +24,7 @@ use std::env::VarError;
 use std::fmt;
 use std::net::SocketAddr;
 use std::num::NonZeroU32;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use thiserror::Error;
@@ -35,6 +37,7 @@ use sky_karen::opensky::Credentials;
 
 const DEFAULT_LOG_FILTER: &str = "warn";
 const DEFAULT_HTTP_BIND_ADDR: &str = "127.0.0.1:8080";
+const DEFAULT_ENRICHMENT_DATA_DIR: &str = "data";
 
 /// Everything the program reads from its environment.
 #[derive(Debug)]
@@ -45,6 +48,9 @@ pub(crate) struct Config {
     pub adsblol: adsblol::Settings,
     /// Where the HTTP server listens.
     pub http_bind_addr: SocketAddr,
+    /// The folder `just enrichment-data` fills: aircraft, routes, airports.
+    /// Relative paths are relative to the working directory.
+    pub enrichment_data_dir: PathBuf,
     /// How to log.
     pub logging: LoggingConfig,
 }
@@ -145,6 +151,9 @@ impl Config {
         let http_bind_addr = reader
             .optional_parsed("HTTP_BIND_ADDR", parse_socket_addr)
             .unwrap_or_else(default_http_bind_addr);
+        let enrichment_data_dir = reader
+            .optional("ENRICHMENT_DATA_DIR")
+            .map_or_else(|| PathBuf::from(DEFAULT_ENRICHMENT_DATA_DIR), PathBuf::from);
         let format = reader
             .optional_parsed("LOG_FORMAT", parse_log_format)
             .unwrap_or(LogFormat::Text);
@@ -164,6 +173,7 @@ impl Config {
                 },
                 adsblol,
                 http_bind_addr,
+                enrichment_data_dir,
                 logging: LoggingConfig { format, filter },
             }),
             (.., problems) => Err(ConfigError { problems }),
@@ -326,6 +336,7 @@ mod tests {
             ("ADSB_LOL_TIMEOUT_SECS", "7"),
             ("ADSB_LOL_DAILY_REQUEST_LIMIT", "250"),
             ("HTTP_BIND_ADDR", "0.0.0.0:9000"),
+            ("ENRICHMENT_DATA_DIR", "/srv/sky-karen/data"),
             ("LOG_FORMAT", "json"),
             ("RUST_LOG", "sky_karen=debug"),
         ]);
@@ -349,6 +360,10 @@ mod tests {
         assert_eq!(config.adsblol.timeout, Some(Duration::from_secs(7)));
         assert_eq!(config.adsblol.daily_request_limit, NonZeroU32::new(250));
         assert_eq!(config.http_bind_addr.to_string(), "0.0.0.0:9000");
+        assert_eq!(
+            config.enrichment_data_dir,
+            PathBuf::from("/srv/sky-karen/data")
+        );
         assert_eq!(config.logging.format, LogFormat::Json);
         assert_eq!(config.logging.filter.to_string(), "sky_karen=debug");
     }
@@ -365,6 +380,7 @@ mod tests {
         assert_eq!(config.adsblol.timeout, None);
         assert_eq!(config.adsblol.daily_request_limit, None);
         assert_eq!(config.http_bind_addr.to_string(), "127.0.0.1:8080");
+        assert_eq!(config.enrichment_data_dir, PathBuf::from("data"));
         assert_eq!(config.logging.format, LogFormat::Text);
         assert_eq!(config.logging.filter.to_string(), DEFAULT_LOG_FILTER);
     }

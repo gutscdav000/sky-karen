@@ -3,7 +3,9 @@
 //! [`router`] builds the routes without binding a port, so tests can call it
 //! directly. [`serve`] runs it on a listener until a shutdown signal.
 
+mod aircraft;
 mod error;
+mod meta;
 mod status;
 
 use std::future::Future;
@@ -16,7 +18,11 @@ use tokio::net::TcpListener;
 use tower_http::compression::CompressionLayer;
 use tower_http::trace::TraceLayer;
 
+use crate::enrichment::{RoutePlausibility, StaticData};
+
+pub use aircraft::{LiveFlight, LiveLookup, NoLiveData, source};
 pub use error::ApiError;
+pub use meta::{LiveMeta, live_meta};
 pub use status::{
     BudgetStatus, BuildInfo, LastFetch, LiveHealth, NotStarted, PollIntervals, ServerStatus,
     StatusSource,
@@ -27,15 +33,39 @@ pub use status::{
 pub struct AppState {
     status: Arc<dyn StatusSource>,
     build: Arc<BuildInfo>,
+    aircraft: Arc<aircraft::AircraftSources>,
 }
 
 impl AppState {
     /// State whose `/status` answers come from `status`.
+    ///
+    /// `/aircraft` starts with empty static data and [`NoLiveData`], so it
+    /// answers 404 for every address until [`with_aircraft`](Self::with_aircraft)
+    /// supplies data.
     pub fn new(status: Arc<dyn StatusSource>, build: BuildInfo) -> Self {
         Self {
             status,
             build: Arc::new(build),
+            aircraft: Arc::default(),
         }
+    }
+
+    /// Answers `/aircraft` from `data` (registration, type, routes,
+    /// airports) and `live` (current callsign and position), with routes
+    /// checked by `plausibility`.
+    #[must_use]
+    pub fn with_aircraft(
+        mut self,
+        data: Arc<StaticData>,
+        live: Arc<dyn LiveLookup>,
+        plausibility: RoutePlausibility,
+    ) -> Self {
+        self.aircraft = Arc::new(aircraft::AircraftSources {
+            data,
+            live,
+            plausibility,
+        });
+        self
     }
 }
 
@@ -54,6 +84,7 @@ impl std::fmt::Debug for AppState {
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/api/v1/status", get(status::get_status))
+        .route("/api/v1/aircraft/{icao24}", get(aircraft::get_aircraft))
         .fallback(unknown_route)
         .with_state(state)
         .layer(CompressionLayer::new().gzip(true))

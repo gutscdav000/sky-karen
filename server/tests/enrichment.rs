@@ -153,3 +153,30 @@ fn a_route_with_an_unknown_airport_is_hidden() {
     let route = data.routes.get("AAL1").unwrap();
     assert!(airports.resolve(route).is_none());
 }
+
+#[test]
+fn current_route_checks_plausibility_only_with_a_position() {
+    let data = StaticData::load(&fixtures()).unwrap();
+    let check = RoutePlausibility::default();
+    let codes = |route: Option<sky_karen::enrichment::Route<'_>>| -> Vec<String> {
+        route.map_or_else(Vec::new, |r| {
+            r.airports().iter().map(|c| c.as_str().to_owned()).collect()
+        })
+    };
+
+    // No position: the database route, unchecked.
+    assert_eq!(
+        codes(data.current_route("AAL1", None, &check)),
+        ["KJFK", "KLAX"]
+    );
+    // Near the path: shown; far from it: hidden.
+    let near = Some(position(39.0, -98.0));
+    assert_eq!(
+        codes(data.current_route("AAL1", near, &check)),
+        ["KJFK", "KLAX"]
+    );
+    let far = Some(position(28.0, -81.0));
+    assert!(data.current_route("AAL1", far, &check).is_none());
+    // Unknown callsign: nothing either way.
+    assert!(data.current_route("NOPE1", None, &check).is_none());
+}

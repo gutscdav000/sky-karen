@@ -92,6 +92,22 @@ impl StaticData {
         let airports = self.airports.resolve(route)?;
         check.accepts(aircraft, &airports).then_some(route)
     }
+
+    /// The route to show for `callsign` now. With a current `position`, the
+    /// route must pass [`plausible_route`](Self::plausible_route); without
+    /// one, the route database's entry is returned unchecked.
+    #[must_use]
+    pub fn current_route(
+        &self,
+        callsign: &str,
+        position: Option<Position>,
+        check: &RoutePlausibility,
+    ) -> Option<Route<'_>> {
+        match position {
+            Some(position) => self.plausible_route(callsign, position, check),
+            None => self.routes.get(callsign),
+        }
+    }
 }
 
 /// Why a source could not be loaded.

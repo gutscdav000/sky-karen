@@ -4,13 +4,17 @@
 
 use std::error::Error as StdError;
 use std::net::SocketAddr;
+use std::path::Path;
 use std::sync::Arc;
 
 use thiserror::Error;
 
 use crate::config::{Config, LogFormat, LoggingConfig, OpenSkyConfig};
 use sky_karen::adsblol;
-use sky_karen::api::{self, AppState, BuildInfo, NotStarted};
+use sky_karen::api::{self, AppState, BuildInfo, NoLiveData, NotStarted};
+use sky_karen::enrichment::{
+    AircraftDb, AirportDb, LoadError, RouteDb, RoutePlausibility, StaticData, layout,
+};
 use sky_karen::opensky::{self, Client};
 
 /// The constructed application: every dependency, ready to use.
@@ -53,7 +57,13 @@ pub(crate) fn setup(config: Config) -> Result<App, SetupError> {
     Ok(App {
         opensky: build_opensky(config.opensky)?,
         adsblol: adsblol::Client::new(config.adsblol)?,
-        router: api::router(AppState::new(Arc::new(NotStarted), build_info())),
+        router: api::router(
+            AppState::new(Arc::new(NotStarted), build_info()).with_aircraft(
+                Arc::new(load_static_data(&config.enrichment_data_dir)),
+                Arc::new(NoLiveData),
+                RoutePlausibility::default(),
+            ),
+        ),
         http_bind_addr: config.http_bind_addr,
     })
 }
@@ -65,6 +75,36 @@ fn build_info() -> BuildInfo {
         commit: option_env!("SKY_KAREN_GIT_COMMIT").map(str::to_owned),
         ..BuildInfo::from_crate()
     }
+}
+
+/// Loads each enrichment source from `dir` on its own. A source that cannot
+/// be loaded is logged as a warning and left empty, so the server still
+/// starts: `/aircraft` then answers 404 or `route: null` instead.
+fn load_static_data(dir: &Path) -> StaticData {
+    let data = StaticData {
+        aircraft: load_or_empty("aircraft", AircraftDb::load(&dir.join(layout::AIRCRAFT))),
+        routes: load_or_empty("routes", RouteDb::load_dir(&dir.join(layout::ROUTES))),
+        airports: load_or_empty("airports", AirportDb::load_dir(&dir.join(layout::AIRPORTS))),
+    };
+    tracing::info!(
+        dir = %dir.display(),
+        aircraft = data.aircraft.len(),
+        routes = data.routes.len(),
+        airports = data.airports.len(),
+        "static enrichment data loaded",
+    );
+    data
+}
+
+fn load_or_empty<T: Default>(source: &'static str, result: Result<T, LoadError>) -> T {
+    result.unwrap_or_else(|error| {
+        tracing::warn!(
+            source,
+            %error,
+            "static enrichment data not loaded; run `just enrichment-data` or set ENRICHMENT_DATA_DIR",
+        );
+        T::default()
+    })
 }
 
 fn init_logging(config: LoggingConfig) -> Result<(), SetupError> {
@@ -90,4 +130,49 @@ fn build_opensky(config: OpenSkyConfig) -> Result<Client, opensky::Error> {
         builder = builder.timeout(timeout);
     }
     builder.build()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+
+    fn fixtures() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/enrichment")
+    }
+
+    #[test]
+    fn a_missing_data_folder_gives_empty_data_not_an_error() {
+        let data = load_static_data(&fixtures().join("does-not-exist"));
+        assert!(data.aircraft.is_empty());
+        assert!(data.routes.is_empty());
+        assert!(data.airports.is_empty());
+    }
+
+    #[test]
+    fn the_full_fixture_folder_loads_every_source() {
+        let data = load_static_data(&fixtures());
+        assert!(!data.aircraft.is_empty());
+        assert!(!data.routes.is_empty());
+        assert!(!data.airports.is_empty());
+    }
+
+    #[test]
+    fn each_source_loads_on_its_own() {
+        // Only the aircraft file is present.
+        let dir = std::env::temp_dir().join(format!("sky-karen-setup-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::copy(
+            fixtures().join(layout::AIRCRAFT),
+            dir.join(layout::AIRCRAFT),
+        )
+        .unwrap();
+        let data = load_static_data(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        assert!(!data.aircraft.is_empty());
+        assert!(data.routes.is_empty());
+        assert!(data.airports.is_empty());
+    }
 }
