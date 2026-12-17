@@ -12,7 +12,12 @@ import type {
   PositionSource,
   Telemetry,
 } from "../../domain/flight.ts";
-import type { FeedState, FlightSource, Focus } from "../../domain/source.ts";
+import type {
+  ChaseDamping,
+  FeedState,
+  FlightSource,
+  Focus,
+} from "../../domain/source.ts";
 import {
   ClockOffset,
   MotionModel,
@@ -138,6 +143,11 @@ export class LiveSource implements FlightSource {
     return this.model.delayS;
   }
 
+  chaseDamping(): ChaseDamping {
+    const { chasePosS, chaseAltS, chaseHeadingS } = this.model.config;
+    return { chasePosS, chaseAltS, chaseHeadingS };
+  }
+
   feed(): FeedState {
     return this.state;
   }
@@ -207,7 +217,11 @@ export class LiveSource implements FlightSource {
     this.rebuild();
   }
 
-  /** Where aircraft `id` is drawn at time t (client wall clock minus the draw delay). */
+  /**
+   * Where aircraft `id` is drawn at time t (client wall clock minus the draw
+   * delay). Every aircraft is evaluated at exactly t, so markers and the
+   * chase view move every frame.
+   */
   positionOf(id: string, t: number): Position {
     const s = this.frame(t).get(id);
     if (s)
@@ -218,6 +232,8 @@ export class LiveSource implements FlightSource {
         heading: s.heading,
         speed: s.speed * KNOTS_PER_MPS,
         opacity: s.opacity,
+        verticalRate: s.vr * FPM_PER_MPS,
+        phase: s.phase,
       };
     // Not drawable yet (or any more): the last reported position, hidden.
     const row = this.store.rows.get(id);

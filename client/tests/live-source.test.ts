@@ -95,6 +95,29 @@ describe("LiveSource", () => {
     expect(dlh.position(t + 2 + 0.25).lon).toBeLessThan(a.lon);
   });
 
+  test("the selected aircraft carries its vertical trend, motion phase and chase damping", () => {
+    const s = source();
+    data(s, full);
+    const [dlh, other] = s.flights();
+    s.focus({ bbox: null, sel: dlh.icao24 });
+    const t = 1797432593;
+    dlh.position(t); // the first drawn frame starts the fade-in
+    const a = dlh.position(t + 0.1);
+    const b = dlh.position(t + 0.2);
+    expect(b.lon).toBeLessThan(a.lon);
+    // Other aircraft move every frame too, not in whole-second steps.
+    other.position(t + 0.1);
+    expect(other.position(t + 0.3)).not.toEqual(other.position(t + 0.1));
+    // Live positions carry the vertical trend and the motion phase.
+    expect(a.phase).toBe("predicted"); // one sample: dead reckoning
+    expect(typeof a.verticalRate).toBe("number");
+    expect(s.chaseDamping()).toEqual({
+      chasePosS: 1,
+      chaseAltS: 3,
+      chaseHeadingS: 2,
+    });
+  });
+
   test("a delta keeps flight objects, removes rm, and adds new aircraft", () => {
     const s = source();
     data(s, full);

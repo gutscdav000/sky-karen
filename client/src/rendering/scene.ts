@@ -12,7 +12,9 @@ import {
   CHASE_BOX_HALF_DEG,
   visibleHalfAngle,
 } from "./camera/view-box.ts";
-import type { BBox } from "../domain/source.ts";
+import type { BBox, ChaseDamping } from "../domain/source.ts";
+import type { Position } from "../domain/flight.ts";
+import { ChaseSmoother } from "../motion/chase.ts";
 import {
   disposeSurfaces,
   annotate,
@@ -22,6 +24,7 @@ import {
 import type { Style } from "./themes/styles.ts";
 
 import { aircraft } from "./aircraft/model.ts";
+import { createFleet } from "./aircraft/fleet.ts";
 export type Bounds = {
   left: number;
   right: number;
@@ -29,6 +32,8 @@ export type Bounds = {
   bottom: number;
 };
 export type Scene = ReturnType<typeof createScene>;
+const FOOT = 0.3048;
+const KNOTS_PER_MPS = 3600 / 1852;
 export function createScene(
   host: HTMLElement,
   overlay: HTMLCanvasElement,
@@ -36,6 +41,7 @@ export function createScene(
   container: HTMLDivElement,
   report: (status: Status) => void,
   flights: () => readonly Flight[],
+  damping: () => ChaseDamping | undefined = () => undefined,
 ) {
   const orbit = new OrbitCamera();
   let local: ReturnType<typeof createLocal> | undefined;
@@ -123,26 +129,26 @@ export function createScene(
     ),
   );
   const texture = new T.CanvasTexture(glyph);
-  const markers: T.Sprite[] = [];
-  let markerColor = 0xffffff;
-  // The flights that the markers showed in the last frame, in marker order.
-  let shown: readonly Flight[] = [];
-  function syncMarkers(count: number) {
-    while (markers.length < count) {
-      const dot = new T.Sprite(
-        new T.SpriteMaterial({
-          map: texture,
-          sizeAttenuation: false,
-          transparent: true,
-          depthWrite: false,
-        }),
-      );
-      dot.scale.setScalar(0.014);
-      dot.material.color.set(markerColor);
-      scene.add(dot);
-      markers.push(dot);
-    }
+  // Instance i draws the i-th flight of the last frame's list; the selected
+  // flight uses the detailed model. The fleet grows when the list does.
+  let markerColor: T.ColorRepresentation = 0xffffff;
+  let fleet = createFleet(64, texture);
+  scene.add(fleet.mesh);
+  function syncFleet(count: number) {
+    if (count <= fleet.capacity) return;
+    scene.remove(fleet.mesh);
+    fleet.dispose();
+    fleet = createFleet(Math.max(count, fleet.capacity * 2), texture);
+    fleet.material.color.set(markerColor);
+    scene.add(fleet.mesh);
   }
+  // The flights that the fleet showed in the last frame, in instance order.
+  let shown: readonly Flight[] = [];
+  const position = new T.Vector3(),
+    ahead = new T.Vector3(),
+    up = new T.Vector3(),
+    east = new T.Vector3(),
+    north = new T.Vector3();
   const route = new T.Group();
   scene.add(route);
   let current: Flight | undefined,
@@ -164,7 +170,7 @@ export function createScene(
     ribPaint.color.set(palette.ribs);
     chasePaint.color.set(palette.route);
     markerColor = palette.marker;
-    for (const m of markers) m.material.color.set(markerColor);
+    fleet.material.color.set(markerColor);
     trim.color.set(palette.trim);
     sun.color.set(palette.sun);
     earth.material = night;
@@ -192,8 +198,32 @@ export function createScene(
       sun: 0xffe6bc,
     },
   };
+  // Display smoothing of the chased aircraft (live sources only).
+  let smoother: ChaseSmoother | undefined;
+  let smoothedFor: Flight["icao24"] | undefined;
+  let smoothedAt = 0;
+  // Where the chased aircraft was last drawn, to frame it if it disappears.
+  let lastChased: Position | undefined;
+  // Leaving chase: blend from the chase camera to the orbit camera.
+  let exit:
+    | { from: T.Vector3; turn: T.Quaternion; near: number; start: number }
+    | undefined;
+  const EXIT_MS = 900;
   function reset(close: boolean, f: Flight | undefined, t: number) {
     const returning = chase && !close;
+    smoother?.reset();
+    exit =
+      returning && !matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? {
+            from: camera.position.clone(),
+            turn: camera.quaternion.clone(),
+            near: camera.near,
+            start: performance.now(),
+          }
+        : undefined;
+    // The chased aircraft disappeared: look at where it was last drawn.
+    if (returning && !f && lastChased) orbit.frame([lastChased], false);
+    lastChased = undefined;
     chase = close;
     overlay.hidden = chase;
     azimuth = 0.55;
@@ -334,11 +364,10 @@ export function createScene(
       new T.Vector2((x / innerWidth) * 2 - 1, 1 - (y / innerHeight) * 2),
       camera,
     );
-    const obj = ray.intersectObjects(
-      [earth, ...markers.filter((m) => m.visible)],
-      false,
-    )[0]?.object;
-    return shown[markers.findIndex((m) => m === obj && m.visible)];
+    if (!fleet.mesh.visible) return;
+    const first = ray.intersectObjects([earth, fleet.mesh], false)[0];
+    if (first?.object !== fleet.mesh || first.instanceId === undefined) return;
+    return shown[first.instanceId];
   }
   /** The area in view for a live feed's bbox, or null for the whole world. */
   function viewBox(f: Flight | undefined, t: number): BBox | null {
@@ -362,6 +391,7 @@ export function createScene(
     const tilt = chase
       ? 0
       : orbit.apply(camera, performance.now(), !local?.loaded);
+    if (!chase) blendExit();
     mapVisible = false;
     if (!chase && orbit.prepareMap) {
       requestLocal();
@@ -393,11 +423,12 @@ export function createScene(
       renderer.render(scene, camera);
       return tilt;
     }
-    const now = f.position(t),
-      point: [number, number] = [now.lon, now.lat],
+    const { now, cameraHeading } = chasePose(f, t);
+    // An aircraft that just left the feed has no drawable position.
+    model.visible = (now.opacity ?? 1) > 0;
+    const point: [number, number] = [now.lon, now.lat],
       pos = location(now),
       up = pos.clone().normalize();
-    // Use the same horizontal heading for the aircraft and the follow camera.
     const front = headingVector(now.lon, now.heading, up);
     const side = up.clone().cross(front).normalize();
     model.quaternion.setFromRotationMatrix(
@@ -425,10 +456,12 @@ export function createScene(
         nearGround ? T.MathUtils.degToRad(20) : T.MathUtils.degToRad(5),
         1.55,
       );
-      const horizontal = front
-        .clone()
+      // The camera heading lags the aircraft's, so turns and corrections stay calm.
+      const behind = headingVector(now.lon, cameraHeading, up);
+      const beside = up.clone().cross(behind).normalize();
+      const horizontal = behind
         .multiplyScalar(-Math.cos(azimuth))
-        .addScaledVector(side, Math.sin(azimuth));
+        .addScaledVector(beside, Math.sin(azimuth));
       camera.position
         .copy(pos)
         .addScaledVector(up, distance * Math.sin(angle))
@@ -493,42 +526,125 @@ export function createScene(
     renderer.render(scene, camera);
     return tilt;
   }
+  /**
+   * The pose to draw the selected aircraft at. In chase, a live source's
+   * aircraft is smoothed (see ChaseSmoother) and the camera heading lags it.
+   */
+  function chasePose(
+    f: Flight,
+    t: number,
+  ): { now: Position; cameraHeading: number } {
+    const now = f.position(t);
+    const config = chase ? damping() : undefined;
+    if (!config) {
+      smoothedFor = undefined;
+      return { now, cameraHeading: now.heading };
+    }
+    smoother ??= new ChaseSmoother(config);
+    smoother.configure(config);
+    if (smoothedFor !== f.icao24) {
+      smoother.reset();
+      smoothedFor = f.icao24;
+    }
+    const pose = smoother.step(
+      {
+        lat: now.lat,
+        lon: now.lon,
+        alt: now.altitude * FOOT,
+        speed: (now.speed ?? 0) / KNOTS_PER_MPS,
+        heading: now.heading,
+        vr: ((now.verticalRate ?? 0) * FOOT) / 60,
+        stale: now.phase === "stale",
+      },
+      t - smoothedAt,
+    );
+    smoothedAt = t;
+    const drawn: Position = {
+      ...now,
+      lat: pose.lat,
+      lon: pose.lon,
+      altitude: pose.alt / FOOT,
+      heading: pose.heading,
+    };
+    lastChased = drawn;
+    return { now: drawn, cameraHeading: pose.cameraHeading };
+  }
+  /** After chase ends, move the camera from the chase view to the orbit view. */
+  function blendExit() {
+    if (!exit) return;
+    const k = T.MathUtils.smoothstep(
+      performance.now() - exit.start,
+      0,
+      EXIT_MS,
+    );
+    const near = 0.001;
+    if (k >= 1) {
+      exit = undefined;
+      camera.near = near;
+      camera.updateProjectionMatrix();
+      return;
+    }
+    // Swing around the globe centre and zoom out geometrically, so the
+    // camera does not cut through the Earth or rush the first metres.
+    const to = camera.position.clone();
+    const r0 = exit.from.length(),
+      r1 = to.length();
+    const dir = new T.Vector3()
+      .copy(exit.from)
+      .normalize()
+      .lerp(to.clone().normalize(), k)
+      .normalize();
+    camera.position.copy(dir).multiplyScalar(r0 * (r1 / r0) ** k);
+    camera.quaternion.slerpQuaternions(exit.turn, camera.quaternion, k);
+    camera.near = exit.near * (near / exit.near) ** k;
+    camera.updateProjectionMatrix();
+  }
   function drawMarkers(
     list: readonly Flight[],
     f: Flight | undefined,
     t: number,
   ) {
     camera.updateMatrixWorld();
-    syncMarkers(list.length);
+    syncFleet(list.length);
     shown = list;
-    markers.forEach((m, i) => {
-      const other = list[i];
-      m.visible = !chase && !!other && other !== f;
-      if (!m.visible) return;
-      const there = other.position(t);
-      // Live aircraft fade in when they appear and out when their data is stale.
-      m.material.opacity = there.opacity ?? 1;
-      m.visible = m.material.opacity > 0;
-      if (!m.visible) return;
-      m.position.copy(location(there));
-      const ahead = m.position
-        .clone()
-        .addScaledVector(
-          headingVector(
-            there.lon,
-            there.heading,
-            m.position.clone().normalize(),
-          ),
-          0.0001,
+    fleet.mesh.visible = !chase;
+    fleet.mesh.count = list.length;
+    if (!chase) {
+      for (let i = 0; i < list.length; i++) {
+        const other = list[i];
+        if (other === f) {
+          fleet.hide(i);
+          continue;
+        }
+        const there = other.position(t);
+        // Live aircraft fade in when they appear and out when their data is stale.
+        const opacity = there.opacity ?? 1;
+        if (opacity <= 0) {
+          fleet.hide(i);
+          continue;
+        }
+        fleet.fade(i, opacity);
+        airPoint(there, 60, position);
+        // A point just ahead along the heading, on the local tangent plane.
+        const lon = there.lon * (Math.PI / 180),
+          heading = there.heading * (Math.PI / 180);
+        up.copy(position).normalize();
+        east.set(-Math.sin(lon), 0, -Math.cos(lon));
+        north.copy(up).cross(east);
+        ahead
+          .copy(position)
+          .addScaledVector(north, 0.0001 * Math.cos(heading))
+          .addScaledVector(east, 0.0001 * Math.sin(heading));
+        // Match the old screen-sized sprites: about 1.4% of the view depth.
+        fleet.place(
+          i,
+          position,
+          ahead,
+          0.014 * camera.position.distanceTo(position),
         );
-      const direction = ahead
-        .project(camera)
-        .sub(m.position.clone().project(camera));
-      m.material.rotation = Math.atan2(
-        -direction.x * camera.aspect,
-        direction.y,
-      );
-    });
+      }
+      fleet.commit();
+    }
   }
 
   function dispose() {
@@ -536,15 +652,12 @@ export function createScene(
     local?.dispose();
     region?.dispose();
     scene.traverse((object) => {
-      if (
-        object instanceof T.Mesh ||
-        object instanceof T.Line ||
-        object instanceof T.Sprite
-      ) {
-        if (!(object instanceof T.Sprite)) object.geometry.dispose();
+      if (object instanceof T.Mesh || object instanceof T.Line) {
+        object.geometry.dispose();
         object.material.dispose();
       }
     });
+    fleet.dispose();
     night.map?.dispose();
     night.dispose();
     texture.dispose();

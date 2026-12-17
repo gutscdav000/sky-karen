@@ -44,6 +44,19 @@ export interface MotionConfig {
   clockResetS: number;
   /** Fastest change of the applied clock offset, in seconds per second. Default 0.05. */
   clockMaxSlew: number;
+  /**
+   * Chase view: time constant of the critically damped follower on the drawn position. The
+   * curve velocity is fed forward, so steady flight has no lag; only corrections are smoothed.
+   * Default 1.
+   */
+  chasePosS: number;
+  /**
+   * Chase view: time constant of the critically damped follower on the drawn altitude, with the
+   * vertical rate fed forward as the trend. Longer than `chasePosS`. Default 3.
+   */
+  chaseAltS: number;
+  /** Chase view: time constant of the camera heading behind the aircraft. Default 2. */
+  chaseHeadingS: number;
 }
 
 export const DEFAULT_MOTION_CONFIG: Readonly<MotionConfig> = Object.freeze({
@@ -66,6 +79,9 @@ export const DEFAULT_MOTION_CONFIG: Readonly<MotionConfig> = Object.freeze({
   clockAlpha: 0.2,
   clockResetS: 5,
   clockMaxSlew: 0.05,
+  chasePosS: 1,
+  chaseAltS: 3,
+  chaseHeadingS: 2,
 });
 
 export const MOTION_CONFIG_KEYS = Object.keys(
@@ -93,6 +109,9 @@ export function motionConfig(
     "fadeInS",
     "bufferSize",
     "clockAlpha",
+    "chasePosS",
+    "chaseAltS",
+    "chaseHeadingS",
   ];
   for (const key of positive) {
     if (!((c[key] as number) > 0))

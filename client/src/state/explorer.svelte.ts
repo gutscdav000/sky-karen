@@ -67,8 +67,10 @@ export class Explorer {
   }
   /** Clear the selection, for example when the aircraft left the feed. */
   deselect() {
-    if (this.chasing) this.chase(false);
+    const chasing = this.chasing;
     this.selected = undefined;
+    // Without a selection, the scene frames where the chased aircraft was last drawn.
+    if (chasing) this.chase(false);
   }
   /**
    * Live sources only: the static details of one aircraft. The source caches

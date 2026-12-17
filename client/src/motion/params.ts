@@ -12,6 +12,9 @@ export const MOTION_ALIASES: Readonly<Record<string, keyof MotionConfig>> = {
   altDecay: "altErrorDecayS",
   crossfade: "crossfadeKm",
   fadeIn: "fadeInS",
+  chasePos: "chasePosS",
+  chaseAlt: "chaseAltS",
+  chaseHeading: "chaseHeadingS",
 };
 
 /** The MotionConfig field that a URL parameter names, if any. */

@@ -1,8 +1,11 @@
 // Smoothing lab: synthetic flights → jittered whole-second samples → MotionModel → canvas.
 // Dev only (`npm run lab`); the production build does not include this page.
 import {
+  ChaseSmoother,
   ClockOffset,
   MotionModel,
+  fromLatLon,
+  type ChasePose,
   angularDistance,
   drawDelayS,
   EARTH_RADIUS_M,
@@ -145,6 +148,20 @@ interface Panel {
 }
 
 const grid = document.getElementById("grid")!;
+
+/** One frame of the chase view: the model's drawn values and the smoothed ones. */
+interface ChaseFrame {
+  tau: number;
+  /** Speed from the distance between consecutive frames, m/s. */
+  rawSpeed: number;
+  speed: number;
+  rawAlt: number;
+  alt: number;
+  /** Heading of the aircraft minus heading of the camera, degrees. */
+  lag: number;
+}
+const CHASE_WINDOW_S = 120;
+
 const panels: Panel[] = FLIGHTS.map(({ name, flight }) => {
   const div = document.createElement("div");
   div.className = "panel";
@@ -178,6 +195,9 @@ const presets: [string, string][] = [
   ["short delay", "?sample=30&delay=20"],
   ["no smoothing of errors", "?sample=30&jitter=6&age=8&decay=0.01"],
   ["10× speed", "?sample=30&speed=10"],
+  ["chase: short delay", "?sample=30&delay=20&noise=40&chase=0"],
+  ["chase: noisy climb", "?sample=30&noise=30&chase=3"],
+  ["chase: slow altitude", "?sample=30&noise=30&chase=3&chaseAlt=6"],
 ];
 document.getElementById("presets")!.innerHTML = presets
   .map(([label, q]) => `<a href="${q}">${label}</a>`)
@@ -185,6 +205,132 @@ document.getElementById("presets")!.innerHTML = presets
 
 // Server time starts at 0; the client clock is offset by `skew`.
 const model = new MotionModel(config);
+
+// Chase view: one aircraft through the chase smoother, as the app draws it in Chase.
+const chaseIndex = Math.min(
+  FLIGHTS.length - 1,
+  Math.max(0, Math.round(lab.chase)),
+);
+const smoother = new ChaseSmoother(config);
+const chaseFrames: ChaseFrame[] = [];
+let chasePrev: { tau: number; raw: DrawState; pose: ChasePose } | null = null;
+const chaseCanvas = document.getElementById("chase") as HTMLCanvasElement;
+const chaseCtx = chaseCanvas.getContext("2d")!;
+const chaseText = document.getElementById("chase-text")!;
+document.getElementById("chase-name")!.textContent =
+  `${FLIGHTS[chaseIndex].name} (?chase=${chaseIndex}) · chasePosS ${config.chasePosS} s · ` +
+  `chaseAltS ${config.chaseAltS} s · chaseHeadingS ${config.chaseHeadingS} s`;
+
+function chaseStep(s: DrawState | undefined, tau: number) {
+  if (!s) {
+    smoother.reset();
+    chasePrev = null;
+    return;
+  }
+  const dt = chasePrev ? tau - chasePrev.tau : 0;
+  if (dt < 0) smoother.reset();
+  const pose = smoother.step(
+    {
+      lat: s.lat,
+      lon: s.lon,
+      alt: s.alt,
+      speed: s.speed,
+      heading: s.heading,
+      vr: s.vr,
+      stale: s.phase === "stale",
+    },
+    dt,
+  );
+  if (chasePrev && dt > 0) {
+    const dist = (a: { lat: number; lon: number }, b: typeof a) =>
+      angularDistance(fromLatLon(a.lat, a.lon), fromLatLon(b.lat, b.lon)) *
+      EARTH_RADIUS_M;
+    chaseFrames.push({
+      tau,
+      rawSpeed: dist(s, chasePrev.raw) / dt,
+      speed: dist(pose, chasePrev.pose) / dt,
+      rawAlt: s.alt,
+      alt: pose.alt,
+      lag: ((pose.heading - pose.cameraHeading + 540) % 360) - 180,
+    });
+  }
+  chasePrev = { tau, raw: s, pose };
+  while (chaseFrames.length && chaseFrames[0].tau < tau - CHASE_WINDOW_S)
+    chaseFrames.shift();
+}
+
+/** Largest frame-to-frame change and the vertical velocity sign changes. */
+function chaseMetrics(xs: ChaseFrame[], key: "rawSpeed" | "speed") {
+  let jump = 0;
+  for (let i = 1; i < xs.length; i++)
+    jump = Math.max(jump, Math.abs(xs[i][key] - xs[i - 1][key]));
+  const altKey = key === "speed" ? "alt" : "rawAlt";
+  let sign = 0;
+  let flips = 0;
+  for (let i = 1; i < xs.length; i++) {
+    const v = (xs[i][altKey] - xs[i - 1][altKey]) / (xs[i].tau - xs[i - 1].tau);
+    const sg = Math.abs(v) < 1e-3 ? 0 : Math.sign(v);
+    if (sg === 0) continue;
+    if (sign !== 0 && sg !== sign) flips++;
+    sign = sg;
+  }
+  return { jump, flips };
+}
+
+function drawChase(tau: number, text: boolean) {
+  const ctx = chaseCtx;
+  const W = ctx.canvas.width;
+  const H = ctx.canvas.height;
+  ctx.fillStyle = "#0d1117";
+  ctx.fillRect(0, 0, W, H);
+  const xs = chaseFrames;
+  if (xs.length < 2) return;
+  const half = H / 2;
+  const strip = (
+    top: number,
+    keys: ["rawSpeed" | "rawAlt", "speed" | "alt"],
+    label: string,
+  ) => {
+    const all = xs.flatMap((x) => [x[keys[0]], x[keys[1]]]);
+    let lo = Math.min(...all);
+    let hi = Math.max(...all);
+    if (hi - lo < 10) {
+      const mid = (hi + lo) / 2;
+      lo = mid - 5;
+      hi = mid + 5;
+    }
+    const x = (t: number) => W - ((tau - t) / CHASE_WINDOW_S) * W;
+    const y = (v: number) =>
+      top + 18 + (1 - (v - lo) / (hi - lo)) * (half - 28);
+    for (const [key, colour, width] of [
+      [keys[0], "#d29922", 1],
+      [keys[1], "#3fb950", 2],
+    ] as const) {
+      ctx.strokeStyle = colour;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      xs.forEach((f, i) =>
+        i ? ctx.lineTo(x(f.tau), y(f[key])) : ctx.moveTo(x(f.tau), y(f[key])),
+      );
+      ctx.stroke();
+    }
+    ctx.fillStyle = "#8b949e";
+    ctx.fillText(`${label}  ${lo.toFixed(0)} – ${hi.toFixed(0)}`, 6, top + 12);
+  };
+  ctx.font = "11px ui-monospace, monospace";
+  strip(0, ["rawSpeed", "speed"], "speed per frame, m/s");
+  strip(half, ["rawAlt", "alt"], "altitude, m");
+  if (!text) return;
+  const raw = chaseMetrics(xs, "rawSpeed");
+  const smooth = chaseMetrics(xs, "speed");
+  const last = xs[xs.length - 1];
+  chaseText.textContent =
+    `last ${CHASE_WINDOW_S} s · max speed change per frame: drawn ${raw.jump.toFixed(2)} m/s, ` +
+    `chase ${smooth.jump.toFixed(2)} m/s · vertical reversals: drawn ${raw.flips}, chase ${smooth.flips}\n` +
+    `now: speed ${last.speed.toFixed(1)} m/s (drawn ${last.rawSpeed.toFixed(1)}) · ` +
+    `alt ${last.alt.toFixed(0)} m (drawn ${last.rawAlt.toFixed(0)}) · camera heading lag ${last.lag.toFixed(1)}°`;
+}
+
 const clock = new ClockOffset(config);
 interface Pending {
   arrive: number;
@@ -250,7 +396,9 @@ function tick(wall: number) {
   const tau = serverNow - D;
   const states = new Map(model.frame(serverNow).map((s) => [s.id, s]));
   panels.forEach((p, i) => update(p, states.get(String(i)), tau));
+  chaseStep(states.get(String(chaseIndex)), tau);
   render(tau, wall - lastText > 250);
+  drawChase(tau, wall - lastText > 250);
   if (wall - lastText > 250) lastText = wall;
   requestAnimationFrame(tick);
 }

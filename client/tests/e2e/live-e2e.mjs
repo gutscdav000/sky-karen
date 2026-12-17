@@ -62,7 +62,8 @@ function startServer(binary, port, stubUrl, log) {
     OPENSKY_CLIENT_SECRET: "e2e-dummy-secret",
     OPENSKY_API_BASE_URL: `${stubUrl}/api/`,
     OPENSKY_TOKEN_URL: `${stubUrl}/token`,
-    // ADSB.lol goes to the stub too: any call shows up as an `other` request.
+    // ADSB.lol goes to the stub too. Only the free route lookup that
+    // /aircraft makes is expected; any other call shows up as `other`.
     ADSB_LOL_API_BASE_URL: `${stubUrl}/adsblol/`,
     LIVE_OVERVIEW_INTERVAL_SECS: String(POLL_S),
     LIVE_FOCUS_INTERVAL_SECS: String(POLL_S),
@@ -317,6 +318,8 @@ try {
   );
   const other = stub.requests.filter((r) => r.kind === "other");
   assert.deepEqual(other, [], "unexpected upstream requests (ADSB.lol?)");
+  const routesets = stub.requests.filter((r) => r.kind === "routeset").length;
+  step(`${routesets} ADSB.lol routeset lookups (stub answers no route)`);
   console.log("e2e: passed");
 } catch (error) {
   console.error("e2e: FAILED. /api/v1/live responses:\n" + liveLog.join("\n"));

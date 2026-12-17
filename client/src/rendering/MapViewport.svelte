@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import type { Explorer } from "../state/explorer.svelte";
   import { gestures } from "./gestures.ts";
+  import { frameProbe } from "./bench.ts";
   let {
     app,
     controls,
@@ -16,6 +17,10 @@
   let container: HTMLDivElement;
   let host: HTMLElement, overlay: HTMLCanvasElement;
   let failed = $state(false);
+  // Live data only: tell the user when the chased aircraft's reports stop.
+  const chasePhase = $derived(
+    app.chasing ? app.selected?.position(app.second).phase : undefined,
+  );
   function bounds() {
     if (!app.compact || !controls || !searchPanel) return;
     const landscape = innerHeight <= 550 && innerWidth >= 560;
@@ -44,6 +49,7 @@
           container,
           (value) => (status = value),
           () => app.flights,
+          () => app.source.chaseDamping?.(),
         );
         app.scene = scene;
         scene.resize();
@@ -68,13 +74,17 @@
         observer.observe(host);
         let last = performance.now(),
           handle = 0;
+        const canvas = host.querySelector("canvas[data-engine]");
+        const measure =
+          import.meta.env.DEV && canvas instanceof HTMLCanvasElement
+            ? frameProbe(location.search, canvas)
+            : undefined;
         function frame(now: number) {
           handle = requestAnimationFrame(frame);
           if (now - last < 30) return;
-          const angle = scene.render(
-            app.tick((now - last) / 1000),
-            app.selected,
-          );
+          const draw = () =>
+            scene.render(app.tick((now - last) / 1000), app.selected);
+          const angle = measure ? measure(draw) : draw();
           app.syncFocus();
           app.local = !app.chasing && scene.orbit.local;
           last = now;
@@ -108,6 +118,13 @@
           ? "Loading map…"
           : "Map unavailable. Reset camera to return to the globe."}
       </p>{/if}
+  {/if}
+  {#if chasePhase === "predicted" || chasePhase === "stale"}
+    <p id="chase-hud" role="status" data-phase={chasePhase}>
+      {chasePhase === "stale"
+        ? "Signal lost · holding last position"
+        : "No new report · estimated position"}
+    </p>
   {/if}
   {#if app.local || app.chasing}
     <div class="credit">
@@ -157,6 +174,30 @@
     border-radius: 6px;
     font: 11px var(--mono);
     padding: 4px 7px;
+  }
+  #chase-hud {
+    position: absolute;
+    z-index: 2;
+    left: 50%;
+    top: 102px;
+    transform: translateX(-50%);
+    margin: 0;
+    padding: 5px 10px;
+    border-radius: 6px;
+    background: #091426df;
+    color: #ffd38a;
+    font: 12px var(--mono);
+    pointer-events: none;
+  }
+  #chase-hud[data-phase="stale"] {
+    color: #ff9b8f;
+  }
+  @media (max-width: 759px), (max-height: 550px) {
+    #chase-hud {
+      top: 110px;
+      font-size: 11px;
+      white-space: nowrap;
+    }
   }
   .notice {
     left: 50%;
