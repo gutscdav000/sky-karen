@@ -1,29 +1,16 @@
 import assert from "node:assert/strict";
+import { STUB_STYLE, STYLE_URL } from "./harness.mjs";
 
 // Use a small source to exercise the packaged MapLibre worker without a live tile service.
 export async function airport(page) {
-  const styleUrl = "https://tiles.openfreemap.org/styles/dark";
+  const styleUrl = STYLE_URL;
   let release;
   const delayed = new Promise((resolve) => {
     release = resolve;
   });
   await page.route(styleUrl, async (route) => {
     await delayed;
-    await route.fulfill({
-      json: {
-        version: 8,
-        sources: {
-          airport: {
-            type: "geojson",
-            data: { type: "Point", coordinates: [-82.5332475, 27.9754694] },
-          },
-        },
-        layers: [
-          { id: "background", type: "background" },
-          { id: "point", type: "circle", source: "airport" },
-        ],
-      },
-    });
+    await route.fulfill({ json: STUB_STYLE });
   });
   // Earlier camera tests may have already warmed the map. Start cold.
   await page.reload();
