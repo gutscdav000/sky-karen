@@ -130,6 +130,14 @@ section > * {
   position: relative !important;
   pointer-events: auto;
 }
+/* Flight mode stacks its panel under the details card: stop the column above
+   the playback bar and let it scroll, so the panel stays reachable. */
+section:has(#flight) {
+  bottom: 110px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
 .search {
   border-radius: 13px;
   z-index: 2;
@@ -576,6 +584,9 @@ button {
   section {
     top: 56px;
     width: calc(100% - 20px);
+  }
+  section:has(#flight) {
+    bottom: 68px;
   }
   .search {
     width: calc(100% - 54px);

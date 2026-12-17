@@ -15,7 +15,13 @@
 </script>
 
 {#if mode}
-  <div id="flight" class="panel" role="region" aria-label="Flight history">
+  <div
+    id="flight"
+    class="panel"
+    role="region"
+    aria-label="Flight history"
+    {@attach (el) => el.scrollIntoView({ block: "nearest" })}
+  >
     <div class="head">
       <History size={18} />
       <strong>
