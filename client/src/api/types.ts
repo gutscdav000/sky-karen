@@ -8,6 +8,7 @@ export type LiveResponse = Schemas["LiveResponse"];
 export type LiveColumns = Schemas["LiveColumns"];
 export type LiveMeta = Schemas["LiveMeta"];
 export type LiveStatus = Schemas["LiveStatus"];
+export type AircraftResponse = Schemas["AircraftResponse"];
 export type ErrorCode = Schemas["ErrorCode"];
 export type ApiErrorBody = Schemas["Error"] | Schemas["ErrorUnavailable"];
 export type LiveQuery = NonNullable<

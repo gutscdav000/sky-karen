@@ -1,4 +1,9 @@
-import type { ErrorCode, LiveQuery, LiveResponse } from "./types.ts";
+import type {
+  AircraftResponse,
+  ErrorCode,
+  LiveQuery,
+  LiveResponse,
+} from "./types.ts";
 
 /** A fetch function; tests and the mock-live source pass their own. */
 export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
@@ -9,18 +14,26 @@ export interface LiveRequest extends LiveQuery {
   etag?: string;
 }
 
+/** An HTTP error, or a body that is not a valid response. */
+export interface ApiError {
+  kind: "error";
+  /** HTTP status, or 0 when the body is not a valid response. */
+  status: number;
+  code: ErrorCode | "unknown";
+  message: string;
+  /** Seconds before a retry can succeed, if the server said. */
+  retryAfterS?: number;
+}
+
 export type LiveResult =
   | { kind: "data"; body: LiveResponse; etag: string | null }
   | { kind: "not-modified" }
-  | {
-      kind: "error";
-      /** HTTP status, or 0 when the body is not a valid response. */
-      status: number;
-      code: ErrorCode | "unknown";
-      message: string;
-      /** Seconds before a retry can succeed, if the server said. */
-      retryAfterS?: number;
-    }
+  | ApiError
+  | { kind: "network"; message: string };
+
+export type AircraftResult =
+  | { kind: "data"; body: AircraftResponse }
+  | ApiError
   | { kind: "network"; message: string };
 
 /**
@@ -77,6 +90,72 @@ export class ApiClient {
     }
     return errorResult(response, body);
   }
+
+  /** GET /aircraft/{icao24}: static details and route. A 404 is code `not_found`. */
+  async aircraft(icao24: string): Promise<AircraftResult> {
+    let response: Response;
+    try {
+      response = await this.fetch(
+        `${this.base}/aircraft/${encodeURIComponent(icao24)}`,
+        { headers: { Accept: "application/json" } },
+      );
+    } catch (e) {
+      return { kind: "network", message: String((e as Error)?.message ?? e) };
+    }
+    let body: unknown;
+    try {
+      body = await response.json();
+    } catch {
+      body = undefined;
+    }
+    if (!response.ok) return errorResult(response, body);
+    const problem = aircraftProblem(body);
+    if (problem)
+      return {
+        kind: "error",
+        status: 0,
+        code: "unknown",
+        message: `invalid /aircraft response: ${problem}`,
+      };
+    return { kind: "data", body: body as AircraftResponse };
+  }
+}
+
+const isText = (v: unknown) => v === null || typeof v === "string";
+
+function airportProblem(a: unknown): boolean {
+  const p = a as Record<string, unknown> | null;
+  return (
+    !p ||
+    typeof p.icao !== "string" ||
+    !isText(p.iata) ||
+    !isText(p.name) ||
+    typeof p.lat !== "number" ||
+    typeof p.lon !== "number"
+  );
+}
+
+/** A short reason why a body is not a usable /aircraft response, or null. */
+export function aircraftProblem(body: unknown): string | null {
+  if (!body || typeof body !== "object") return "not an object";
+  const b = body as Record<string, unknown>;
+  if (typeof b.icao24 !== "string") return "icao24 is not a string";
+  for (const key of ["reg", "type_code", "type_name", "operator", "callsign"])
+    if (!isText(b[key])) return `${key} is not a string or null`;
+  if (
+    !Array.isArray(b.sources) ||
+    !b.sources.every((s) => typeof s === "string")
+  )
+    return "sources is not a list of strings";
+  const route = b.route as Record<string, unknown> | null;
+  if (
+    route !== null &&
+    (typeof route !== "object" ||
+      airportProblem(route.from) ||
+      airportProblem(route.to))
+  )
+    return "route is not a route or null";
+  return null;
 }
 
 const ERROR_CODES: readonly string[] = [
@@ -86,7 +165,7 @@ const ERROR_CODES: readonly string[] = [
   "budget_exhausted",
 ];
 
-function errorResult(response: Response, body: unknown): LiveResult {
+function errorResult(response: Response, body: unknown): ApiError {
   const error = (body as { error?: Record<string, unknown> } | undefined)
     ?.error;
   const code =

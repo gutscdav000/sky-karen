@@ -2,6 +2,7 @@
   import { Search } from "@lucide/svelte";
   import type { Flight } from "../../data.ts";
   import type { Explorer } from "../../state/explorer.svelte";
+  import { buildIndex, findFlights } from "./match.ts";
   let {
     app,
     search = $bindable(),
@@ -12,18 +13,14 @@
     searchPanel?: HTMLDivElement;
   } = $props();
   let query = $state("");
-  const matches = $derived(
-    app.flights.filter((f) =>
-      [
-        f.callsign,
-        f.route?.from.code,
-        f.route?.to.code,
-        f.route?.from.city,
-        f.route?.to.city,
-        f.meta?.airline,
-      ].some((s) => s?.toLowerCase().includes(query.trim().toLowerCase())),
-    ),
-  );
+  let focused = $state(false);
+  // Rebuilt only when the flight list or the loaded details change, and only
+  // while the search is in use: a live feed holds thousands of flights.
+  const index = $derived.by(() => {
+    app.detailsLoaded;
+    return buildIndex(app.flights, (id) => app.source.loadedDetails?.(id));
+  });
+  const matches = $derived(focused ? findFlights(index, query) : []);
   function pick(f: Flight) {
     query = "";
     search?.focus();
@@ -32,7 +29,13 @@
   }
 </script>
 
-<div bind:this={searchPanel} class="search panel">
+<div
+  bind:this={searchPanel}
+  class="search panel"
+  onfocusin={() => (focused = true)}
+  onfocusout={(e) =>
+    (focused = !!searchPanel?.contains(e.relatedTarget as Node | null))}
+>
   <label>
     <span id="lens"><Search size={18} /></span>
     <input
@@ -48,7 +51,8 @@
   </label>
   <div id="results">
     {#each matches as f (f.icao24)}
-      <button onclick={() => pick(f)}>
+      <!-- Keep the focus in the input, so the list stays while clicking. -->
+      <button onmousedown={(e) => e.preventDefault()} onclick={() => pick(f)}>
         <b>{f.callsign}</b>
         {f.route ? `${f.route.from.code} → ${f.route.to.code}` : ""}
       </button>
