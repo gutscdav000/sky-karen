@@ -55,8 +55,15 @@ test-live:
 # Offline tests, then live tests
 test-all: test test-live
 
-# Everything CI should run: format, lint, offline tests, sops script tests
-ci: fmt-check lint test test-sops
+# Everything CI should run: format, lint + offline tests, sops script tests
+ci: fmt-check lint-test test-sops
+
+# clippy-driver wraps rustc for this crate, so each crate compiles once.
+# target/ci keeps these flags from rebuilding the dev target.
+# Clippy and offline tests in one build
+lint-test:
+    CARGO_TARGET_DIR=target/ci RUSTC_WORKSPACE_WRAPPER=clippy-driver RUSTFLAGS="-D warnings" \
+        cargo nextest run --all-targets --locked
 
 # Mutation testing: shows which injected bugs the tests miss (slow)
 mutants *args:
