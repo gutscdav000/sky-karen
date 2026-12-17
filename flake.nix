@@ -42,13 +42,14 @@
         let
           toolchain = pkgs.rust-bin.fromRustupToolchainFile ./server/rust-toolchain.toml;
           craneLib = (crane.mkLib pkgs).overrideToolchain toolchain;
-          # Cargo sources plus the JSON fixtures that tests load with include_str!.
+          # Cargo sources plus every test fixture (JSON, CSV and gzip files
+          # that tests read at compile or run time).
           src = pkgs.lib.cleanSourceWith {
             src = ./server;
             name = "source";
             filter =
               path: type:
-              (craneLib.filterCargoSources path type) || (builtins.match ".*/fixtures/.*\\.json$" path != null);
+              (craneLib.filterCargoSources path type) || (builtins.match ".*/tests/fixtures(/.*)?" path != null);
           };
           commonArgs = {
             inherit src;
