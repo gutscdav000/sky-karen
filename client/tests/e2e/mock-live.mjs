@@ -46,13 +46,6 @@ export async function mockLive(browser, url) {
     );
     await ryanair.click();
     assert.equal(await page.locator("h2").textContent(), "RYR12KP");
-    // Chase at once: the mock removes this aircraft at its fourth snapshot
-    // (8 s from load), and a slow runner may need most of that to get here.
-    // The card checks below run while chasing.
-    await page.locator("#chase").click();
-    assert.ok(
-      await page.getByRole("button", { name: "Exit chase" }).isVisible(),
-    );
     // The mock knows no details for it: the lookup answers 404.
     await page.waitForFunction(
       () =>
@@ -67,6 +60,10 @@ export async function mockLive(browser, url) {
     await page.waitForFunction(
       (a) => document.querySelector("#alt")?.textContent !== a,
       alt,
+    );
+    await page.locator("#chase").click();
+    assert.ok(
+      await page.getByRole("button", { name: "Exit chase" }).isVisible(),
     );
 
     // Script step 4 removes this aircraft: the selection and the chase clear
