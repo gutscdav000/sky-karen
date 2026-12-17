@@ -4,6 +4,20 @@
   import type { Explorer } from "../../state/explorer.svelte";
   let { app }: { app: Explorer } = $props();
   const delay = $derived(Math.round(app.delayS ?? 0));
+  const FEED_TEXT = {
+    connecting: "Connecting…",
+    degraded: "Degraded",
+    stale: "Stale data",
+    error: "Offline",
+  } as const;
+  const FEED_HELP = {
+    connecting: "Waiting for the first live data.",
+    degraded:
+      "The server reduced its service, for example a longer poll interval.",
+    stale: "The newest upstream data is old. Positions can be far behind.",
+    error: "Live data requests fail. Aircraft fade out as their data ages.",
+  } as const;
+  const feed = $derived(app.feed);
 </script>
 
 <footer class="panel">
@@ -27,8 +41,32 @@
     >
       LIVE · ~{delay}s
     </span>
+    {#if feed && feed.status !== "ok"}
+      <span
+        id="feed"
+        class={feed.status}
+        role="status"
+        title={feed.message ?? FEED_HELP[feed.status]}
+      >
+        {FEED_TEXT[feed.status]}
+      </span>
+    {/if}
   {/if}
   <time>{clock(app.second)} <em>UTC</em></time>
+  {#if feed && !scrubs(app.mode)}
+    <small id="attribution">
+      Data ©
+      {#each feed.attribution as name, i}{#if i > 0}
+          ·
+        {/if}{#if name === "OpenSky Network"}<a
+            href="https://opensky-network.org/"
+            target="_blank"
+            rel="noreferrer"
+          >
+            {name}
+          </a>{:else}{name}{/if}{/each}
+    </small>
+  {/if}
   {#if scrubs(app.mode)}
     <div id="timeline">
       <input
@@ -75,6 +113,30 @@
     height: 7px;
     border-radius: 50%;
     background: currentColor;
+  }
+  #feed {
+    padding: 4px 9px;
+    border-radius: 999px;
+    border: 1px solid currentColor;
+    color: var(--muted);
+    font: 700 12px var(--mono);
+    white-space: nowrap;
+  }
+  #feed.degraded,
+  #feed.stale {
+    color: #ffc16a;
+  }
+  #feed.error {
+    color: #ff8a80;
+  }
+  #attribution {
+    margin-left: auto;
+    color: var(--muted);
+    font-size: 11px;
+    white-space: nowrap;
+  }
+  #attribution a {
+    color: inherit;
   }
   #timeline {
     flex: 1;

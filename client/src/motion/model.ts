@@ -100,11 +100,24 @@ const MAX_KNOTS_FACTOR = 4;
  * Pure: no rendering and no DOM; time comes in as arguments.
  */
 export class MotionModel {
-  readonly config: MotionConfig;
+  private cfg: MotionConfig;
   private readonly tracks = new Map<string, Track>();
 
   constructor(config: Partial<MotionConfig> = {}) {
-    this.config = motionConfig(config);
+    this.cfg = motionConfig(config);
+  }
+
+  get config(): Readonly<MotionConfig> {
+    return this.cfg;
+  }
+
+  /**
+   * Sets the expected seconds between snapshots (the server's `next_poll_s`).
+   * The draw delay follows it unless `delayS` is set. Throws on an invalid value.
+   */
+  setNextPollS(seconds: number): void {
+    if (seconds === this.cfg.nextPollS) return;
+    this.cfg = motionConfig({ ...this.cfg, nextPollS: seconds });
   }
 
   /** Draw delay D in seconds. */

@@ -1,6 +1,7 @@
 import { test } from "vitest";
 import assert from "node:assert/strict";
 import {
+  InstancedBufferAttribute,
   Matrix4,
   PerspectiveCamera,
   Raycaster,
@@ -88,5 +89,19 @@ test("the fleet keeps a per-instance color buffer", () => {
   fleet.commit();
   assert.deepEqual([...colors.slice(3)], [1, 0, 0]);
   assert.ok(fleet.mesh.instanceColor!.version > version);
+  fleet.dispose();
+});
+
+test("the fleet keeps a per-instance opacity buffer", () => {
+  const fleet = createFleet(2, new Texture());
+  const alpha = fleet.mesh.geometry.getAttribute(
+    "instanceOpacity",
+  ) as InstancedBufferAttribute;
+  assert.deepEqual([...alpha.array], [1, 1]);
+  const version = alpha.version;
+  fleet.fade(0, 0.25);
+  fleet.commit();
+  assert.deepEqual([...alpha.array], [0.25, 1]);
+  assert.ok(alpha.version > version);
   fleet.dispose();
 });

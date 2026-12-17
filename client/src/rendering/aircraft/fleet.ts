@@ -67,8 +67,33 @@ export function createFleet(capacity: number, glyph: T.Texture) {
   const matrices = mesh.instanceMatrix.array as Float32Array;
   const colors = new Float32Array(capacity * 3).fill(1);
   mesh.instanceColor = new T.InstancedBufferAttribute(colors, 3);
+  // Per-instance opacity, so live aircraft can fade in and out.
+  const alphas = new Float32Array(capacity).fill(1);
+  const alpha = new T.InstancedBufferAttribute(alphas, 1);
+  mesh.geometry.setAttribute("instanceOpacity", alpha);
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        "#include <common>",
+        "#include <common>\nattribute float instanceOpacity;\nvarying float vInstanceOpacity;",
+      )
+      .replace(
+        "#include <begin_vertex>",
+        "#include <begin_vertex>\nvInstanceOpacity = instanceOpacity;",
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        "#include <common>",
+        "#include <common>\nvarying float vInstanceOpacity;",
+      )
+      .replace(
+        "#include <color_fragment>",
+        "#include <color_fragment>\ndiffuseColor.a *= vInstanceOpacity;",
+      );
+  };
   const paint = new T.Color();
-  let tinted = false;
+  let tinted = false,
+    faded = false;
   return {
     capacity,
     mesh,
@@ -78,6 +103,11 @@ export function createFleet(capacity: number, glyph: T.Texture) {
     },
     hide(i: number) {
       matrices.fill(0, i * 16, i * 16 + 16);
+    },
+    fade(i: number, opacity: number) {
+      if (alphas[i] === opacity) return;
+      alphas[i] = opacity;
+      faded = true;
     },
     tint(i: number, color: T.ColorRepresentation) {
       paint.set(color);
@@ -90,6 +120,8 @@ export function createFleet(capacity: number, glyph: T.Texture) {
       mesh.instanceMatrix.needsUpdate = true;
       if (tinted) mesh.instanceColor!.needsUpdate = true;
       tinted = false;
+      if (faded) alpha.needsUpdate = true;
+      faded = false;
     },
     dispose() {
       mesh.geometry.dispose();

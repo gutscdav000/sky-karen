@@ -158,7 +158,7 @@ export function createLocal(
   function draw(
     ctx: CanvasRenderingContext2D,
     time: number,
-    selected: Flight,
+    selected: Flight | undefined,
     flights: readonly Flight[],
     style: Style,
     glyph: HTMLCanvasElement,
@@ -170,7 +170,7 @@ export function createLocal(
     ctx.clearRect(0, 0, innerWidth, innerHeight);
     if (current !== selected) {
       current = selected;
-      route = selected.plan
+      route = selected?.plan
         ? samplePlan(selected.plan, 256).map(({ lon, lat }): Point => [
             lon,
             lat,
@@ -199,6 +199,9 @@ export function createLocal(
     for (const flight of flights) {
       const position = flight.position(time);
       const { lon, lat, heading } = position;
+      // Live aircraft fade in when they appear and out when their data is stale.
+      const opacity = position.opacity ?? 1;
+      if (opacity <= 0) continue;
       const { x, y } = project([lon, lat]);
       if (x < -20 || y < -20 || x > innerWidth + 20 || y > innerHeight + 20)
         continue;
@@ -212,6 +215,7 @@ export function createLocal(
       ]);
       const size = flight === selected ? 38 : 30;
       ctx.save();
+      ctx.globalAlpha = opacity;
       ctx.translate(x, y);
       ctx.rotate(Math.atan2(next.x - x, y - next.y));
       ctx.shadowColor = flight === selected ? accent : "#020919";
