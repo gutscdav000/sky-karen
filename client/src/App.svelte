@@ -7,10 +7,12 @@
   import CameraControls from "./features/map-controls/CameraControls.svelte";
   import StylePicker from "./features/map-controls/StylePicker.svelte";
   import PlaybackBar from "./features/playback/PlaybackBar.svelte";
-  const app = new Explorer();
+  import { SimSource } from "./data.ts";
+  const app = new Explorer(new SimSource());
   let search = $state<HTMLInputElement>();
   let searchPanel = $state<HTMLDivElement>();
   let controls = $state<HTMLDivElement>();
+  onMount(() => app.connect());
   onMount(() => {
     const media = matchMedia("(max-width:759px), (max-height:550px)");
     const change = () => {

@@ -1,3 +1,5 @@
+export const clock = (t: number) =>
+  new Date(t * 1000).toISOString().slice(11, 19);
 export const start = 14 * 3600 + 32 * 60;
 export function advance(time: number, elapsed: number, speed: number) {
   return (time + Math.min(1, elapsed) * speed) % 86400;
