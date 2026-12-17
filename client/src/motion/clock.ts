@@ -47,6 +47,11 @@ export class ClockOffset {
     this.target += this.config.clockAlpha * (raw - this.target);
   }
 
+  /** Server time at clientNow with the offset applied so far; changes nothing. */
+  peek(clientNow: number): number {
+    return clientNow + (this.target === null ? 0 : this.applied);
+  }
+
   /** Server time now. Call once per frame with a non-decreasing client time. */
   serverNow(clientNow: number): number {
     if (this.target === null) return clientNow;

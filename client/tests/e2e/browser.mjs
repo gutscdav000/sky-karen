@@ -3,7 +3,7 @@ import { airport } from "./airport.mjs";
 import { mobile } from "./mobile.mjs";
 import { pick } from "./pick.mjs";
 import { live } from "./live.mjs";
-import { mockLive } from "./mock-live.mjs";
+import { mockLive, mockLiveChase } from "./mock-live.mjs";
 import { chromium } from "playwright-core";
 import assert from "node:assert/strict";
 import { preview } from "vite";
@@ -17,6 +17,7 @@ try {
   await mobile(browser, server.resolvedUrls.local[0]);
   await live(browser, server.resolvedUrls.local[0]);
   await mockLive(browser, server.resolvedUrls.local[0]);
+  await mockLiveChase(browser, server.resolvedUrls.local[0]);
   const p = await browser.newPage({ reducedMotion: "reduce" });
   p.setDefaultTimeout(6000);
   const errors = [];
@@ -76,7 +77,7 @@ try {
   await region(p);
   assert.deepEqual(errors, []);
   console.log(
-    "Fusion, Chase, styles, mobile layout, pinch, picking, selection, playback, live mode and mock-live passed",
+    "Fusion, Chase, styles, mobile layout, pinch, picking, selection, playback, live mode, mock-live and mock-live chase passed",
   );
 } finally {
   await browser?.close();

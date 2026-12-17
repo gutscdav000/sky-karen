@@ -12,7 +12,9 @@ import {
   CHASE_BOX_HALF_DEG,
   visibleHalfAngle,
 } from "./camera/view-box.ts";
-import type { BBox } from "../domain/source.ts";
+import type { BBox, ChaseDamping } from "../domain/source.ts";
+import type { Position } from "../domain/flight.ts";
+import { ChaseSmoother } from "../motion/chase.ts";
 import {
   disposeSurfaces,
   annotate,
@@ -30,6 +32,8 @@ export type Bounds = {
   bottom: number;
 };
 export type Scene = ReturnType<typeof createScene>;
+const FOOT = 0.3048;
+const KNOTS_PER_MPS = 3600 / 1852;
 export function createScene(
   host: HTMLElement,
   overlay: HTMLCanvasElement,
@@ -37,6 +41,7 @@ export function createScene(
   container: HTMLDivElement,
   report: (status: Status) => void,
   flights: () => readonly Flight[],
+  damping: () => ChaseDamping | undefined = () => undefined,
 ) {
   const orbit = new OrbitCamera();
   let local: ReturnType<typeof createLocal> | undefined;
@@ -193,8 +198,32 @@ export function createScene(
       sun: 0xffe6bc,
     },
   };
+  // Display smoothing of the chased aircraft (live sources only).
+  let smoother: ChaseSmoother | undefined;
+  let smoothedFor: Flight["icao24"] | undefined;
+  let smoothedAt = 0;
+  // Where the chased aircraft was last drawn, to frame it if it disappears.
+  let lastChased: Position | undefined;
+  // Leaving chase: blend from the chase camera to the orbit camera.
+  let exit:
+    | { from: T.Vector3; turn: T.Quaternion; near: number; start: number }
+    | undefined;
+  const EXIT_MS = 900;
   function reset(close: boolean, f: Flight | undefined, t: number) {
     const returning = chase && !close;
+    smoother?.reset();
+    exit =
+      returning && !matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? {
+            from: camera.position.clone(),
+            turn: camera.quaternion.clone(),
+            near: camera.near,
+            start: performance.now(),
+          }
+        : undefined;
+    // The chased aircraft disappeared: look at where it was last drawn.
+    if (returning && !f && lastChased) orbit.frame([lastChased], false);
+    lastChased = undefined;
     chase = close;
     overlay.hidden = chase;
     azimuth = 0.55;
@@ -362,6 +391,7 @@ export function createScene(
     const tilt = chase
       ? 0
       : orbit.apply(camera, performance.now(), !local?.loaded);
+    if (!chase) blendExit();
     mapVisible = false;
     if (!chase && orbit.prepareMap) {
       requestLocal();
@@ -393,11 +423,12 @@ export function createScene(
       renderer.render(scene, camera);
       return tilt;
     }
-    const now = f.position(t),
-      point: [number, number] = [now.lon, now.lat],
+    const { now, cameraHeading } = chasePose(f, t);
+    // An aircraft that just left the feed has no drawable position.
+    model.visible = (now.opacity ?? 1) > 0;
+    const point: [number, number] = [now.lon, now.lat],
       pos = location(now),
       up = pos.clone().normalize();
-    // Use the same horizontal heading for the aircraft and the follow camera.
     const front = headingVector(now.lon, now.heading, up);
     const side = up.clone().cross(front).normalize();
     model.quaternion.setFromRotationMatrix(
@@ -425,10 +456,12 @@ export function createScene(
         nearGround ? T.MathUtils.degToRad(20) : T.MathUtils.degToRad(5),
         1.55,
       );
-      const horizontal = front
-        .clone()
+      // The camera heading lags the aircraft's, so turns and corrections stay calm.
+      const behind = headingVector(now.lon, cameraHeading, up);
+      const beside = up.clone().cross(behind).normalize();
+      const horizontal = behind
         .multiplyScalar(-Math.cos(azimuth))
-        .addScaledVector(side, Math.sin(azimuth));
+        .addScaledVector(beside, Math.sin(azimuth));
       camera.position
         .copy(pos)
         .addScaledVector(up, distance * Math.sin(angle))
@@ -492,6 +525,79 @@ export function createScene(
     if (!chase) annotate(context, camera, style, f, list, t, orbit.regionBlend);
     renderer.render(scene, camera);
     return tilt;
+  }
+  /**
+   * The pose to draw the selected aircraft at. In chase, a live source's
+   * aircraft is smoothed (see ChaseSmoother) and the camera heading lags it.
+   */
+  function chasePose(
+    f: Flight,
+    t: number,
+  ): { now: Position; cameraHeading: number } {
+    const now = f.position(t);
+    const config = chase ? damping() : undefined;
+    if (!config) {
+      smoothedFor = undefined;
+      return { now, cameraHeading: now.heading };
+    }
+    smoother ??= new ChaseSmoother(config);
+    smoother.configure(config);
+    if (smoothedFor !== f.icao24) {
+      smoother.reset();
+      smoothedFor = f.icao24;
+    }
+    const pose = smoother.step(
+      {
+        lat: now.lat,
+        lon: now.lon,
+        alt: now.altitude * FOOT,
+        speed: (now.speed ?? 0) / KNOTS_PER_MPS,
+        heading: now.heading,
+        vr: ((now.verticalRate ?? 0) * FOOT) / 60,
+        stale: now.phase === "stale",
+      },
+      t - smoothedAt,
+    );
+    smoothedAt = t;
+    const drawn: Position = {
+      ...now,
+      lat: pose.lat,
+      lon: pose.lon,
+      altitude: pose.alt / FOOT,
+      heading: pose.heading,
+    };
+    lastChased = drawn;
+    return { now: drawn, cameraHeading: pose.cameraHeading };
+  }
+  /** After chase ends, move the camera from the chase view to the orbit view. */
+  function blendExit() {
+    if (!exit) return;
+    const k = T.MathUtils.smoothstep(
+      performance.now() - exit.start,
+      0,
+      EXIT_MS,
+    );
+    const near = 0.001;
+    if (k >= 1) {
+      exit = undefined;
+      camera.near = near;
+      camera.updateProjectionMatrix();
+      return;
+    }
+    // Swing around the globe centre and zoom out geometrically, so the
+    // camera does not cut through the Earth or rush the first metres.
+    const to = camera.position.clone();
+    const r0 = exit.from.length(),
+      r1 = to.length();
+    const dir = new T.Vector3()
+      .copy(exit.from)
+      .normalize()
+      .lerp(to.clone().normalize(), k)
+      .normalize();
+    camera.position.copy(dir).multiplyScalar(r0 * (r1 / r0) ** k);
+    camera.quaternion.slerpQuaternions(exit.turn, camera.quaternion, k);
+    camera.near = exit.near * (near / exit.near) ** k;
+    camera.updateProjectionMatrix();
   }
   function drawMarkers(
     list: readonly Flight[],

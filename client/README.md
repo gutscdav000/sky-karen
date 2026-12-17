@@ -45,6 +45,8 @@ The details card of a live aircraft shows its callsign, ICAO 24-bit address, alt
 
 Search in live mode matches callsign, ICAO 24-bit address, the departure and arrival ICAO codes from the feed, and the registrations of aircraft whose details have loaded. The list shows at most 100 results, exact matches first.
 
+In Chase, the app draws the live aircraft at a smoothed pose and puts the camera behind it. The selected aircraft is evaluated every frame; other aircraft share one motion frame per second. Position and altitude each follow the motion model through a critically damped filter, with the curve velocity and the reported vertical rate fed forward. Steady flight has no lag. Corrections from new reports and cross-fades do not jerk the camera. The camera heading lags the aircraft heading. Three `MotionConfig` fields set the time constants: `chasePosS` (default 1 s, URL `chasePos`), `chaseAltS` (3 s, `chaseAlt`) and `chaseHeadingS` (2 s, `chaseHeading`). If the chased aircraft dead-reckons, a note reads **No new report · estimated position**. When its data runs out, the note reads **Signal lost · holding last position**, and the aircraft coasts to a stop. If it leaves the feed, the camera moves back to the globe over its last position.
+
 The live app accepts the same `MotionConfig` URL parameters as the smoothing lab, for example `?source=live&delay=65&margin=5&drMax=60&decay=1.5`. If `nextPollS` or `delay` is set, the draw delay stays fixed. If a value is invalid, the app logs a warning and uses the defaults.
 
 `src/api/schema.d.ts` holds TypeScript types generated from `../contracts/api-v1.openapi.yaml` with `openapi-typescript`. After a contract change, run `npm run gen:api` and commit the result. `npm test` fails while the file is stale.
@@ -56,11 +58,12 @@ The live app accepts the same `MotionConfig` URL parameters as the smoothing lab
 Run `npm run lab` to open the smoothing lab at `/lab/`. The lab is a development page; `npm run build` does not include it. It samples synthetic flights, runs the motion model, and draws the true path, the drawn path, and the error statistics. URL parameters change the run, for example `/lab/?sample=65&delay=70&drMax=60&decay=1.5`.
 
 - Simulation: `sample` (poll interval, s; also sets `nextPollS`), `jitter` (poll timing, ± s), `age` (maximum position age, s), `noise` (m), `dropout` (lost poll probability), `latency` (s), `skew` (client clock offset, s), `speed` (simulation speed), `seed`, `scale` (m per pixel).
-- Model: `delay`, `margin`, `drMax`, `decay`, `altDecay`, `crossfade`, `fadeIn`, or any `MotionConfig` field name, such as `staleRemoveS=90`. Use `delay=null` for the default delay.
+- Model: `delay`, `margin`, `drMax`, `decay`, `altDecay`, `crossfade`, `fadeIn`, `chasePos`, `chaseAlt`, `chaseHeading`, or any `MotionConfig` field name, such as `staleRemoveS=90`. Use `delay=null` for the default delay.
+- Chase view: `chase` selects the flight (panel index from 0; default 3, the climb). The **Chase view** panel plots the speed per frame and the altitude of that flight for the last 120 s: the motion model output and the chase smoothing. It reports the largest speed change between frames and the count of vertical reversals.
 
 ## Verification
 
-- `npm test` checks route endpoints, time wrapping, altitude, playback modes, the motion model, the API client, delta merging, and that the generated API types are current.
+- `npm test` checks route endpoints, time wrapping, altitude, playback modes, the motion model, the chase smoothing, the API client, delta merging, and that the generated API types are current. `tests/chase.test.ts` replays mock-live tracks at 60 fps: in steady flight the drawn speed changes by at most 2 m/s between frames, and a steady climb never moves down.
 - `npm run build` checks TypeScript and writes the production app to `dist/`.
 - `npm run test:browser` builds the app and runs Playwright against a temporary local preview, including `?source=mock-live`. This requires Google Chrome.
 

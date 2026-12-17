@@ -32,6 +32,16 @@ export interface FeedState {
   message?: string;
 }
 
+/** Time constants, in seconds, of the chase view's display smoothing. */
+export interface ChaseDamping {
+  /** Position follower. */
+  chasePosS: number;
+  /** Altitude follower; longer than the position one. */
+  chaseAltS: number;
+  /** Camera heading behind the aircraft. */
+  chaseHeadingS: number;
+}
+
 /**
  * A provider of flights: the simulator today, a live feed later. The app reads
  * the current list with flights() and calls it again after each update.
@@ -45,6 +55,11 @@ export interface FlightSource {
    * seconds. It may change when the poll interval changes.
    */
   renderDelayS?(): number;
+  /**
+   * Live sources only: smooth the chased aircraft with these time constants.
+   * Without it, the chase view draws position(t) as it is.
+   */
+  chaseDamping?(): ChaseDamping;
   /** Live sources only: the feed state. */
   feed?(): FeedState;
   /**

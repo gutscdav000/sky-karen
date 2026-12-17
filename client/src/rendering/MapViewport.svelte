@@ -17,6 +17,10 @@
   let container: HTMLDivElement;
   let host: HTMLElement, overlay: HTMLCanvasElement;
   let failed = $state(false);
+  // Live data only: tell the user when the chased aircraft's reports stop.
+  const chasePhase = $derived(
+    app.chasing ? app.selected?.position(app.second).phase : undefined,
+  );
   function bounds() {
     if (!app.compact || !controls || !searchPanel) return;
     const landscape = innerHeight <= 550 && innerWidth >= 560;
@@ -45,6 +49,7 @@
           container,
           (value) => (status = value),
           () => app.flights,
+          () => app.source.chaseDamping?.(),
         );
         app.scene = scene;
         scene.resize();
@@ -114,6 +119,13 @@
           : "Map unavailable. Reset camera to return to the globe."}
       </p>{/if}
   {/if}
+  {#if chasePhase === "predicted" || chasePhase === "stale"}
+    <p id="chase-hud" role="status" data-phase={chasePhase}>
+      {chasePhase === "stale"
+        ? "Signal lost · holding last position"
+        : "No new report · estimated position"}
+    </p>
+  {/if}
   {#if app.local || app.chasing}
     <div class="credit">
       <a href="https://openfreemap.org/" target="_blank" rel="noreferrer">
@@ -162,6 +174,30 @@
     border-radius: 6px;
     font: 11px var(--mono);
     padding: 4px 7px;
+  }
+  #chase-hud {
+    position: absolute;
+    z-index: 2;
+    left: 50%;
+    top: 102px;
+    transform: translateX(-50%);
+    margin: 0;
+    padding: 5px 10px;
+    border-radius: 6px;
+    background: #091426df;
+    color: #ffd38a;
+    font: 12px var(--mono);
+    pointer-events: none;
+  }
+  #chase-hud[data-phase="stale"] {
+    color: #ff9b8f;
+  }
+  @media (max-width: 759px), (max-height: 550px) {
+    #chase-hud {
+      top: 110px;
+      font-size: 11px;
+      white-space: nowrap;
+    }
   }
   .notice {
     left: 50%;
