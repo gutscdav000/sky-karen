@@ -43,8 +43,6 @@ const POSITION_SOURCES: readonly PositionSource[] = [
   "MLAT",
   "FLARM",
 ];
-/** A frame this close to the requested time is reused (the details card asks per whole second). */
-const FRAME_REUSE_S = 1;
 
 export interface LiveSourceOptions {
   /** The header badge text. */
@@ -221,16 +219,11 @@ export class LiveSource implements FlightSource {
 
   /**
    * Where aircraft `id` is drawn at time t (client wall clock minus the draw
-   * delay). Other aircraft share one frame per second; the selected aircraft
-   * is evaluated at exactly t, so the chase view moves every frame.
+   * delay). Every aircraft is evaluated at exactly t, so markers and the
+   * chase view move every frame.
    */
   positionOf(id: string, t: number): Position {
-    const framed = this.frame(t).get(id);
-    const s =
-      framed && id === this.wanted.sel && t !== this.frameT
-        ? (this.model.peek(id, this.clock.peek(t + this.model.delayS)) ??
-          framed)
-        : framed;
+    const s = this.frame(t).get(id);
     if (s)
       return {
         lon: s.lon,
@@ -275,8 +268,9 @@ export class LiveSource implements FlightSource {
 
   /** The model's draw states at time t, computed once per frame. */
   private frame(t: number): Map<string, DrawState> {
-    if (this.frameT !== undefined && Math.abs(t - this.frameT) < FRAME_REUSE_S)
-      return this.states;
+    // Every aircraft asks for the same t within one rendered frame: compute
+    // once per t. A tolerance here would freeze motion between frames.
+    if (t === this.frameT) return this.states;
     this.frameT = t;
     const serverNow = this.clock.serverNow(t + this.model.delayS);
     this.states = new Map(this.model.frame(serverNow).map((s) => [s.id, s]));

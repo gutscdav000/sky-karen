@@ -78,17 +78,36 @@ describe("LiveSource", () => {
     expect(later.speed).toBeCloseTo((231.5 * 3600) / 1852, 0);
   });
 
-  test("the selected aircraft moves every frame; others share one frame per second", () => {
+  test("position moves on every frame, not in whole-second steps", () => {
+    const s = source();
+    data(s, full);
+    const dlh = s.flights().find((f) => f.icao24 === "3c6444")!;
+    const t = 1797432593;
+    dlh.position(t); // the first drawn frame starts the fade-in
+    // A 60 Hz renderer asks 1/60 s apart; each frame must advance.
+    const a = dlh.position(t + 2);
+    const b = dlh.position(t + 2 + 1 / 60);
+    const c = dlh.position(t + 2 + 0.5);
+    expect(b.lon).toBeLessThan(a.lon);
+    expect(c.lon).toBeLessThan(b.lon);
+    // Whole-second calls (the details card) in between do not freeze it.
+    dlh.position(t + 2);
+    expect(dlh.position(t + 2 + 0.25).lon).toBeLessThan(a.lon);
+  });
+
+  test("the selected aircraft carries its vertical trend, motion phase and chase damping", () => {
     const s = source();
     data(s, full);
     const [dlh, other] = s.flights();
     s.focus({ bbox: null, sel: dlh.icao24 });
     const t = 1797432593;
-    dlh.position(t); // computes the shared frame
+    dlh.position(t); // the first drawn frame starts the fade-in
     const a = dlh.position(t + 0.1);
     const b = dlh.position(t + 0.2);
     expect(b.lon).toBeLessThan(a.lon);
-    expect(other.position(t + 0.1)).toEqual(other.position(t + 0.2));
+    // Other aircraft move every frame too, not in whole-second steps.
+    other.position(t + 0.1);
+    expect(other.position(t + 0.3)).not.toEqual(other.position(t + 0.1));
     // Live positions carry the vertical trend and the motion phase.
     expect(a.phase).toBe("predicted"); // one sample: dead reckoning
     expect(typeof a.verticalRate).toBe("number");

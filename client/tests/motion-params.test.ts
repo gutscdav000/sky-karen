@@ -21,6 +21,10 @@ test("the live app reads the same MotionConfig parameters as the lab", () => {
   });
   for (const [key, value] of Object.entries(live))
     expect(lab[key as keyof typeof lab]).toBe(value);
+  // The end-to-end probe flag is an app parameter, not a motion override.
+  expect(
+    motionFromUrl(new URLSearchParams("?source=live&probe&delay=8")),
+  ).toEqual({ delayS: 8 });
   expect(parseMotionOverrides("?delay=null").overrides).toEqual({
     delayS: null,
   });

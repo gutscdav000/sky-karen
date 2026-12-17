@@ -233,22 +233,6 @@ export class MotionModel {
     return out;
   }
 
-  /**
-   * The draw state of one aircraft at `serverNow - D`, without changing the model: frame()
-   * alone advances fade-ins, cross-fades and removal. Use it to draw one aircraft at an exact
-   * time between frames. Undefined when the aircraft is unknown or not drawable.
-   */
-  peek(id: string, serverNow: number): DrawState | undefined {
-    const tr = this.tracks.get(id);
-    if (!tr) return undefined;
-    const tau = serverNow - this.delayS;
-    const lastT = tr.knots.at(-1)?.t;
-    if (lastT === undefined || tau - lastT >= this.config.staleRemoveS)
-      return undefined;
-    const d = this.drawn(tr, tau);
-    return d ? this.state(id, tr, tau, d) : undefined;
-  }
-
   /** The draw state for drawn values d; reads the track but does not change it. */
   private state(
     id: string,

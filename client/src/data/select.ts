@@ -7,7 +7,7 @@ import { StubLiveSource } from "./dev/stub-live.ts";
 import { LiveSource } from "./live/source.ts";
 
 /** URL parameters that are not MotionConfig overrides. */
-const APP_PARAMS = ["source", "style", "region", "mockPoll"];
+const APP_PARAMS = ["source", "style", "region", "mockPoll", "probe"];
 
 /**
  * MotionConfig overrides from the URL, with the same names as the smoothing

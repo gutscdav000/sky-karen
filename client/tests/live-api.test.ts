@@ -37,6 +37,19 @@ describe("ApiClient.live", () => {
     expect(r).toEqual({ kind: "data", body: full, etag: '"e812"' });
   });
 
+  test("names the viewer with the same X-Viewer-Id on every request", async () => {
+    const { calls, client } = fake(() => json(full));
+    await client.live();
+    await client.live({ since: 1 });
+    const id = calls[0].headers.get("X-Viewer-Id");
+    // The server ignores ids outside 1 to 64 characters of [A-Za-z0-9_-].
+    expect(id).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+    expect(calls[1].headers.get("X-Viewer-Id")).toBe(id);
+    const other = fake(() => json(full));
+    await other.client.live();
+    expect(other.calls[0].headers.get("X-Viewer-Id")).not.toBe(id);
+  });
+
   test("sends no query and no If-None-Match when there is nothing to send", async () => {
     const { calls, client } = fake(() => json(full));
     await client.live();

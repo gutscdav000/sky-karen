@@ -12,6 +12,10 @@ mod server
 default:
     @just --list --unsorted --list-submodules
 
+# End-to-end run with no live credits: OpenSky stub, server, client preview, Playwright (needs Chrome)
+e2e:
+    cd client && npm run test:e2e
+
 # Everything CI should run, for every project
 ci:
     just server::ci
