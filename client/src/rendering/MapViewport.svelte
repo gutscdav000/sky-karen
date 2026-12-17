@@ -49,7 +49,7 @@
         scene.resize();
         scene.reset(app.chasing, app.selected, app.now);
         const params = new URLSearchParams(location.search);
-        const route = app.selected.route;
+        const route = app.selected?.route;
         const endpoint = [route?.from, route?.to].find(
           (port) => port && port.code === params.get("region"),
         );
@@ -75,6 +75,7 @@
             app.tick((now - last) / 1000),
             app.selected,
           );
+          app.syncFocus();
           app.local = !app.chasing && scene.orbit.local;
           last = now;
           if (!app.chasing) app.tilt = Math.round(angle);

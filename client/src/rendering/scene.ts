@@ -8,6 +8,12 @@ import {
 } from "../data.ts";
 import { airPoint, headingVector, OrbitCamera } from "./camera/orbit.ts";
 import {
+  boxAround,
+  CHASE_BOX_HALF_DEG,
+  visibleHalfAngle,
+} from "./camera/view-box.ts";
+import type { BBox } from "../domain/source.ts";
+import {
   disposeSurfaces,
   annotate,
   globeMaterial,
@@ -186,7 +192,7 @@ export function createScene(
       sun: 0xffe6bc,
     },
   };
-  function reset(close: boolean, f: Flight, t: number) {
+  function reset(close: boolean, f: Flight | undefined, t: number) {
     const returning = chase && !close;
     chase = close;
     overlay.hidden = chase;
@@ -197,7 +203,10 @@ export function createScene(
 
     current = undefined;
     layoutCamera();
-    if (!close && !returning) orbit.overview(flightTrack(f, t));
+    if (!close && !returning)
+      orbit.overview(
+        f ? flightTrack(f, t) : [{ lon: 0, lat: 30, altitude: 0 }],
+      );
   }
   function resize() {
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -240,12 +249,12 @@ export function createScene(
   function location(point: AirPoint) {
     return airPoint(point, chase ? 1 : 60);
   }
-  function rebuild(f: Flight) {
+  function rebuild(f: Flight | undefined) {
     for (const m of route.children) (m as T.Mesh).geometry.dispose();
     route.clear();
     current = f;
     // Draw a route only when the source knows the whole trajectory.
-    if (!f.plan) return;
+    if (!f?.plan) return;
     const points = samplePlan(f.plan, 200).map(location);
     if (chase) {
       const geometry = new T.BufferGeometry().setFromPoints(points);
@@ -331,7 +340,24 @@ export function createScene(
     )[0]?.object;
     return shown[markers.findIndex((m) => m === obj && m.visible)];
   }
-  function render(t: number, f: Flight) {
+  /** The area in view for a live feed's bbox, or null for the whole world. */
+  function viewBox(f: Flight | undefined, t: number): BBox | null {
+    if (chase && f) {
+      const p = f.position(t);
+      return boxAround(p.lon, p.lat, CHASE_BOX_HALF_DEG);
+    }
+    const { lon, lat, range, tilt } = orbit.pose;
+    const half = Math.atan(
+      Math.tan(T.MathUtils.degToRad(camera.fov / 2)) *
+        Math.hypot(1, camera.aspect),
+    );
+    return boxAround(
+      T.MathUtils.radToDeg(lon),
+      T.MathUtils.radToDeg(lat),
+      T.MathUtils.radToDeg(visibleHalfAngle(range, Math.min(1.5, half + tilt))),
+    );
+  }
+  function render(t: number, f: Flight | undefined) {
     const list = flights();
     const tilt = chase
       ? 0
@@ -351,6 +377,22 @@ export function createScene(
     pixelScale.value =
       (3 * Math.tan(T.MathUtils.degToRad(camera.fov / 2))) / innerHeight;
     if (current !== f) rebuild(f);
+    model.visible = !!f;
+    if (!f) {
+      sun.position
+        .copy(camera.position)
+        .normalize()
+        .addScaledVector(camera.up, 0.7);
+      container.dataset.mode = "hidden";
+      earth.visible = atmosphere.visible = true;
+      drawMarkers(list, undefined, t);
+      routeProgress.value = 1;
+      if (style !== "orbit") earth.material = globeMaterial(style) ?? night;
+      regionalSurface(orbit.regionBlend);
+      annotate(context, camera, style, undefined, list, t, orbit.regionBlend);
+      renderer.render(scene, camera);
+      return tilt;
+    }
     const now = f.position(t),
       point: [number, number] = [now.lon, now.lat],
       pos = location(now),
@@ -442,6 +484,20 @@ export function createScene(
     earth.visible = atmosphere.visible = !chaseGround;
     const ribs = route.children[1];
     if (ribs) ribs.visible = !chase || style === "altitude";
+    drawMarkers(list, f, t);
+    routeProgress.value =
+      style === "blue-hour" && f.plan ? f.plan.progress(t) : 1;
+    if (style !== "orbit") earth.material = globeMaterial(style) ?? night;
+    regionalSurface(chase ? 0 : orbit.regionBlend);
+    if (!chase) annotate(context, camera, style, f, list, t, orbit.regionBlend);
+    renderer.render(scene, camera);
+    return tilt;
+  }
+  function drawMarkers(
+    list: readonly Flight[],
+    f: Flight | undefined,
+    t: number,
+  ) {
     camera.updateMatrixWorld();
     syncMarkers(list.length);
     shown = list;
@@ -450,6 +506,10 @@ export function createScene(
       m.visible = !chase && !!other && other !== f;
       if (!m.visible) return;
       const there = other.position(t);
+      // Live aircraft fade in when they appear and out when their data is stale.
+      m.material.opacity = there.opacity ?? 1;
+      m.visible = m.material.opacity > 0;
+      if (!m.visible) return;
       m.position.copy(location(there));
       const ahead = m.position
         .clone()
@@ -469,13 +529,6 @@ export function createScene(
         direction.y,
       );
     });
-    routeProgress.value =
-      style === "blue-hour" && f.plan ? f.plan.progress(t) : 1;
-    if (style !== "orbit") earth.material = globeMaterial(style) ?? night;
-    regionalSurface(chase ? 0 : orbit.regionBlend);
-    if (!chase) annotate(context, camera, style, f, list, t, orbit.regionBlend);
-    renderer.render(scene, camera);
-    return tilt;
   }
 
   function dispose() {
@@ -509,6 +562,7 @@ export function createScene(
     reset,
     hit,
     render,
+    viewBox,
     dispose,
   };
 }

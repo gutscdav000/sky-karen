@@ -21,3 +21,4 @@ export {
   toLatLon,
   type Vec3,
 } from "./geo.ts";
+export { MOTION_ALIASES, motionKey, parseMotionOverrides } from "./params.ts";

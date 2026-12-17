@@ -14,6 +14,11 @@ export interface Position extends AirPoint {
   heading: number;
   /** Ground speed in knots, if the source knows it. */
   speed?: number;
+  /**
+   * Live sources only: 0..1. Below 1 while an aircraft fades in, or fades out
+   * because its data is stale. Missing means fully visible.
+   */
+  opacity?: number;
 }
 
 export interface Airport {

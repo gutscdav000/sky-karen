@@ -1,20 +1,14 @@
-// URL parameters of the smoothing lab. Pure, so it is unit-tested.
+// URL parameters of the smoothing lab. Pure, so it is unit-tested. The
+// MotionConfig part uses the same parser as the live app (src/motion/params.ts).
+import { motionConfig, type MotionConfig } from "../src/motion/index.ts";
 import {
-  MOTION_CONFIG_KEYS,
-  motionConfig,
-  type MotionConfig,
-} from "../src/motion/index.ts";
+  MOTION_ALIASES,
+  parseMotionOverrides,
+  urlNumber,
+} from "../src/motion/params.ts";
 
 /** Short names for the most used MotionConfig fields. Any full field name works too. */
-export const ALIASES: Record<string, keyof MotionConfig> = {
-  delay: "delayS",
-  margin: "marginS",
-  drMax: "drMaxS",
-  decay: "errorDecayS",
-  altDecay: "altErrorDecayS",
-  crossfade: "crossfadeKm",
-  fadeIn: "fadeInS",
-};
+export const ALIASES = MOTION_ALIASES;
 
 export interface LabParams {
   /** Seconds between simulated polls. Also sets `nextPollS` unless that is given. */
@@ -59,32 +53,14 @@ export function parseLabParams(search: string): {
 } {
   const q = new URLSearchParams(search);
   const lab = { ...LAB_DEFAULTS };
-  const overrides: Partial<Record<keyof MotionConfig, number | null>> = {};
-  const unknown: string[] = [];
-  for (const [rawKey, rawValue] of q) {
-    const value =
-      rawValue === "null" || rawValue === "" ? null : Number(rawValue);
-    if (rawKey in lab) {
-      if (value === null || !Number.isFinite(value))
-        throw new RangeError(`?${rawKey} must be a number`);
-      lab[rawKey as keyof LabParams] = value;
-      continue;
-    }
-    const key =
-      ALIASES[rawKey] ??
-      (MOTION_CONFIG_KEYS as string[]).find((k) => k === rawKey);
-    if (!key) {
-      unknown.push(rawKey);
-      continue;
-    }
-    if (value !== null && !Number.isFinite(value))
-      throw new RangeError(`?${rawKey} must be a number`);
-    overrides[key] = value;
+  const labKeys = Object.keys(LAB_DEFAULTS);
+  for (const [name, raw] of q) {
+    if (!labKeys.includes(name)) continue;
+    const value = urlNumber(name, raw);
+    if (value === null) throw new RangeError(`?${name} must be a number`);
+    lab[name as keyof LabParams] = value;
   }
+  const { overrides, unknown } = parseMotionOverrides(q, labKeys);
   if (overrides.nextPollS === undefined) overrides.nextPollS = lab.sample;
-  return {
-    lab,
-    config: motionConfig(overrides as Partial<MotionConfig>),
-    unknown,
-  };
+  return { lab, config: motionConfig(overrides), unknown };
 }

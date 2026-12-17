@@ -8,6 +8,7 @@ import {
   type Mode,
   type ModeAction,
   type Airport,
+  type FeedState,
   type Flight,
   type FlightSource,
 } from "../data.ts";
@@ -16,7 +17,12 @@ import type { Scene } from "../rendering/scene.ts";
 export class Explorer {
   readonly source: FlightSource;
   flights = $state.raw<readonly Flight[]>([]);
-  selected = $state.raw<Flight>(null!);
+  /** The selected aircraft. A live feed can start empty, and aircraft leave. */
+  selected = $state.raw<Flight | undefined>();
+  /** Live sources only: status and attribution of the feed. */
+  feed = $state.raw<FeedState | undefined>();
+  /** The source's render delay, read again after each source update. */
+  private renderDelay = $state<number | undefined>();
   style = $state<Style>("blue-hour");
   playing = $state(!matchMedia("(prefers-reduced-motion: reduce)").matches);
   mode = $state.raw<Mode>({ kind: "live" });
@@ -33,12 +39,35 @@ export class Explorer {
     this.mode = modeFor(source.capabilities);
     if (this.mode.kind === "live") this.second = this.time = this.liveTime();
     this.flights = source.flights();
+    this.feed = source.feed?.();
+    this.renderDelay = source.renderDelayS?.();
     this.selected = this.flights[0];
   }
   /** Follow source updates until the returned function is called. */
   connect() {
-    return this.source.subscribe(() => {
-      this.flights = this.source.flights();
+    return this.source.subscribe(() => this.update());
+  }
+  /** Read the source again. The selection follows its aircraft, or clears when it is gone. */
+  update() {
+    this.flights = this.source.flights();
+    this.feed = this.source.feed?.();
+    this.renderDelay = this.source.renderDelayS?.();
+    const old = this.selected;
+    if (!old || this.flights.includes(old)) return;
+    const same = this.flights.find((f) => f.icao24 === old.icao24);
+    if (same) this.selected = same;
+    else this.deselect();
+  }
+  /** Clear the selection, for example when the aircraft left the feed. */
+  deselect() {
+    if (this.chasing) this.chase(false);
+    this.selected = undefined;
+  }
+  /** Tell a live source what is in view. Called every frame; cheap. */
+  syncFocus() {
+    this.source.focus?.({
+      bbox: this.scene?.viewBox(this.selected, this.time) ?? null,
+      sel: this.selected?.icao24 ?? null,
     });
   }
   /** The playback time, in seconds of the source's clock. */
@@ -51,14 +80,14 @@ export class Explorer {
   }
   /** Seconds behind real time in live mode, or undefined in the simulator. */
   get delayS() {
-    return this.mode.kind === "live" ? this.source.renderDelayS?.() : undefined;
+    return this.mode.kind === "live" ? this.renderDelay : undefined;
   }
   dispatch(action: ModeAction) {
     this.mode = reduceMode(this.mode, this.source.capabilities, action);
   }
   /** Live time: Unix seconds, the render delay behind the wall clock. */
   private liveTime() {
-    return Date.now() / 1000 - (this.delayS ?? 0);
+    return Date.now() / 1000 - (this.source.renderDelayS?.() ?? 0);
   }
   tick(elapsed: number) {
     // Live mode follows the wall clock and ignores pause.
@@ -85,7 +114,7 @@ export class Explorer {
   airport(port: Airport) {
     if (this.chasing) this.chase(false);
     this.collapsed = this.compact;
-    const route = this.selected.route;
+    const route = this.selected?.route;
     if (route?.from.code !== port.code && route?.to.code !== port.code) {
       const arrival = this.flights.find((f) => f.route?.to.code === port.code);
       if (arrival) this.select(arrival, true);
@@ -101,11 +130,13 @@ export class Explorer {
     else if (!keepView) this.frameRoute();
   }
   chase(active: boolean) {
+    if (active && !this.selected) return;
     this.chasing = active;
     this.scene?.reset(active, this.selected, this.time);
   }
   frameRoute() {
     if (this.chasing) this.chase(false);
+    if (!this.selected) return;
     this.scene?.orbit.frame(
       flightTrack(this.selected, this.time),
       !matchMedia("(prefers-reduced-motion: reduce)").matches,

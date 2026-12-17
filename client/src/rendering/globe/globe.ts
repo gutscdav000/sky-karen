@@ -98,7 +98,7 @@ export function annotate(
   ctx: CanvasRenderingContext2D,
   camera: PerspectiveCamera,
   style: Style,
-  f: Flight,
+  f: Flight | undefined,
   flights: readonly Flight[],
   t: number,
   regionBlend: number,
@@ -106,7 +106,7 @@ export function annotate(
   ctx.clearRect(0, 0, innerWidth, innerHeight);
   const amber = style === "altitude";
   const accent = amber ? "#ffc16a" : "#56e4ff";
-  if (style === "blue-hour") {
+  if (style === "blue-hour" && f) {
     const plane = project(airPoint(f.position(t), 60), camera);
     if (plane) {
       ctx.save();
@@ -125,7 +125,7 @@ export function annotate(
   ctx.font = 'bold 12px "IBM Plex Mono"';
   ctx.textAlign = "center";
   const labels: { x: number; y: number }[] = [];
-  const route = f.route;
+  const route = f?.route;
   for (const { code, point } of route ? [route.from, route.to] : []) {
     const xy = project(earthPoint(point), camera);
     if (!xy) continue;
@@ -175,8 +175,10 @@ export function annotate(
   }
   if (!amber) return;
   ctx.font = '11px "IBM Plex Mono"';
-  for (const flight of [f, ...flights.filter((other) => other !== f)]) {
+  const ordered = f ? [f, ...flights.filter((other) => other !== f)] : flights;
+  for (const flight of ordered) {
     const position = flight.position(t);
+    if (position.opacity === 0) continue;
     const point = airPoint(position, 60);
     const plane = project(point, camera);
     if (!plane) continue;
@@ -204,7 +206,7 @@ export function annotate(
     ctx.roundRect(x - 21, y - 10, 42, 18, 4);
     ctx.fill();
     ctx.fillStyle = accent;
-    ctx.fillText("FL" + position.altitude / 100, x, y + 3);
+    ctx.fillText("FL" + Math.round(position.altitude / 100), x, y + 3);
   }
 }
 
