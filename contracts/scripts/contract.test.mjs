@@ -1,0 +1,134 @@
+// Tests for the fixture validator. Each mutation test breaks one rule of the
+// contract and expects the validator to report it.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { CONTRACT_DIR, checkAll, checkCoverage, checkFixture, loadContract } from './contract.mjs';
+
+const contract = loadContract(CONTRACT_DIR);
+const caseFor = (file) => {
+  const found = contract.cases.find((c) => c.file === file);
+  assert.ok(found, `spec references ${file}`);
+  return found;
+};
+const fixture = (file) => JSON.parse(readFileSync(join(CONTRACT_DIR, file), 'utf8'));
+const errorsFor = (file, mutate) => {
+  const data = fixture(file);
+  mutate(data);
+  return checkFixture(contract, caseFor(file), data);
+};
+const assertRejected = (file, mutate, pattern) => {
+  const errors = errorsFor(file, mutate);
+  assert.ok(errors.length > 0, 'expected at least one error');
+  assert.ok(
+    errors.some((e) => pattern.test(e)),
+    `expected an error matching ${pattern}, got:\n${errors.join('\n')}`,
+  );
+};
+
+const FULL = 'fixtures/v1/live-full.json';
+const DELTA = 'fixtures/v1/live-delta.json';
+
+test('every fixture in the repository passes', () => {
+  assert.deepEqual(checkAll(CONTRACT_DIR), []);
+});
+
+test('the spec references one fixture per required case', () => {
+  const files = contract.cases.map((c) => c.file).sort();
+  for (const name of [
+    'live-full', 'live-delta', 'live-stale', 'live-degraded', 'aircraft', 'aircraft-no-route',
+    'status', 'error-bad_request', 'error-not_found', 'error-upstream_unavailable',
+    'error-budget_exhausted',
+  ]) {
+    assert.ok(files.includes(`fixtures/v1/${name}.json`), `missing ${name}`);
+  }
+});
+
+test('live: rejects columns of unequal length', () => {
+  assertRejected(FULL, (d) => d.upd.lat.pop(), /equal length/);
+});
+
+test('live: rejects a missing column', () => {
+  assertRejected(FULL, (d) => delete d.upd.src, /src/);
+});
+
+test('live: rejects more than 5 decimal places in lat or lon', () => {
+  assertRejected(FULL, (d) => { d.upd.lon[0] = 8.560211; }, /5 decimal places/);
+});
+
+test('live: rejects an unknown or misspelled field', () => {
+  assertRejected(FULL, (d) => { d.epcoh = 1; }, /additional properties/);
+});
+
+test('live: rejects v other than 1', () => {
+  assertRejected(FULL, (d) => { d.v = 2; }, /\/v/);
+});
+
+test('live: rejects a meta key that is not in upd.id', () => {
+  assertRejected(DELTA, (d) => { d.meta.ffffff = { type: null, from: null, to: null }; }, /meta key ffffff/);
+});
+
+test('live: rejects an address in both rm and upd.id', () => {
+  assertRejected(DELTA, (d) => d.rm.push('3c6444'), /both rm and upd/);
+});
+
+test('live: rejects a non-empty rm in a full snapshot', () => {
+  assertRejected(FULL, (d) => d.rm.push('ffffff'), /full snapshot/);
+});
+
+test('live: rejects a stale flag that disagrees with the position time', () => {
+  assertRejected(FULL, (d) => { d.upd.stale[0] = 1; }, /stale/);
+  assertRejected(FULL, (d) => { d.upd.t[0] = Math.floor(d.server_time) - 61; }, /stale/);
+});
+
+test('live: rejects a fractional position time', () => {
+  assertRejected(FULL, (d) => { d.upd.t[0] = 1797432593.5; }, /\/upd\/t\/0/);
+});
+
+test('live: rejects a track of 360 degrees', () => {
+  assertRejected(FULL, (d) => { d.upd.trk[0] = 360; }, /\/upd\/trk\/0/);
+});
+
+test('live: rejects an unknown source code', () => {
+  assertRejected(FULL, (d) => { d.upd.src[0] = 4; }, /\/upd\/src\/0/);
+});
+
+test('live: rejects an uppercase icao24', () => {
+  assertRejected(FULL, (d) => { d.upd.id[0] = '3C6444'; }, /\/upd\/id\/0/);
+});
+
+test('live: rejects a missing OpenSky attribution', () => {
+  assertRejected(FULL, (d) => { d.attribution = ['ADSB.lol']; }, /attribution/);
+});
+
+test('aircraft: rejects a missing nullable field', () => {
+  assertRejected('fixtures/v1/aircraft-no-route.json', (d) => delete d.route, /route/);
+});
+
+test('aircraft: rejects an airport without coordinates', () => {
+  assertRejected('fixtures/v1/aircraft.json', (d) => delete d.route.to.lat, /lat/);
+});
+
+test('error: rejects a 503 body without retry_after_s', () => {
+  assertRejected('fixtures/v1/error-budget_exhausted.json', (d) => delete d.error.retry_after_s, /retry_after_s/);
+});
+
+test('error: rejects a code that does not match the HTTP status', () => {
+  assertRejected('fixtures/v1/error-not_found.json', (d) => { d.error.code = 'bad_request'; }, /HTTP 404/);
+});
+
+test('error: rejects an unknown code', () => {
+  assertRejected('fixtures/v1/error-bad_request.json', (d) => { d.error.code = 'teapot'; }, /code/);
+});
+
+test('status: rejects a budget without its own ledger', () => {
+  assertRejected('fixtures/v1/status.json', (d) => delete d.budgets[0].ledger_remaining, /ledger_remaining/);
+});
+
+test('coverage: reports fixtures that the spec does not reference, and missing files', () => {
+  const errors = checkCoverage(['fixtures/v1/a.json', 'fixtures/v1/b.json'], ['fixtures/v1/a.json', 'fixtures/v1/c.json']);
+  assert.equal(errors.length, 2);
+  assert.ok(errors.some((e) => e.includes('b.json') && e.includes('does not exist')));
+  assert.ok(errors.some((e) => e.includes('c.json') && e.includes('not referenced')));
+});

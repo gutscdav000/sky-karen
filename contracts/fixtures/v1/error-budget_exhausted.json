@@ -1,0 +1,1 @@
+{ "error": { "code": "budget_exhausted", "message": "daily OpenSky credit budget is spent", "retry_after_s": 3600 } }
