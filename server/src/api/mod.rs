@@ -1,0 +1,111 @@
+//! The HTTP API, `/api/v1`, as described by `contracts/api-v1.openapi.yaml`.
+//!
+//! [`router`] builds the routes without binding a port, so tests can call it
+//! directly. [`serve`] runs it on a listener until a shutdown signal.
+
+mod error;
+mod status;
+
+use std::future::Future;
+use std::sync::Arc;
+
+use axum::Router;
+use axum::http::Uri;
+use axum::routing::get;
+use tokio::net::TcpListener;
+use tower_http::compression::CompressionLayer;
+use tower_http::trace::TraceLayer;
+
+pub use error::ApiError;
+pub use status::{
+    BudgetStatus, BuildInfo, LastFetch, LiveHealth, NotStarted, PollIntervals, ServerStatus,
+    StatusSource,
+};
+
+/// What the handlers share.
+#[derive(Clone)]
+pub struct AppState {
+    status: Arc<dyn StatusSource>,
+    build: Arc<BuildInfo>,
+}
+
+impl AppState {
+    /// State whose `/status` answers come from `status`.
+    pub fn new(status: Arc<dyn StatusSource>, build: BuildInfo) -> Self {
+        Self {
+            status,
+            build: Arc::new(build),
+        }
+    }
+}
+
+impl std::fmt::Debug for AppState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AppState")
+            .field("build", &self.build)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The `/api/v1` routes, with gzip compression and request tracing.
+///
+/// Every path that no route matches gets `404 not_found` in the contract's
+/// error shape.
+pub fn router(state: AppState) -> Router {
+    Router::new()
+        .route("/api/v1/status", get(status::get_status))
+        .fallback(unknown_route)
+        .with_state(state)
+        .layer(CompressionLayer::new().gzip(true))
+        .layer(TraceLayer::new_for_http())
+}
+
+async fn unknown_route(uri: Uri) -> ApiError {
+    ApiError::NotFound(format!("no route for {}", uri.path()))
+}
+
+/// Serves `router` on `listener` until `shutdown` completes, then finishes
+/// the requests in flight and returns.
+///
+/// # Errors
+///
+/// Returns the I/O error that stopped the server.
+pub async fn serve(
+    listener: TcpListener,
+    router: Router,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> std::io::Result<()> {
+    axum::serve(listener, router)
+        .with_graceful_shutdown(shutdown)
+        .await
+}
+
+/// Completes on Ctrl-C, or on SIGTERM on Unix.
+pub async fn shutdown_signal() {
+    let ctrl_c = async {
+        if let Err(error) = tokio::signal::ctrl_c().await {
+            tracing::error!(%error, "cannot listen for Ctrl-C");
+            std::future::pending::<()>().await;
+        }
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut signal) => {
+                signal.recv().await;
+            }
+            Err(error) => {
+                tracing::error!(%error, "cannot listen for SIGTERM");
+                std::future::pending::<()>().await;
+            }
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        () = ctrl_c => tracing::info!("Ctrl-C received, shutting down"),
+        () = terminate => tracing::info!("SIGTERM received, shutting down"),
+    }
+}

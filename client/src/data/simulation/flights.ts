@@ -1,5 +1,12 @@
 import { geoInterpolate, geoDistance } from "d3-geo";
-import type { Flight, Point } from "../../domain/flight.ts";
+import type {
+  Airport,
+  AirPoint,
+  Flight,
+  FlightPlan,
+  Point,
+  Position,
+} from "../../domain/flight.ts";
 import { start } from "../../domain/playback.ts";
 import { seeded, simCount } from "./scale.ts";
 const ports: Record<string, [string, number, number]> = {
@@ -54,8 +61,11 @@ const ports: Record<string, [string, number, number]> = {
   VIE: ["Vienna", 16.57, 48.11],
   BRU: ["Brussels", 4.48, 50.9],
 };
-export const city = (code: string) => ports[code][0];
-export const coord = (code: string): Point => [ports[code][1], ports[code][2]];
+const airport = (code: string): Airport => ({
+  code,
+  city: ports[code][0],
+  point: [ports[code][1], ports[code][2]],
+});
 const airlines: Record<string, string> = {
   BA: "British Airways",
   DL: "Delta Air Lines",
@@ -145,14 +155,66 @@ AA225 TPA MIA 0.5
 UA204 ORD TPA 99.4
 DL205 TPA JFK 0.6
 AA742 DFW MIA 50`;
+/** One repeating simulated trip. Only the simulator sees these fields. */
+interface Trip {
+  path: (fraction: number) => Point;
+  /** Seconds from departure to arrival. */
+  duration: number;
+  /** The route fraction at time 0. */
+  offset: number;
+  /** Ground speed in knots. */
+  speed: number;
+  /** Cruise altitude in feet. */
+  alt: number;
+}
+const progress = (trip: Trip, t: number) =>
+  (((trip.offset + t / trip.duration) % 1) + 1) % 1;
+const altitude = (trip: Trip, p: number) =>
+  Math.round(
+    Math.min(trip.alt, Math.min(p, 1 - p) * trip.duration * 30) / 100,
+  ) * 100;
+const rad = Math.PI / 180;
+/** Initial great-circle bearing from a to b, in degrees in [0, 360). */
+function bearing([lon1, lat1]: Point, [lon2, lat2]: Point) {
+  const dLon = (lon2 - lon1) * rad;
+  const y = Math.sin(dLon) * Math.cos(lat2 * rad);
+  const x =
+    Math.cos(lat1 * rad) * Math.sin(lat2 * rad) -
+    Math.sin(lat1 * rad) * Math.cos(lat2 * rad) * Math.cos(dLon);
+  return (Math.atan2(y, x) / rad + 360) % 360;
+}
+function planOf(trip: Trip): FlightPlan {
+  return {
+    at(fraction): AirPoint {
+      const [lon, lat] = trip.path(fraction);
+      return { lon, lat, altitude: altitude(trip, fraction) };
+    },
+    progress: (t) => progress(trip, t),
+  };
+}
+function positionOf(trip: Trip, t: number): Position {
+  const p = progress(trip, t);
+  const [lon, lat] = trip.path(p);
+  const step = 0.0001;
+  return {
+    lon,
+    lat,
+    altitude: altitude(trip, p),
+    heading: bearing(
+      trip.path(Math.max(0, p - step)),
+      trip.path(Math.min(1, p + step)),
+    ),
+    speed: trip.speed,
+  };
+}
 function build(row: string, i: number): Flight {
-  const [id, from, to, p] = row.split(" ");
-  const origin = coord(from),
-    destination = coord(to);
+  const [callsign, from, to, p] = row.split(" ");
+  const origin = airport(from).point,
+    destination = airport(to).point;
   let distance = geoDistance(origin, destination);
   let path = geoInterpolate(origin, destination);
   let initial = Number(p) / 100;
-  if (id === "AA742") {
+  if (callsign === "AA742") {
     // Pass north of Tampa at the initial playback time.
     const via: Point = [-82.49, 28.04];
     const first = geoInterpolate(origin, via),
@@ -167,23 +229,29 @@ function build(row: string, i: number): Flight {
   }
   const speed = [482, 453, 466, 491, 474][i % 5];
   const duration = Math.round(((distance * 3440) / speed) * 3600);
-  return {
-    distance,
-    id,
-    from,
-    to,
+  const trip: Trip = {
     path,
     duration,
     offset: initial - start / duration,
     speed,
-    airline: airlines[id.slice(0, 2)],
-    model: [
-      "Boeing 777-300ER",
-      "Airbus A330-300",
-      "Boeing 787-9",
-      "Airbus A350-900",
-    ][i % 4],
     alt: [37000, 32000, 39000, 35000, 34000, 41000][i % 6],
+  };
+  return {
+    // Fictional addresses in one block, one per simulated aircraft.
+    icao24: (0xf00000 + i).toString(16),
+    callsign,
+    meta: {
+      airline: airlines[callsign.slice(0, 2)],
+      model: [
+        "Boeing 777-300ER",
+        "Airbus A330-300",
+        "Boeing 787-9",
+        "Airbus A350-900",
+      ][i % 4],
+    },
+    route: { from: airport(from), to: airport(to) },
+    plan: planOf(trip),
+    position: (t) => positionOf(trip, t),
   };
 }
 export const scheduled = () => schedule.split("\n").map(build);
@@ -204,7 +272,7 @@ export function simulate(count: number | undefined) {
   return base;
 }
 // Production builds drop the URL check entirely.
-export const flights: Flight[] = simulate(
+export const flights: readonly Flight[] = simulate(
   import.meta.env.DEV
     ? simCount(globalThis.location?.search ?? "", true)
     : undefined,

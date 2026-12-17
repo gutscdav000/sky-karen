@@ -7,10 +7,12 @@
   import CameraControls from "./features/map-controls/CameraControls.svelte";
   import StylePicker from "./features/map-controls/StylePicker.svelte";
   import PlaybackBar from "./features/playback/PlaybackBar.svelte";
-  const app = new Explorer();
+  import { scrubs, sourceFor } from "./data.ts";
+  const app = new Explorer(sourceFor(location.search));
   let search = $state<HTMLInputElement>();
   let searchPanel = $state<HTMLDivElement>();
   let controls = $state<HTMLDivElement>();
+  onMount(() => app.connect());
   onMount(() => {
     const media = matchMedia("(max-width:759px), (max-height:550px)");
     const change = () => {
@@ -63,15 +65,17 @@
       <path d="M1 14 39 1 16 34 15 21 32 7 11 18Z" />
     </svg>SkyKaren
   </strong>
-  <button
-    id="airport"
-    title="Preview Tampa International Airport traffic at 14:32 UTC"
-    disabled={!app.scene}
-    onclick={() => app.previewTampa()}
-  >
-    TPA
-  </button>
-  <aside><i></i>Simulation</aside>
+  {#if scrubs(app.mode)}
+    <button
+      id="airport"
+      title="Preview Tampa International Airport traffic at 14:32 UTC"
+      disabled={!app.scene}
+      onclick={() => app.previewTampa()}
+    >
+      TPA
+    </button>
+  {/if}
+  <aside><i></i>{app.source.label}</aside>
 </header>
 <section>
   <FlightSearch {app} bind:search bind:searchPanel />

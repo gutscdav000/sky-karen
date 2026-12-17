@@ -1,0 +1,12 @@
+{
+  "server_time": 1797432608.4,
+  "status": "ok",
+  "governor": { "tier": "normal" },
+  "budgets": [
+    { "provider": "opensky", "bucket": "states", "remaining": 3212, "ledger_spent": 788, "ledger_limit": 4000, "ledger_remaining": 3212 },
+    { "provider": "opensky", "bucket": "tracks", "remaining": null, "ledger_spent": 0, "ledger_limit": 4000, "ledger_remaining": 4000 }
+  ],
+  "last_fetch": { "at": 1797432601.2, "ok": true, "success_at": 1797432601.2 },
+  "intervals": { "overview_s": 30, "focus_s": 10 },
+  "build": { "version": "0.1.0", "commit": "efc4736" }
+}

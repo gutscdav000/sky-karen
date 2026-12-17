@@ -70,6 +70,7 @@ export function createFleet(capacity: number, glyph: T.Texture) {
   const paint = new T.Color();
   let tinted = false;
   return {
+    capacity,
     mesh,
     material,
     place(i: number, position: T.Vector3, ahead: T.Vector3, scale: number) {

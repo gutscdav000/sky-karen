@@ -1,0 +1,7 @@
+# Lint config for `npm run lint`. recommended-strict makes every warning an
+# error, so CI fails on any finding.
+extends:
+  - recommended-strict
+rules:
+  # /api/v1/status takes no parameters and has no client error to report.
+  operation-4xx-response: off
