@@ -24,7 +24,9 @@ pub struct AircraftState {
     pub callsign: Option<Callsign>,
     /// Country of registration, if the provider infers it from the address.
     pub origin_country: Option<String>,
-    /// When the position was last updated, if a recent one was received.
+    /// When the position was last updated, if the provider has one.
+    ///
+    /// Not necessarily recent: a provider can report a position hours old.
     pub last_position_at: Option<Timestamp>,
     /// When any message was last received from the aircraft.
     pub last_contact_at: Timestamp,

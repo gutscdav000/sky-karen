@@ -98,8 +98,9 @@ impl StatesQuery {
 impl Client {
     /// Aircraft states for an area, now or up to one hour back.
     ///
-    /// An aircraft's `last_position_at` is `None` when OpenSky received no
-    /// position in the 15 seconds before the snapshot.
+    /// An aircraft's `last_position_at` is `None` when OpenSky has no position
+    /// for it. When present it can be far older than the snapshot: values over
+    /// two hours old have been observed, so check its age before use.
     ///
     /// Costs [`StatesQuery::cost`] credits from [`Bucket::States`].
     ///
