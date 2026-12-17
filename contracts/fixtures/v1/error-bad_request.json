@@ -1,0 +1,1 @@
+{ "error": { "code": "bad_request", "message": "unknown query parameter: time (the live endpoint has no time parameter)" } }

@@ -1,0 +1,29 @@
+{
+  "v": 1,
+  "epoch": 812,
+  "full": true,
+  "server_time": 1797432608.4,
+  "next_poll_s": 30,
+  "status": "ok",
+  "attribution": ["OpenSky Network"],
+  "upd": {
+    "id": ["3c6444", "4ca1b2", "a1b2c3"],
+    "cs": ["DLH4AB", "RYR12KP", null],
+    "t": [1797432593, 1797432601, 1797432599],
+    "lat": [50.03412, 50.11236, 50.04981],
+    "lon": [8.56021, 8.68221, 8.57004],
+    "alt": [10668, 3352.8, null],
+    "gs": [231.5, 154.3, 0],
+    "trk": [271.2, 84.9, null],
+    "vr": [0, 7.8, null],
+    "gnd": [0, 0, 1],
+    "src": [0, 2, 0],
+    "stale": [0, 0, 0]
+  },
+  "meta": {
+    "3c6444": { "type": "A320", "from": "EDDF", "to": "LEMD" },
+    "4ca1b2": { "type": "B738", "from": "EIDW", "to": "EDDF" },
+    "a1b2c3": { "type": null, "from": null, "to": null }
+  },
+  "rm": []
+}

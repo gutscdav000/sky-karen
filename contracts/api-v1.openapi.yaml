@@ -1,0 +1,739 @@
+# sky-karen HTTP API, version 1.
+#
+# This file is the single source of truth for the server -> client API.
+# The server (server/) and the client (client/) build against it
+# independently. Fixtures in fixtures/v1/ are example responses that both
+# sides can use in their tests.
+#
+# Check the contract (lint this file, validate every fixture):
+#
+#   cd contracts && npm ci && npm run check
+#
+# CI runs the same command (.github/workflows/contracts.yml).
+#
+# Contract change rules:
+#   1. A contract change is its own pull request. It merges before any server
+#      or client change that depends on it.
+#   2. Additive changes stay in v1: a new optional query parameter, a new
+#      response field, a new endpoint. Clients must ignore unknown response
+#      fields.
+#   3. A breaking change needs a new version: new paths under /api/v2 and
+#      "v": 2 in the /live body. Breaking changes include removing or
+#      renaming a field, changing a type, unit or meaning, making a nullable
+#      field required, and adding an enum value that old clients must handle.
+#   4. Every change updates the fixtures in the same pull request, and
+#      `npm run check` passes.
+#
+# Units used everywhere, unless a description says otherwise:
+#   time      UTC, seconds since the Unix epoch (1970-01-01T00:00:00Z)
+#   lat, lon  WGS-84 degrees, rounded to 5 decimal places (about 1 m)
+#   altitude  metres
+#   speed     metres per second
+#   track     degrees clockwise from true north, 0 <= trk < 360
+openapi: 3.1.0
+info:
+  title: sky-karen API
+  version: 1.0.0
+  summary: Live aircraft positions and aircraft details for the sky-karen globe.
+  description: |
+    The server polls OpenSky Network for live state vectors and serves them
+    to the client. The API is LIVE only: it has no time travel, no
+    history query and no persistence.
+
+    All responses are JSON (`application/json; charset=utf-8`). The server
+    compresses responses with gzip when the request allows it
+    (`Accept-Encoding: gzip`).
+
+    Every error response has the body described by the `Error` schema.
+  license:
+    name: Proprietary (hobby project, not licensed for reuse)
+    identifier: LicenseRef-sky-karen-private
+servers:
+  - url: /
+    description: Same origin as the client.
+security: []
+tags:
+  - name: live
+    description: Live aircraft positions.
+  - name: aircraft
+    description: Static details of one aircraft.
+  - name: status
+    description: Server health and upstream budgets.
+paths:
+  /api/v1/live:
+    get:
+      tags: [live]
+      operationId: getLive
+      summary: Live positions as a full snapshot or a delta.
+      description: |
+        Returns the positions of live aircraft in columnar form.
+
+        **LIVE only.** This endpoint has no time parameter and never returns
+        past positions. The server rejects every query parameter that this
+        contract does not list with `400 bad_request`. This includes any time
+        parameter, for example `time`, `at`, `from`, `to` or `t`.
+
+        **Epochs.** The server makes a new snapshot after each upstream fetch
+        and gives it the next `epoch` number. The client sends the `epoch` of
+        its last response as `since`. The response then holds only the
+        changes after that epoch (`full: false`).
+
+        The server returns a full snapshot (`full: true`) when one of these is
+        true:
+        - `since` is missing.
+        - `since` is more than 12 epochs older than the current epoch.
+        - `since` is greater than the current epoch (for example after a
+          server restart).
+
+        **Conditional requests.** Each 200 response has an `ETag` header. If
+        the client sends that value in `If-None-Match` and the response would
+        be the same, the server returns `304 Not Modified` with no body.
+
+        **Polling.** The client waits `next_poll_s` seconds before the next
+        request.
+      parameters:
+        - name: bbox
+          in: query
+          required: false
+          description: |
+            Bounding box `w,s,e,n` in degrees: west longitude, south latitude,
+            east longitude, north latitude. Each value is a decimal number.
+            Ranges: -180 <= w < e <= 180 and -90 <= s < n <= 90. A box that
+            crosses the antimeridian (w > e) is not supported in v1 and gets
+            `400 bad_request`. If `bbox` is missing, the response covers the
+            whole world.
+          schema:
+            type: string
+            pattern: '^-?\d+(\.\d+)?,-?\d+(\.\d+)?,-?\d+(\.\d+)?,-?\d+(\.\d+)?$'
+          example: '5.8,47.2,15.1,55.1'
+        - name: since
+          in: query
+          required: false
+          description: |
+            The `epoch` of the last response that the client applied. Integer,
+            0 or greater. See the operation description for when the server
+            sends a full snapshot instead of a delta.
+          schema:
+            type: integer
+            minimum: 0
+          example: 811
+        - name: sel
+          in: query
+          required: false
+          description: |
+            ICAO 24-bit address of the aircraft that the user selected: 6
+            lowercase hexadecimal digits. The server includes this aircraft
+            in the response even when it is outside `bbox`, and can fetch its
+            position at the focus interval (see `/api/v1/status`).
+          schema:
+            $ref: '#/components/schemas/Icao24'
+          example: '3c6444'
+        - name: If-None-Match
+          in: header
+          required: false
+          description: The `ETag` value of the last 200 response.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: A full snapshot or a delta.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+            Cache-Control:
+              description: Always `no-cache`. The client revalidates each poll.
+              schema:
+                type: string
+                const: no-cache
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LiveResponse'
+              examples:
+                full:
+                  summary: Full snapshot
+                  externalValue: fixtures/v1/live-full.json
+                delta:
+                  summary: Delta after `since`
+                  externalValue: fixtures/v1/live-delta.json
+                stale:
+                  summary: Upstream data is old
+                  externalValue: fixtures/v1/live-stale.json
+                degraded:
+                  summary: Reduced service
+                  externalValue: fixtures/v1/live-degraded.json
+        '304':
+          description: |
+            Not Modified. The `If-None-Match` value matches the current
+            response. The body is empty. The client keeps its state and polls
+            again after the `next_poll_s` of its last 200 response.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /api/v1/aircraft/{icao24}:
+    get:
+      tags: [aircraft]
+      operationId: getAircraft
+      summary: Static details and route of one aircraft.
+      description: |
+        Returns registration, type, operator, callsign and the current route
+        of one aircraft. The data changes rarely, so the response is cached
+        for 600 seconds.
+      parameters:
+        - name: icao24
+          in: path
+          required: true
+          description: ICAO 24-bit address, 6 lowercase hexadecimal digits.
+          schema:
+            $ref: '#/components/schemas/Icao24'
+          example: '3c6444'
+      responses:
+        '200':
+          description: Aircraft details.
+          headers:
+            Cache-Control:
+              description: Always `max-age=600`.
+              schema:
+                type: string
+                const: max-age=600
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AircraftResponse'
+              examples:
+                withRoute:
+                  summary: Route known
+                  externalValue: fixtures/v1/aircraft.json
+                noRoute:
+                  summary: Route unknown
+                  externalValue: fixtures/v1/aircraft-no-route.json
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /api/v1/status:
+    get:
+      tags: [status]
+      operationId: getStatus
+      summary: Server health, governor tier and upstream credit budgets.
+      description: |
+        Returns the state of the server: upstream credit budgets, the
+        governor tier, the last upstream fetch and the poll intervals. This
+        endpoint never calls an upstream provider and never returns 503.
+      responses:
+        '200':
+          description: Server status.
+          headers:
+            Cache-Control:
+              description: Always `no-store`.
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusResponse'
+              examples:
+                status:
+                  summary: Normal operation
+                  externalValue: fixtures/v1/status.json
+components:
+  headers:
+    ETag:
+      description: Opaque strong validator of the response body.
+      schema:
+        type: string
+    RetryAfter:
+      description: |
+        Integer seconds before the client should try again. Same value as
+        `error.retry_after_s` in the body.
+      schema:
+        type: integer
+        minimum: 1
+  responses:
+    BadRequest:
+      description: |
+        `bad_request`: a parameter is malformed, out of range or not part of
+        this contract (for example a time parameter on `/api/v1/live`).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            badRequest:
+              externalValue: fixtures/v1/error-bad_request.json
+    NotFound:
+      description: '`not_found`: the server knows no aircraft with this address.'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            notFound:
+              externalValue: fixtures/v1/error-not_found.json
+    Unavailable:
+      description: |
+        The server cannot answer now. Two codes:
+        - `upstream_unavailable`: the upstream provider failed and the server
+          has no usable data.
+        - `budget_exhausted`: the upstream credit budget is spent and the
+          server has no usable data.
+        The `Retry-After` header and `error.retry_after_s` are always present.
+      headers:
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorUnavailable'
+          examples:
+            upstreamUnavailable:
+              externalValue: fixtures/v1/error-upstream_unavailable.json
+            budgetExhausted:
+              externalValue: fixtures/v1/error-budget_exhausted.json
+  schemas:
+    Icao24:
+      type: string
+      description: ICAO 24-bit aircraft address, 6 lowercase hexadecimal digits.
+      pattern: '^[0-9a-f]{6}$'
+      examples: ['3c6444']
+    UnixTime:
+      type: number
+      description: UTC time in seconds since the Unix epoch. Can have a fraction.
+      minimum: 0
+    UnixTimeInt:
+      type: integer
+      description: UTC time in whole seconds since the Unix epoch.
+      minimum: 0
+    IcaoAirport:
+      type: string
+      description: ICAO airport code, 4 uppercase letters or digits.
+      pattern: '^[A-Z0-9]{4}$'
+      examples: [EDDF]
+    LiveStatus:
+      type: string
+      description: |
+        Quality of the data in this response:
+        - `ok`: the last upstream fetch succeeded on schedule.
+        - `degraded`: the server serves data but reduced its service, for
+          example a longer interval or a smaller area to save credits, or
+          the last fetch failed and the previous snapshot is still recent.
+        - `stale`: the newest upstream data is older than 2 overview
+          intervals. Positions are shown, but they can be far behind.
+      enum: [ok, degraded, stale]
+    LiveResponse:
+      type: object
+      description: |
+        A full snapshot (`full: true`) or the changes after `since`
+        (`full: false`).
+
+        In a full snapshot, `upd` holds every live aircraft in the area, `rm`
+        is empty and `meta` holds an entry for each aircraft in `upd` that
+        has metadata. The client replaces all its aircraft.
+
+        In a delta, `upd` holds each aircraft that is new or changed after
+        `since`, `rm` holds each aircraft that left, and `meta` holds an
+        entry only for an aircraft that appears for the first time or whose
+        metadata changed. The client keeps aircraft that are in neither list.
+      required: [v, epoch, full, server_time, next_poll_s, status, attribution, upd, meta, rm]
+      properties:
+        v:
+          description: Contract major version. Always 1 for `/api/v1`.
+          const: 1
+        epoch:
+          type: integer
+          minimum: 0
+          description: |
+            Number of the snapshot in this response. Integer that increases
+            by 1 with each upstream fetch. Send it back as `since`.
+        full:
+          type: boolean
+          description: True for a full snapshot, false for a delta.
+        server_time:
+          $ref: '#/components/schemas/UnixTime'
+          description: |
+            Server clock when it made this response, UTC seconds with a
+            fraction. The client uses it to correct its own clock offset.
+        next_poll_s:
+          type: integer
+          minimum: 1
+          description: Seconds that the client waits before the next request.
+        status:
+          $ref: '#/components/schemas/LiveStatus'
+        attribution:
+          type: array
+          minItems: 1
+          description: |
+            Names of the data sources that the client must show with the
+            data. Always includes `OpenSky Network`.
+          items:
+            type: string
+            minLength: 1
+          contains:
+            const: OpenSky Network
+        upd:
+          $ref: '#/components/schemas/LiveColumns'
+        meta:
+          type: object
+          description: |
+            Aircraft metadata keyed by ICAO 24-bit address. Each key is also
+            in `upd.id` of the same response.
+          propertyNames:
+            $ref: '#/components/schemas/Icao24'
+          additionalProperties:
+            $ref: '#/components/schemas/LiveMeta'
+        rm:
+          type: array
+          description: |
+            ICAO 24-bit addresses of aircraft that left the area or stopped
+            sending. Empty in a full snapshot. No address is in both `rm` and
+            `upd.id`.
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/Icao24'
+    LiveColumns:
+      type: object
+      description: |
+        Aircraft rows in columnar form. All arrays have the same length N.
+        Index i of every array describes the same aircraft. Each row is the
+        complete current state of that aircraft, not only the changed
+        columns. A row is present only if the aircraft has a position.
+      required: [id, cs, t, lat, lon, alt, gs, trk, vr, gnd, src, stale]
+      properties:
+        id:
+          type: array
+          uniqueItems: true
+          description: ICAO 24-bit address, 6 lowercase hexadecimal digits.
+          items:
+            $ref: '#/components/schemas/Icao24'
+        cs:
+          type: array
+          description: |
+            Callsign with trailing spaces removed, for example `DLH4AB`.
+            String or null when the transponder sends none.
+          items:
+            type: [string, 'null']
+            minLength: 1
+            maxLength: 8
+        t:
+          type: array
+          description: |
+            Position time: UTC whole seconds of the last position report
+            (OpenSky `time_position`, the "last position at" time). This is
+            not the snapshot time. Integer, never null.
+          items:
+            $ref: '#/components/schemas/UnixTimeInt'
+        lat:
+          type: array
+          description: Latitude, WGS-84 degrees, 5 decimal places. Never null.
+          items:
+            type: number
+            minimum: -90
+            maximum: 90
+        lon:
+          type: array
+          description: Longitude, WGS-84 degrees, 5 decimal places. Never null.
+          items:
+            type: number
+            minimum: -180
+            maximum: 180
+        alt:
+          type: array
+          description: |
+            Altitude in metres. Geometric altitude if known, else barometric
+            altitude. Null if neither is known. Can be negative.
+          items:
+            type: [number, 'null']
+        gs:
+          type: array
+          description: Ground speed in metres per second. Null if unknown.
+          items:
+            type: [number, 'null']
+            minimum: 0
+        trk:
+          type: array
+          description: |
+            True track over ground in degrees clockwise from true north,
+            0 <= trk < 360. Null if unknown.
+          items:
+            type: [number, 'null']
+            minimum: 0
+            exclusiveMaximum: 360
+        vr:
+          type: array
+          description: |
+            Vertical rate in metres per second. Positive is climbing,
+            negative is descending. Null if unknown.
+          items:
+            type: [number, 'null']
+        gnd:
+          type: array
+          description: On-ground flag. 1 if the aircraft is on the ground, else 0.
+          items:
+            type: integer
+            enum: [0, 1]
+        src:
+          type: array
+          description: |
+            Position source code (OpenSky `position_source`): 0 ADS-B,
+            1 ASTERIX, 2 MLAT, 3 FLARM.
+          items:
+            type: integer
+            enum: [0, 1, 2, 3]
+        stale:
+          type: array
+          description: |
+            Stale flag. 1 if the aircraft has no position fresher than 60
+            seconds (server_time - t > 60), else 0. The client shows a stale
+            aircraft as fading and does not dead-reckon it.
+          items:
+            type: integer
+            enum: [0, 1]
+    LiveMeta:
+      type: object
+      description: Short metadata for the map label. Every field can be null.
+      required: [type, from, to]
+      properties:
+        type:
+          type: [string, 'null']
+          description: ICAO aircraft type designator, for example `A320`. Null if unknown.
+          pattern: '^[A-Z0-9]{2,4}$'
+        from:
+          description: ICAO code of the departure airport. Null if unknown.
+          oneOf:
+            - $ref: '#/components/schemas/IcaoAirport'
+            - type: 'null'
+        to:
+          description: ICAO code of the arrival airport. Null if unknown.
+          oneOf:
+            - $ref: '#/components/schemas/IcaoAirport'
+            - type: 'null'
+    Airport:
+      type: object
+      description: An airport at one end of a route.
+      required: [icao, iata, name, lat, lon]
+      properties:
+        icao:
+          $ref: '#/components/schemas/IcaoAirport'
+        iata:
+          description: IATA airport code, 3 uppercase letters. Null if the airport has none.
+          type: [string, 'null']
+          pattern: '^[A-Z0-9]{3}$'
+        name:
+          description: Airport name in English. Null if unknown.
+          type: [string, 'null']
+        lat:
+          type: number
+          description: Airport reference point latitude, WGS-84 degrees, 5 decimal places.
+          minimum: -90
+          maximum: 90
+        lon:
+          type: number
+          description: Airport reference point longitude, WGS-84 degrees, 5 decimal places.
+          minimum: -180
+          maximum: 180
+    Route:
+      type: object
+      description: Departure and arrival airports of the current flight.
+      required: [from, to]
+      properties:
+        from:
+          $ref: '#/components/schemas/Airport'
+        to:
+          $ref: '#/components/schemas/Airport'
+    AircraftResponse:
+      type: object
+      description: |
+        Static details of one aircraft. Every field except `icao24` and
+        `sources` can be null when the server does not know it.
+      required: [icao24, reg, type_code, type_name, operator, callsign, route, sources]
+      properties:
+        icao24:
+          $ref: '#/components/schemas/Icao24'
+        reg:
+          type: [string, 'null']
+          description: Registration (tail number), for example `D-AIUA`.
+        type_code:
+          type: [string, 'null']
+          description: ICAO aircraft type designator, for example `A320`.
+          pattern: '^[A-Z0-9]{2,4}$'
+        type_name:
+          type: [string, 'null']
+          description: Manufacturer and model, for example `Airbus A320-214`.
+        operator:
+          type: [string, 'null']
+          description: Name of the operator, for example `Lufthansa`.
+        callsign:
+          type: [string, 'null']
+          description: Current callsign with trailing spaces removed.
+          minLength: 1
+          maxLength: 8
+        route:
+          description: Route of the current flight. Null if unknown.
+          oneOf:
+            - $ref: '#/components/schemas/Route'
+            - type: 'null'
+        sources:
+          type: array
+          description: |
+            Names of the data sources of this response, for attribution, for
+            example `OpenSky Network` and `ADSB.lol`. Can be empty.
+          uniqueItems: true
+          items:
+            type: string
+            minLength: 1
+    Budget:
+      type: object
+      description: Credit budget of one upstream bucket for the current day.
+      required: [provider, bucket, remaining, ledger_spent, ledger_limit, ledger_remaining]
+      properties:
+        provider:
+          type: string
+          description: Upstream provider, for example `opensky`.
+        bucket:
+          type: string
+          description: |
+            Credit bucket of the provider, for example `states`, `tracks`
+            or `flights`. Treat an unknown value as an opaque name.
+        remaining:
+          type: [integer, 'null']
+          description: |
+            Credits left as the provider reported them in its last response
+            (OpenSky `X-Rate-Limit-Remaining`). Null if the server has not
+            called this bucket yet.
+          minimum: 0
+        ledger_spent:
+          type: integer
+          minimum: 0
+          description: Credits spent today by the server's own ledger.
+        ledger_limit:
+          type: integer
+          minimum: 0
+          description: Daily credit limit that the server's own ledger enforces.
+        ledger_remaining:
+          type: integer
+          minimum: 0
+          description: ledger_limit - ledger_spent, never below 0.
+    StatusResponse:
+      type: object
+      description: Server status.
+      required: [server_time, status, governor, budgets, last_fetch, intervals, build]
+      properties:
+        server_time:
+          $ref: '#/components/schemas/UnixTime'
+          description: Server clock when it made this response, UTC seconds.
+        status:
+          $ref: '#/components/schemas/LiveStatus'
+        governor:
+          type: object
+          description: The credit governor, which slows polling to stay within budget.
+          required: [tier]
+          properties:
+            tier:
+              type: string
+              description: |
+                Current governor tier name, for example `normal`. Each tier
+                sets the poll intervals in `intervals`. Treat an unknown value
+                as an opaque name.
+        budgets:
+          type: array
+          description: One entry per upstream credit bucket.
+          items:
+            $ref: '#/components/schemas/Budget'
+        last_fetch:
+          type: object
+          description: The last upstream fetch for `/api/v1/live`.
+          required: [at, ok, success_at]
+          properties:
+            at:
+              description: Time of the last fetch attempt, UTC seconds. Null before the first attempt.
+              oneOf:
+                - $ref: '#/components/schemas/UnixTime'
+                - type: 'null'
+            ok:
+              type: [boolean, 'null']
+              description: True if the last attempt succeeded. Null before the first attempt.
+            success_at:
+              description: Time of the last successful fetch, UTC seconds. Null before the first success.
+              oneOf:
+                - $ref: '#/components/schemas/UnixTime'
+                - type: 'null'
+        intervals:
+          type: object
+          description: Current upstream poll intervals.
+          required: [overview_s, focus_s]
+          properties:
+            overview_s:
+              type: integer
+              minimum: 1
+              description: Seconds between fetches of the overview area.
+            focus_s:
+              type: integer
+              minimum: 1
+              description: Seconds between fetches of the selected aircraft (`sel`).
+        build:
+          type: object
+          description: Server build.
+          required: [version, commit]
+          properties:
+            version:
+              type: string
+              description: Server version, for example `0.3.0`.
+            commit:
+              type: [string, 'null']
+              description: Git commit of the build. Null if unknown.
+    ErrorCode:
+      type: string
+      description: |
+        Machine-readable error code:
+        - `bad_request` (HTTP 400): a parameter is malformed, out of range or unknown.
+        - `not_found` (HTTP 404): the resource does not exist.
+        - `upstream_unavailable` (HTTP 503): the upstream provider failed.
+        - `budget_exhausted` (HTTP 503): the upstream credit budget is spent.
+      enum: [bad_request, not_found, upstream_unavailable, budget_exhausted]
+    Error:
+      type: object
+      description: Error body for HTTP 400 and 404.
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              $ref: '#/components/schemas/ErrorCode'
+            message:
+              type: string
+              minLength: 1
+              description: Description for a human. Do not parse it.
+            retry_after_s:
+              type: integer
+              minimum: 1
+              description: Seconds before a retry can succeed. Optional for 400 and 404.
+    ErrorUnavailable:
+      type: object
+      description: Error body for HTTP 503. `retry_after_s` is always present.
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, retry_after_s]
+          properties:
+            code:
+              type: string
+              description: One of the 503 codes of `ErrorCode`.
+              enum: [upstream_unavailable, budget_exhausted]
+            message:
+              type: string
+              minLength: 1
+              description: Description for a human. Do not parse it.
+            retry_after_s:
+              type: integer
+              minimum: 1
+              description: Seconds before a retry can succeed. Same value as the `Retry-After` header.
