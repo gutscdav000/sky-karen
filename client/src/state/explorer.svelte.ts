@@ -2,6 +2,11 @@ import {
   start,
   advance,
   flightTrack,
+  modeFor,
+  reduceMode,
+  scrubs,
+  type Mode,
+  type ModeAction,
   type Airport,
   type Flight,
   type FlightSource,
@@ -14,7 +19,7 @@ export class Explorer {
   selected = $state.raw<Flight>(null!);
   style = $state<Style>("blue-hour");
   playing = $state(!matchMedia("(prefers-reduced-motion: reduce)").matches);
-  speed = $state(1);
+  mode = $state.raw<Mode>({ kind: "live" });
   second = $state(start);
   private time = start;
   compact = $state(matchMedia("(max-width:759px), (max-height:550px)").matches);
@@ -25,6 +30,8 @@ export class Explorer {
   scene = $state.raw<Scene>();
   constructor(source: FlightSource) {
     this.source = source;
+    this.mode = modeFor(source.capabilities);
+    if (this.mode.kind === "live") this.second = this.time = this.liveTime();
     this.flights = source.flights();
     this.selected = this.flights[0];
   }
@@ -38,16 +45,31 @@ export class Explorer {
   get now() {
     return this.time;
   }
+  /** The simulator speed; live data always runs at real time. */
+  get speed() {
+    return scrubs(this.mode) ? this.mode.speed : 1;
+  }
+  /** Seconds behind real time in live mode, or undefined in the simulator. */
+  get delayS() {
+    return this.mode.kind === "live" ? this.source.renderDelayS?.() : undefined;
+  }
+  dispatch(action: ModeAction) {
+    this.mode = reduceMode(this.mode, this.source.capabilities, action);
+  }
+  /** Live time: Unix seconds, the render delay behind the wall clock. */
+  private liveTime() {
+    return Date.now() / 1000 - (this.delayS ?? 0);
+  }
   tick(elapsed: number) {
-    if (this.playing) {
-      const speed = this.source.capabilities.speed ? this.speed : 1;
-      this.time = advance(this.time, elapsed, speed);
-    }
+    // Live mode follows the wall clock and ignores pause.
+    if (!scrubs(this.mode)) this.time = this.liveTime();
+    else if (this.playing)
+      this.time = advance(this.time, elapsed, this.mode.speed);
     this.second = Math.floor(this.time);
     return this.time;
   }
   seek(t: number) {
-    if (!this.source.capabilities.seek) return;
+    if (!scrubs(this.mode)) return;
     this.second = this.time = t;
   }
   local = $state(false);

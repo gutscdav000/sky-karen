@@ -13,7 +13,14 @@ export interface SourceCapabilities {
  * the current list with flights() and calls it again after each update.
  */
 export interface FlightSource {
+  /** A short name for the header, such as "Simulation". */
+  readonly label: string;
   readonly capabilities: SourceCapabilities;
+  /**
+   * Live sources only: how far behind real time aircraft are drawn, in
+   * seconds. It may change when the poll interval changes.
+   */
+  renderDelayS?(): number;
   /** The current flights. The array is replaced, not mutated, on update. */
   flights(): readonly Flight[];
   /**
