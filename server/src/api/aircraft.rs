@@ -125,7 +125,7 @@ fn usable_callsign(live: &LiveFlight) -> Option<&Callsign> {
 
 /// Parses the path segment. The contract allows only six lowercase hex
 /// digits, so uppercase is rejected too.
-fn parse_icao24(raw: &str) -> Result<Icao24, ApiError> {
+pub(super) fn parse_icao24(raw: &str) -> Result<Icao24, ApiError> {
     let lowercase_hex = raw.len() == 6
         && raw
             .bytes()

@@ -18,6 +18,7 @@
 //! | `ADSB_LOL_ROUTESET_TIMEOUT_MS` | no | Timeout of the free route lookup for `/aircraft`, in milliseconds (default 2000) |
 //! | `ROUTESET_CACHE_TTL_SECS` | no | How long `/aircraft` reuses a route lookup per callsign (default 21600, 6 hours) |
 //! | `ROUTESET_CACHE_CAPACITY` | no | How many callsigns the route lookup cache holds (default 256) |
+//! | `TRACE_CACHE_CAPACITY` | no | How many aircraft the `/aircraft/{icao24}/trace` cache holds, expired traces included (default 64) |
 //! | `LIVE_OVERVIEW_INTERVAL_SECS` | no | Seconds between global polls at the full rate, at least 5 (default 30) |
 //! | `LIVE_FOCUS_INTERVAL_SECS` | no | Seconds between focus-box polls at the full rate, at least 5 (default 10) |
 //! | `LIVE_CREDIT_RESERVE` | no | OpenSky states credits that scheduled polls never use, below the daily budget (default 400) |
@@ -41,7 +42,7 @@ use url::Url;
 
 use jiff::SignedDuration;
 use sky_karen::adsblol::{self, ApiKey};
-use sky_karen::api::RoutesetCacheSettings;
+use sky_karen::api::{RoutesetCacheSettings, TraceCacheSettings};
 use sky_karen::live::LiveConfig;
 use sky_karen::live::governor::{GovernorConfig, MIN_INTERVAL};
 use sky_karen::net::BaseUrl;
@@ -60,6 +61,8 @@ pub(crate) struct Config {
     pub adsblol: adsblol::Settings,
     /// How `/aircraft` caches ADSB.lol route lookups.
     pub routeset_cache: RoutesetCacheSettings,
+    /// How `/aircraft/{icao24}/trace` caches ADSB.lol traces.
+    pub trace_cache: TraceCacheSettings,
     /// Live polling and store settings. Every value in it is already checked.
     pub live: LiveConfig,
     /// Where the HTTP server listens.
@@ -175,6 +178,13 @@ impl Config {
                 .optional_parsed("ROUTESET_CACHE_CAPACITY", parse_capacity)
                 .unwrap_or(cache_defaults.capacity),
         };
+        let trace_defaults = TraceCacheSettings::default();
+        let trace_cache = TraceCacheSettings {
+            capacity: reader
+                .optional_parsed("TRACE_CACHE_CAPACITY", parse_capacity)
+                .unwrap_or(trace_defaults.capacity),
+            ..trace_defaults
+        };
         let live = read_live(&mut reader);
         let http_bind_addr = reader
             .optional_parsed("HTTP_BIND_ADDR", parse_socket_addr)
@@ -201,6 +211,7 @@ impl Config {
                 },
                 adsblol,
                 routeset_cache,
+                trace_cache,
                 live,
                 http_bind_addr,
                 enrichment_data_dir,
@@ -442,6 +453,7 @@ mod tests {
             ("ADSB_LOL_ROUTESET_TIMEOUT_MS", "1500"),
             ("ROUTESET_CACHE_TTL_SECS", "3600"),
             ("ROUTESET_CACHE_CAPACITY", "32"),
+            ("TRACE_CACHE_CAPACITY", "16"),
             ("HTTP_BIND_ADDR", "0.0.0.0:9000"),
             ("ENRICHMENT_DATA_DIR", "/srv/sky-karen/data"),
             ("LOG_FORMAT", "json"),
@@ -472,6 +484,8 @@ mod tests {
         );
         assert_eq!(config.routeset_cache.ttl, Duration::from_secs(3600));
         assert_eq!(config.routeset_cache.capacity.get(), 32);
+        assert_eq!(config.trace_cache.capacity.get(), 16);
+        assert_eq!(config.trace_cache.ttl, TraceCacheSettings::default().ttl);
         assert_eq!(config.http_bind_addr.to_string(), "0.0.0.0:9000");
         assert_eq!(
             config.enrichment_data_dir,
@@ -494,6 +508,7 @@ mod tests {
         assert_eq!(config.adsblol.daily_request_limit, None);
         assert_eq!(config.adsblol.routeset_timeout, None);
         assert_eq!(config.routeset_cache, RoutesetCacheSettings::default());
+        assert_eq!(config.trace_cache, TraceCacheSettings::default());
         assert_eq!(config.http_bind_addr.to_string(), "127.0.0.1:8080");
         assert_eq!(config.enrichment_data_dir, PathBuf::from("data"));
         assert_eq!(config.logging.format, LogFormat::Text);
@@ -537,6 +552,7 @@ mod tests {
             ("ADSB_LOL_ROUTESET_TIMEOUT_MS", "0"),
             ("ROUTESET_CACHE_TTL_SECS", "-1"),
             ("ROUTESET_CACHE_CAPACITY", "0"),
+            ("TRACE_CACHE_CAPACITY", "none"),
             ("HTTP_BIND_ADDR", "localhost"),
             ("LOG_FORMAT", "xml"),
         ]);
@@ -553,6 +569,7 @@ mod tests {
                 "ADSB_LOL_ROUTESET_TIMEOUT_MS",
                 "ROUTESET_CACHE_TTL_SECS",
                 "ROUTESET_CACHE_CAPACITY",
+                "TRACE_CACHE_CAPACITY",
                 "HTTP_BIND_ADDR",
                 "LOG_FORMAT"
             ]
