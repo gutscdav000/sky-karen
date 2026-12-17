@@ -4,8 +4,9 @@
 //! - [`opensky`] is the OpenSky Network client for real-time tracking.
 //! - [`adsblol`] is the ADSB.lol client for flight history.
 //! - [`enrichment`] loads aircraft types and routes from local files.
+//! - [`live`] decides what live data to fetch, and when, fetches it, and keeps
+//!   the in-memory live state built from snapshots.
 //! - [`net`] holds network types the clients share.
-//! - [`live`] decides what live data to fetch, when, and keeps the result.
 //! - [`api`] is the HTTP API that the client calls.
 //!
 //! Configuration and wiring live in the binary (`main.rs`), not here.

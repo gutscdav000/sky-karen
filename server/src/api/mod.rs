@@ -7,6 +7,7 @@ mod aircraft;
 mod error;
 mod live;
 mod meta;
+mod routeset;
 mod status;
 
 use std::future::Future;
@@ -19,12 +20,14 @@ use tokio::net::TcpListener;
 use tower_http::compression::CompressionLayer;
 use tower_http::trace::TraceLayer;
 
+use crate::adsblol;
 use crate::enrichment::{RoutePlausibility, StaticData};
 
 pub use aircraft::{LiveFlight, LiveLookup, NoLiveData, source};
 pub use error::ApiError;
 pub use live::{LiveFeed, VIEWER_ID_HEADER, server_status};
 pub use meta::{LiveMeta, live_meta};
+pub use routeset::RoutesetCacheSettings;
 pub use status::{
     BudgetStatus, BuildInfo, LastFetch, LiveHealth, NotStarted, PollIntervals, ServerStatus,
     StatusSource,
@@ -37,6 +40,7 @@ pub struct AppState {
     build: Arc<BuildInfo>,
     aircraft: Arc<aircraft::AircraftSources>,
     live: Option<Arc<live::LiveEndpoint>>,
+    routeset: Option<Arc<routeset::RoutesetLookup>>,
 }
 
 impl AppState {
@@ -51,6 +55,7 @@ impl AppState {
             build: Arc::new(build),
             aircraft: Arc::default(),
             live: None,
+            routeset: None,
         }
     }
 
@@ -76,6 +81,19 @@ impl AppState {
             live,
             plausibility,
         });
+        self
+    }
+
+    /// Refines `/aircraft` routes with ADSB.lol's free routeset endpoint.
+    ///
+    /// When the live lookup knows the aircraft's callsign and position,
+    /// `/aircraft` asks `client` for the route (answers cached per callsign
+    /// by `cache`) and shows it if it passes the plausibility check.
+    /// Otherwise, and on any failure, it shows the local route database's
+    /// route. Without this call, only the local database is used.
+    #[must_use]
+    pub fn with_routeset(mut self, client: adsblol::Client, cache: RoutesetCacheSettings) -> Self {
+        self.routeset = Some(Arc::new(routeset::RoutesetLookup::new(client, cache)));
         self
     }
 }

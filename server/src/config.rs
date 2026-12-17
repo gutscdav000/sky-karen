@@ -15,6 +15,9 @@
 //! | `ADSB_LOL_API_BASE_URL` | no | Override the ADSB.lol API base URL |
 //! | `ADSB_LOL_TIMEOUT_SECS` | no | Per-request timeout, a positive integer |
 //! | `ADSB_LOL_DAILY_REQUEST_LIMIT` | no | Requests allowed per 24-hour quota window |
+//! | `ADSB_LOL_ROUTESET_TIMEOUT_MS` | no | Timeout of the free route lookup for `/aircraft`, in milliseconds (default 2000) |
+//! | `ROUTESET_CACHE_TTL_SECS` | no | How long `/aircraft` reuses a route lookup per callsign (default 21600, 6 hours) |
+//! | `ROUTESET_CACHE_CAPACITY` | no | How many callsigns the route lookup cache holds (default 256) |
 //! | `LIVE_OVERVIEW_INTERVAL_SECS` | no | Seconds between global polls at the full rate, at least 5 (default 30) |
 //! | `LIVE_FOCUS_INTERVAL_SECS` | no | Seconds between focus-box polls at the full rate, at least 5 (default 10) |
 //! | `LIVE_CREDIT_RESERVE` | no | OpenSky states credits that scheduled polls never use, below the daily budget (default 400) |
@@ -28,7 +31,7 @@
 use std::env::VarError;
 use std::fmt;
 use std::net::SocketAddr;
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -38,6 +41,7 @@ use url::Url;
 
 use jiff::SignedDuration;
 use sky_karen::adsblol::{self, ApiKey};
+use sky_karen::api::RoutesetCacheSettings;
 use sky_karen::live::LiveConfig;
 use sky_karen::live::governor::{GovernorConfig, MIN_INTERVAL};
 use sky_karen::net::BaseUrl;
@@ -54,6 +58,8 @@ pub(crate) struct Config {
     pub opensky: OpenSkyConfig,
     /// How to reach ADSB.lol. Every value in it is already checked.
     pub adsblol: adsblol::Settings,
+    /// How `/aircraft` caches ADSB.lol route lookups.
+    pub routeset_cache: RoutesetCacheSettings,
     /// Live polling and store settings. Every value in it is already checked.
     pub live: LiveConfig,
     /// Where the HTTP server listens.
@@ -157,6 +163,17 @@ impl Config {
             timeout: reader.optional_parsed("ADSB_LOL_TIMEOUT_SECS", parse_timeout),
             daily_request_limit: reader
                 .optional_parsed("ADSB_LOL_DAILY_REQUEST_LIMIT", parse_request_limit),
+            routeset_timeout: reader
+                .optional_parsed("ADSB_LOL_ROUTESET_TIMEOUT_MS", parse_timeout_ms),
+        };
+        let cache_defaults = RoutesetCacheSettings::default();
+        let routeset_cache = RoutesetCacheSettings {
+            ttl: reader
+                .optional_parsed("ROUTESET_CACHE_TTL_SECS", parse_timeout)
+                .unwrap_or(cache_defaults.ttl),
+            capacity: reader
+                .optional_parsed("ROUTESET_CACHE_CAPACITY", parse_capacity)
+                .unwrap_or(cache_defaults.capacity),
         };
         let live = read_live(&mut reader);
         let http_bind_addr = reader
@@ -183,6 +200,7 @@ impl Config {
                     timeout,
                 },
                 adsblol,
+                routeset_cache,
                 live,
                 http_bind_addr,
                 enrichment_data_dir,
@@ -259,6 +277,19 @@ fn parse_timeout(value: &str) -> Result<Duration, String> {
         Ok(secs) if secs > 0 => Ok(Duration::from_secs(secs)),
         _ => Err(format!("expected a positive integer, got {value:?}")),
     }
+}
+
+fn parse_timeout_ms(value: &str) -> Result<Duration, String> {
+    match value.parse::<u64>() {
+        Ok(ms) if ms > 0 => Ok(Duration::from_millis(ms)),
+        _ => Err(format!("expected a positive integer, got {value:?}")),
+    }
+}
+
+fn parse_capacity(value: &str) -> Result<NonZeroUsize, String> {
+    value
+        .parse::<NonZeroUsize>()
+        .map_err(|_| format!("expected a positive integer, got {value:?}"))
 }
 
 fn parse_request_limit(value: &str) -> Result<NonZeroU32, String> {
@@ -408,6 +439,9 @@ mod tests {
             ("ADSB_LOL_API_BASE_URL", "http://localhost:2/history"),
             ("ADSB_LOL_TIMEOUT_SECS", "7"),
             ("ADSB_LOL_DAILY_REQUEST_LIMIT", "250"),
+            ("ADSB_LOL_ROUTESET_TIMEOUT_MS", "1500"),
+            ("ROUTESET_CACHE_TTL_SECS", "3600"),
+            ("ROUTESET_CACHE_CAPACITY", "32"),
             ("HTTP_BIND_ADDR", "0.0.0.0:9000"),
             ("ENRICHMENT_DATA_DIR", "/srv/sky-karen/data"),
             ("LOG_FORMAT", "json"),
@@ -432,6 +466,12 @@ mod tests {
         );
         assert_eq!(config.adsblol.timeout, Some(Duration::from_secs(7)));
         assert_eq!(config.adsblol.daily_request_limit, NonZeroU32::new(250));
+        assert_eq!(
+            config.adsblol.routeset_timeout,
+            Some(Duration::from_millis(1500))
+        );
+        assert_eq!(config.routeset_cache.ttl, Duration::from_secs(3600));
+        assert_eq!(config.routeset_cache.capacity.get(), 32);
         assert_eq!(config.http_bind_addr.to_string(), "0.0.0.0:9000");
         assert_eq!(
             config.enrichment_data_dir,
@@ -452,6 +492,8 @@ mod tests {
         assert!(config.adsblol.api_base_url.is_none());
         assert_eq!(config.adsblol.timeout, None);
         assert_eq!(config.adsblol.daily_request_limit, None);
+        assert_eq!(config.adsblol.routeset_timeout, None);
+        assert_eq!(config.routeset_cache, RoutesetCacheSettings::default());
         assert_eq!(config.http_bind_addr.to_string(), "127.0.0.1:8080");
         assert_eq!(config.enrichment_data_dir, PathBuf::from("data"));
         assert_eq!(config.logging.format, LogFormat::Text);
@@ -492,6 +534,9 @@ mod tests {
             ("OPENSKY_TIMEOUT_SECS", "soon"),
             ("ADSB_LOL_API_BASE_URL", "api.adsb.lol"),
             ("ADSB_LOL_DAILY_REQUEST_LIMIT", "0"),
+            ("ADSB_LOL_ROUTESET_TIMEOUT_MS", "0"),
+            ("ROUTESET_CACHE_TTL_SECS", "-1"),
+            ("ROUTESET_CACHE_CAPACITY", "0"),
             ("HTTP_BIND_ADDR", "localhost"),
             ("LOG_FORMAT", "xml"),
         ]);
@@ -505,6 +550,9 @@ mod tests {
                 "OPENSKY_TIMEOUT_SECS",
                 "ADSB_LOL_API_BASE_URL",
                 "ADSB_LOL_DAILY_REQUEST_LIMIT",
+                "ADSB_LOL_ROUTESET_TIMEOUT_MS",
+                "ROUTESET_CACHE_TTL_SECS",
+                "ROUTESET_CACHE_CAPACITY",
                 "HTTP_BIND_ADDR",
                 "LOG_FORMAT"
             ]
