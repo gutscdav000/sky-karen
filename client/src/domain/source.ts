@@ -1,4 +1,5 @@
 import type { AircraftDetails, DetailsResult, Flight } from "./flight.ts";
+import type { TraceResult } from "./trace.ts";
 
 /** What the playback controls may do with a source. */
 export interface SourceCapabilities {
@@ -72,6 +73,11 @@ export interface FlightSource {
    * caches the answer, so calling again for the same address is cheap.
    */
   details?(icao24: string): Promise<DetailsResult>;
+  /**
+   * Live sources with a history provider only: the stored positions of one
+   * aircraft over about the last 24 hours. Each call makes a request.
+   */
+  trace?(icao24: string): Promise<TraceResult>;
   /** Live sources only: details already loaded, without a request. */
   loadedDetails?(icao24: string): AircraftDetails | undefined;
   /** The current flights. The array is replaced, not mutated, on update. */

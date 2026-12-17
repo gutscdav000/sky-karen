@@ -80,3 +80,35 @@ test("the query string selects the dev-only stub live source", () => {
   assert.ok(sourceFor("?source=unknown") instanceof SimSource);
   assert.ok(sourceFor("?source=stub-live") instanceof StubLiveSource);
 });
+
+test("flight mode is entered from live only and leaves back to live", () => {
+  const live = new StubLiveSource().capabilities;
+  const sim = new SimSource().capabilities;
+  const track: ModeAction = { type: "track", icao24: "3c6444" };
+  const flight = reduceMode({ kind: "live" }, live, track);
+  assert.deepEqual(flight, { kind: "flight", icao24: "3c6444" });
+  assert.equal(scrubs(flight), false);
+  // Tracking another aircraft from flight mode is ignored: leave first.
+  assert.equal(
+    reduceMode(flight, live, { type: "track", icao24: "abcdef" }),
+    flight,
+  );
+  // The simulator never enters flight mode.
+  const simMode = modeFor(sim);
+  assert.equal(reduceMode(simMode, sim, track), simMode);
+  // Leaving returns to live; elsewhere it changes nothing.
+  assert.deepEqual(reduceMode(flight, live, { type: "untrack" }), {
+    kind: "live",
+  });
+  assert.equal(reduceMode(simMode, sim, { type: "untrack" }), simMode);
+  const liveMode: Mode = { kind: "live" };
+  assert.equal(reduceMode(liveMode, live, { type: "untrack" }), liveMode);
+  // Speed and simulate do nothing in flight mode; "live" leaves it.
+  assert.equal(reduceMode(flight, live, { type: "speed" }), flight);
+  assert.deepEqual(reduceMode(flight, live, { type: "simulate" }), {
+    kind: "live",
+  });
+  assert.deepEqual(reduceMode(flight, live, { type: "live" }), {
+    kind: "live",
+  });
+});

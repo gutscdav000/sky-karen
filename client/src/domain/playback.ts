@@ -19,22 +19,40 @@ export interface LiveMode {
   kind: "live";
 }
 /**
- * How the clock may move. Real data has no 24 h scrub, ever.
- * Later real-data modes, not built yet:
- *   { kind: "recent"; windowS: number }  // windowS <= 3600
- *   { kind: "flight"; icao24: string }   // one aircraft's history
+ * One aircraft's stored history (its trace), entered from live data. The
+ * clock still follows live time: scrubbing the trace comes later, and will
+ * live in this mode (see `scrubs`).
  */
-export type Mode = SimMode | LiveMode;
+export interface FlightMode {
+  kind: "flight";
+  /** ICAO 24-bit address of the tracked aircraft. */
+  icao24: string;
+}
+/**
+ * How the clock may move. Real data has no 24 h scrub, ever.
+ * A later real-data mode, not built yet:
+ *   { kind: "recent"; windowS: number }  // windowS <= 3600
+ */
+export type Mode = SimMode | LiveMode | FlightMode;
 
 export type ModeAction =
-  { type: "speed" } | { type: "simulate" } | { type: "live" };
+  | { type: "speed" }
+  | { type: "simulate" }
+  | { type: "live" }
+  /** Track one aircraft's history. Only live mode can enter flight mode. */
+  | { type: "track"; icao24: string }
+  /** Leave flight mode, back to live. */
+  | { type: "untrack" };
 
 /** The starting mode: scrub and speed only for a source that can do both. */
 export function modeFor(c: SourceCapabilities): Mode {
   return c.seek && c.speed ? { kind: "sim", speed: 1 } : { kind: "live" };
 }
 
-/** True if the mode shows the day slider, the speed button and restart. */
+/**
+ * True if the mode shows the day slider, the speed button and restart.
+ * Flight mode does not scrub yet; scrubbing a trace will extend this guard.
+ */
 export function scrubs(mode: Mode): mode is SimMode {
   return mode.kind === "sim";
 }
@@ -52,6 +70,12 @@ export function reduceMode(
       return scrubs(mode) ? mode : modeFor(c);
     case "live":
       return { kind: "live" };
+    case "track":
+      return mode.kind === "live"
+        ? { kind: "flight", icao24: action.icao24 }
+        : mode;
+    case "untrack":
+      return mode.kind === "flight" ? { kind: "live" } : mode;
   }
 }
 

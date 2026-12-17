@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Plane, ChevronDown, ChevronUp, X } from "@lucide/svelte";
+  import { Plane, ChevronDown, ChevronUp, History, X } from "@lucide/svelte";
   import type { DetailsResult } from "../../data.ts";
   import type { Explorer } from "../../state/explorer.svelte";
   import {
@@ -156,6 +156,15 @@
             Details: {sourcesLine(details.sources)}
           </p>
         {/if}
+        {#if app.canTrack}
+          <button
+            id="track"
+            class="track-flight"
+            onclick={() => app.track(f.icao24)}
+          >
+            <History size={16} /> Track this flight
+          </button>
+        {/if}
       {:else}
         <div class="stats">
           <div>
@@ -222,6 +231,16 @@
     margin: 0;
     font-family: var(--mono);
     overflow-wrap: anywhere;
+  }
+  .track-flight {
+    width: 100%;
+    height: 34px;
+    gap: 8px;
+    margin-top: 14px;
+    border: 1px solid var(--line);
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--accent);
   }
   .sources {
     margin: 12px 0 0;

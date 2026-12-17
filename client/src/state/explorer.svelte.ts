@@ -13,6 +13,7 @@ import {
   type Flight,
   type FlightSource,
 } from "../data.ts";
+import type { TraceState } from "../features/flight-mode/view.ts";
 import type { Style } from "../rendering/themes/styles.ts";
 import type { Scene } from "../rendering/scene.ts";
 export class Explorer {
@@ -33,6 +34,10 @@ export class Explorer {
   style = $state<Style>("blue-hour");
   playing = $state(!matchMedia("(prefers-reduced-motion: reduce)").matches);
   mode = $state.raw<Mode>({ kind: "live" });
+  /** Flight mode only: the trace request of the tracked aircraft. */
+  trace = $state.raw<TraceState | undefined>();
+  /** Counts trace requests, so an old answer never replaces a newer one. */
+  private traceRequest = 0;
   second = $state(start);
   private time = start;
   compact = $state(matchMedia("(max-width:759px), (max-height:550px)").matches);
@@ -100,12 +105,45 @@ export class Explorer {
   get speed() {
     return scrubs(this.mode) ? this.mode.speed : 1;
   }
-  /** Seconds behind real time in live mode, or undefined in the simulator. */
+  /** Seconds behind real time with live data, or undefined in the simulator. */
   get delayS() {
-    return this.mode.kind === "live" ? this.renderDelay : undefined;
+    return scrubs(this.mode) ? undefined : this.renderDelay;
   }
   dispatch(action: ModeAction) {
     this.mode = reduceMode(this.mode, this.source.capabilities, action);
+    if (this.mode.kind !== "flight") this.trace = undefined;
+  }
+  /** True if "Track this flight" can enter flight mode now. */
+  get canTrack() {
+    return this.mode.kind === "live" && !!this.source.trace;
+  }
+  /** Enter flight mode for one aircraft (from live only) and load its trace. */
+  track(icao24: string) {
+    if (!this.canTrack) return;
+    this.dispatch({ type: "track", icao24 });
+    this.loadTrace();
+  }
+  /** Leave flight mode, back to live. */
+  untrack() {
+    this.dispatch({ type: "untrack" });
+  }
+  /** Flight mode only: request the trace of the tracked aircraft (again). */
+  loadTrace() {
+    const mode = this.mode;
+    const load = this.source.trace;
+    if (mode.kind !== "flight" || !load) return;
+    const { icao24 } = mode;
+    const request = ++this.traceRequest;
+    this.trace = { icao24 };
+    load.call(this.source, icao24).then((result) => {
+      if (request === this.traceRequest && this.mode.kind === "flight")
+        this.trace = { icao24, result };
+    });
+  }
+  /** Data sources to credit for the trace on screen; empty without one. */
+  get traceAttribution(): readonly string[] {
+    const r = this.trace?.result;
+    return r?.kind === "found" ? r.trace.attribution : [];
   }
   /** Live time: Unix seconds, the render delay behind the wall clock. */
   private liveTime() {

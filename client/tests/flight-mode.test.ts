@@ -1,0 +1,80 @@
+// The Explorer's flight mode state: "Track this flight" and the trace request.
+import { beforeAll, describe, expect, test } from "vitest";
+import type { Flight, FlightSource, TraceResult } from "../src/data.ts";
+import { StubLiveSource, SimSource } from "../src/data.ts";
+
+let Explorer: typeof import("../src/state/explorer.svelte.ts").Explorer;
+beforeAll(async () => {
+  // The Explorer reads media queries when it is made.
+  globalThis.matchMedia ??= (() => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  })) as unknown as typeof matchMedia;
+  ({ Explorer } = await import("../src/state/explorer.svelte.ts"));
+});
+
+/** A live source whose trace requests the test answers by hand. */
+function tracingSource() {
+  const pending: { icao24: string; answer: (r: TraceResult) => void }[] = [];
+  const base = new StubLiveSource();
+  const source: FlightSource = {
+    label: base.label,
+    capabilities: base.capabilities,
+    flights: (): readonly Flight[] => base.flights(),
+    subscribe: (l) => base.subscribe(l),
+    trace: (icao24) =>
+      new Promise<TraceResult>((answer) => pending.push({ icao24, answer })),
+  };
+  return { source, pending };
+}
+
+const flush = () => new Promise((r) => setTimeout(r, 0));
+
+describe("Explorer flight mode", () => {
+  test("tracking needs live mode and a source with history", () => {
+    expect(new Explorer(new SimSource()).canTrack).toBe(false);
+    expect(new Explorer(new StubLiveSource()).canTrack).toBe(false);
+    const app = new Explorer(tracingSource().source);
+    expect(app.canTrack).toBe(true);
+    app.track("3c6444");
+    // Already in flight mode: the button hides.
+    expect(app.canTrack).toBe(false);
+  });
+
+  test("enters flight mode, loads the trace, and leaves back to live", async () => {
+    const { source, pending } = tracingSource();
+    const app = new Explorer(source);
+    app.track("3c6444");
+    expect(app.mode).toEqual({ kind: "flight", icao24: "3c6444" });
+    expect(app.trace).toEqual({ icao24: "3c6444" });
+    expect(app.traceAttribution).toEqual([]);
+    expect(pending.map((p) => p.icao24)).toEqual(["3c6444"]);
+    pending[0].answer({ kind: "none" });
+    await flush();
+    expect(app.trace).toEqual({ icao24: "3c6444", result: { kind: "none" } });
+    app.untrack();
+    expect(app.mode).toEqual({ kind: "live" });
+    expect(app.trace).toBeUndefined();
+  });
+
+  test("an answer that arrives after leaving or retrying is dropped", async () => {
+    const { source, pending } = tracingSource();
+    const app = new Explorer(source);
+    app.track("3c6444");
+    app.untrack();
+    pending[0].answer({ kind: "none" });
+    await flush();
+    expect(app.trace).toBeUndefined();
+    app.track("abcdef");
+    app.loadTrace(); // retry
+    pending[2].answer({
+      kind: "unavailable",
+      reason: "upstream",
+      message: "down",
+    });
+    pending[1].answer({ kind: "none" });
+    await flush();
+    expect(app.trace?.result).toMatchObject({ reason: "upstream" });
+  });
+});

@@ -97,6 +97,42 @@ export async function mockLive(browser, url) {
     await page.locator("input[placeholder]").fill("D-AIUA");
     await page.keyboard.press("Enter");
     assert.equal(await page.locator("h2").textContent(), "DLH4AB");
+
+    // Track this flight: flight mode loads the trace fixture and credits
+    // ADSB.lol with its ODbL license next to OpenSky.
+    await page.locator("#track").click();
+    await page.locator("#flight").waitFor();
+    assert.equal(await page.locator("#track").count(), 0);
+    await page.waitForFunction(
+      () =>
+        document.querySelector("#trace-state")?.textContent.trim() ===
+        "2 legs · 8 positions",
+    );
+    assert.match(
+      await text(page.locator("#trace-credit")),
+      /ADSB\.lol \(ODbL\)/,
+    );
+    assert.match(
+      await text(page.locator("#attribution")),
+      /OpenSky Network\s*·\s*ADSB\.lol\s*\(ODbL\)/,
+    );
+    assert.ok(await page.locator("#live").isVisible());
+    // Back to live: the panel and the trace credit go, the button returns.
+    await page.locator("#back-live").click();
+    await page.locator("#flight").waitFor({ state: "detached" });
+    assert.doesNotMatch(await text(page.locator("#attribution")), /ADSB/);
+    await page.locator("#track").waitFor();
+    // An aircraft without stored positions: "No history".
+    await page.locator("input[placeholder]").fill("a1b2c3");
+    await page.keyboard.press("Enter");
+    await page.locator("#track").click();
+    await page.waitForFunction(
+      () =>
+        document.querySelector("#trace-state")?.textContent.trim() ===
+        "No history for this aircraft",
+    );
+    await page.keyboard.press("Escape");
+    await page.locator("#flight").waitFor({ state: "detached" });
     assert.deepEqual(errors, []);
   } finally {
     await page.close();
