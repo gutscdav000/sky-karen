@@ -4,7 +4,8 @@
 //! [`Config`], and [`setup()`] builds the dependencies from it. Startup fails
 //! before anything is constructed if required configuration is missing.
 //! The HTTP server then runs until Ctrl-C or SIGTERM, and finishes the
-//! requests in flight before it exits.
+//! requests in flight before it exits. The live polling loop runs while the
+//! server runs and stops with it.
 
 mod config;
 mod setup;
@@ -43,7 +44,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         .await
         .map_err(|e| format!("cannot listen on {}: {e}", app.http_bind_addr))?;
     tracing::warn!(address = %listener.local_addr()?, "HTTP server listening");
-    api::serve(listener, app.router, api::shutdown_signal()).await?;
+    // Poll OpenSky only while the server can answer; viewers drive the polls.
+    let polling = app.live.spawn();
+    let served = api::serve(listener, app.router, api::shutdown_signal()).await;
+    polling.abort();
+    served?;
     tracing::info!("HTTP server stopped");
     Ok(())
 }

@@ -100,6 +100,10 @@ enrichment-data dir="data":
 enrichment-measure dir="data":
     cargo run --release --example enrichment_load -- "{{ dir }}"
 
+# Measure /api/v1/live encoding time and size for a busy synthetic sky
+live-measure count="9000" dir="data":
+    cargo run --release --example live_encode -- "{{ count }}" "{{ dir }}"
+
 # ---- Encrypted environments (sops) -----------------------------------------
 
 # Start the HTTP server with credentials from .env.prd.enc (decrypted in memory only)
