@@ -345,18 +345,20 @@ async fn every_error_kind_matches_the_contract() {
         let body: Value = serde_json::from_slice(&bytes).unwrap();
 
         assert_eq!(body["error"]["code"], code);
-        let fixture_name = format!("error-{code}.json");
-        let expected_keys: Vec<String> = {
-            let fixture = fixture(&fixture_name);
+        // The fixtures live next to the contract, so they skip with it.
+        if contract.is_some() {
+            let mut expected_keys = Vec::new();
+            key_paths(
+                &fixture(&format!("error-{code}.json")),
+                "",
+                &mut expected_keys,
+            );
+            expected_keys.sort();
             let mut keys = Vec::new();
-            key_paths(&fixture, "", &mut keys);
+            key_paths(&body, "", &mut keys);
             keys.sort();
-            keys
-        };
-        let mut keys = Vec::new();
-        key_paths(&body, "", &mut keys);
-        keys.sort();
-        assert_eq!(keys, expected_keys, "{code} has the fixture's fields");
+            assert_eq!(keys, expected_keys, "{code} has the fixture's fields");
+        }
 
         if schema == "ErrorUnavailable" {
             assert_eq!(retry_after.as_deref(), Some("60"));
