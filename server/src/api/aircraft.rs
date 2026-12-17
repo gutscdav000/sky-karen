@@ -5,6 +5,10 @@
 //! come from a [`LiveLookup`], which the live store (built in a later ticket)
 //! implements; until then the server uses [`NoLiveData`], so `callsign` is
 //! always null and the route is never shown.
+//!
+//! The route comes from ADSB.lol's routeset endpoint when it is configured,
+//! the callsign and position are known, and its answer is plausible; else
+//! from the local route database. See `routeset.rs`.
 
 use std::sync::Arc;
 
@@ -15,6 +19,7 @@ use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 
 use super::{ApiError, AppState};
+use crate::adsblol::{FlightRoute, RouteAirport};
 use crate::domain::{Callsign, Icao24, Position};
 use crate::enrichment::{
     AircraftRecord, Airport, AirportCode, Route, RoutePlausibility, StaticData,
@@ -29,8 +34,12 @@ pub mod source {
     pub const OPENSKY: &str = "OpenSky Network";
     /// Registration, type and operator.
     pub const TAR1090_DB: &str = "tar1090-db";
-    /// Routes and airports.
+    /// Routes and airports from the local route database.
     pub const STANDING_DATA: &str = "vradarserver standing-data";
+    /// Routes from ADSB.lol's routeset endpoint. ADSB.lol data is licensed
+    /// under the Open Database License (`ODbL` 1.0), which requires this
+    /// attribution wherever the data is shown.
+    pub const ADSBLOL: &str = "ADSB.lol (ODbL 1.0)";
 }
 
 /// What the live store knows about one aircraft right now.
@@ -86,14 +95,32 @@ pub(super) async fn get_aircraft(
     let icao24 = parse_icao24(&raw)?;
     let sources = &state.aircraft;
     let live = sources.live.current(icao24);
-    let body = AircraftBody::new(icao24, &sources.data, live.as_ref(), sources.plausibility)
-        .ok_or_else(|| ApiError::NotFound(format!("no aircraft with icao24 {icao24}")))?;
+    let refined = match (&state.routeset, live.as_ref()) {
+        (Some(lookup), Some(flight)) => match (usable_callsign(flight), flight.position) {
+            (Some(callsign), Some(position)) => lookup.route(callsign, position).await,
+            _ => None,
+        },
+        _ => None,
+    };
+    let body = AircraftBody::new(
+        icao24,
+        &sources.data,
+        live.as_ref(),
+        sources.plausibility,
+        refined.as_ref(),
+    )
+    .ok_or_else(|| ApiError::NotFound(format!("no aircraft with icao24 {icao24}")))?;
     let mut response = Json(body).into_response();
     response.headers_mut().insert(
         header::CACHE_CONTROL,
         HeaderValue::from_static(CACHE_CONTROL),
     );
     Ok(response)
+}
+
+/// The live callsign, if the contract can carry it (at most 8 characters).
+fn usable_callsign(live: &LiveFlight) -> Option<&Callsign> {
+    live.callsign.as_ref().filter(|c| c.as_str().len() <= 8)
 }
 
 /// Parses the path segment. The contract allows only six lowercase hex
@@ -143,11 +170,16 @@ struct AirportBody<'a> {
 impl<'a> AircraftBody<'a> {
     /// The answer for `icao24`, or `None` if neither the aircraft database
     /// nor the live store knows it.
+    ///
+    /// `refined` is ADSB.lol's route for the live callsign, if one was
+    /// fetched. It wins over the route database when it is for the current
+    /// callsign and passes `check` at the current position.
     pub(super) fn new(
         icao24: Icao24,
         data: &'a StaticData,
         live: Option<&LiveFlight>,
         check: RoutePlausibility,
+        refined: Option<&'a FlightRoute>,
     ) -> Option<Self> {
         let record = data.aircraft.get(icao24);
         if record.is_none() && live.is_none() {
@@ -156,14 +188,18 @@ impl<'a> AircraftBody<'a> {
         let record = record.as_ref();
         let field = |get: fn(&AircraftRecord<'a>) -> Option<&'a str>| record.and_then(get);
 
-        let callsign = live
-            .and_then(|l| l.callsign.as_ref())
-            .map(Callsign::as_str)
-            .filter(|c| c.len() <= 8);
+        let callsign = live.and_then(usable_callsign).map(Callsign::as_str);
         let position = live.and_then(|l| l.position);
-        let route = callsign
-            .and_then(|c| data.current_route(c, position, &check))
-            .and_then(|r| RouteBody::new(r, data));
+        let refined = refined
+            .filter(|r| Some(r.callsign.as_str()) == callsign)
+            .and_then(|r| RouteBody::from_routeset(r, position?, check))
+            .map(|body| (body, source::ADSBLOL));
+        let route = refined.or_else(|| {
+            callsign
+                .and_then(|c| data.current_route(c, position, &check))
+                .and_then(|r| RouteBody::new(r, data))
+                .map(|body| (body, source::STANDING_DATA))
+        });
 
         let mut sources = Vec::new();
         if live.is_some() {
@@ -172,8 +208,8 @@ impl<'a> AircraftBody<'a> {
         if record.is_some() {
             sources.push(source::TAR1090_DB);
         }
-        if route.is_some() {
-            sources.push(source::STANDING_DATA);
+        if let Some((_, route_source)) = route {
+            sources.push(route_source);
         }
 
         Some(Self {
@@ -183,7 +219,7 @@ impl<'a> AircraftBody<'a> {
             type_name: field(AircraftRecord::type_name),
             operator: field(AircraftRecord::operator),
             callsign: callsign.map(str::to_owned),
-            route,
+            route: route.map(|(body, _)| body),
             sources,
         })
     }
@@ -196,6 +232,21 @@ impl<'a> RouteBody<'a> {
         let airports = route.airports();
         let from = AirportBody::new(airports.first()?, data)?;
         let to = AirportBody::new(airports.last()?, data)?;
+        Some(Self { from, to })
+    }
+
+    /// Origin and destination of an ADSB.lol route, or `None` if it does not
+    /// pass `check` at `position` or an end has no four-character ICAO code.
+    fn from_routeset(
+        route: &'a FlightRoute,
+        position: Position,
+        check: RoutePlausibility,
+    ) -> Option<Self> {
+        if !check.accepts(position, &route.positions()) {
+            return None;
+        }
+        let from = AirportBody::from_routeset(route.airports.first()?)?;
+        let to = AirportBody::from_routeset(route.airports.last()?)?;
         Some(Self { from, to })
     }
 }
@@ -211,6 +262,17 @@ impl<'a> AirportBody<'a> {
             name: Some(airport.name()),
             lat: round5(position.latitude.degrees()),
             lon: round5(position.longitude.degrees()),
+        })
+    }
+
+    fn from_routeset(airport: &'a RouteAirport) -> Option<Self> {
+        let icao = (airport.code.len() == 4).then_some(airport.code.as_str())?;
+        Some(Self {
+            icao,
+            iata: airport.iata.as_deref().filter(|i| is_iata_code(i)),
+            name: airport.name.as_deref(),
+            lat: round5(airport.position.latitude.degrees()),
+            lon: round5(airport.position.longitude.degrees()),
         })
     }
 }
@@ -313,7 +375,7 @@ mod tests {
 
     fn render(hex: &str, live: Option<&LiveFlight>) -> Option<Value> {
         let data = data();
-        AircraftBody::new(icao(hex), &data, live, RoutePlausibility::default())
+        AircraftBody::new(icao(hex), &data, live, RoutePlausibility::default(), None)
             .map(|b| serde_json::to_value(b).unwrap())
     }
 
@@ -407,6 +469,58 @@ mod tests {
             render("a4d849", Some(&live("NOPE1", None))).unwrap()["route"],
             Value::Null
         );
+    }
+
+    fn flight_route(callsign: &str, ends: [(&str, f64, f64); 2]) -> FlightRoute {
+        FlightRoute {
+            callsign: Callsign::new(callsign).unwrap(),
+            airports: ends
+                .iter()
+                .map(|&(code, lat, lon)| RouteAirport {
+                    code: code.into(),
+                    iata: None,
+                    name: None,
+                    position: pos(lat, lon),
+                })
+                .collect(),
+        }
+    }
+
+    fn render_refined(live: &LiveFlight, refined: &FlightRoute) -> Value {
+        let data = data();
+        let body = AircraftBody::new(
+            icao("a4d849"),
+            &data,
+            Some(live),
+            RoutePlausibility::default(),
+            Some(refined),
+        )
+        .unwrap();
+        serde_json::to_value(body).unwrap()
+    }
+
+    #[test]
+    fn a_routeset_route_for_another_callsign_is_ignored() {
+        let over_kansas = live("AAL1", Some(pos(39.0, -98.0)));
+        // A stale answer for the previous callsign, on the same path.
+        let other = flight_route("AAL2", [("KJFK", 40.6, -73.8), ("KDEN", 39.86, -104.67)]);
+        let body = render_refined(&over_kansas, &other);
+        assert_eq!(body["route"]["to"]["icao"], "KLAX");
+        assert_eq!(body["sources"][2], source::STANDING_DATA);
+    }
+
+    #[test]
+    fn a_routeset_route_without_icao_ends_falls_back() {
+        let over_kansas = live("AAL1", Some(pos(39.0, -98.0)));
+        let three_letter = flight_route("AAL1", [("JFK", 40.6, -73.8), ("KDEN", 39.86, -104.67)]);
+        let body = render_refined(&over_kansas, &three_letter);
+        assert_eq!(body["route"]["to"]["icao"], "KLAX");
+
+        let icao_ends = flight_route("AAL1", [("KJFK", 40.6, -73.8), ("KDEN", 39.86, -104.67)]);
+        let body = render_refined(&over_kansas, &icao_ends);
+        assert_eq!(body["route"]["to"]["icao"], "KDEN");
+        assert_eq!(body["route"]["to"]["name"], Value::Null);
+        assert_eq!(body["sources"][2], source::ADSBLOL);
     }
 
     #[test]

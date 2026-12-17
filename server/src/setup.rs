@@ -54,16 +54,21 @@ pub(crate) enum SetupError {
 /// rejects its configuration.
 pub(crate) fn setup(config: Config) -> Result<App, SetupError> {
     init_logging(config.logging)?;
+    let adsblol = adsblol::Client::new(config.adsblol)?;
     Ok(App {
         opensky: build_opensky(config.opensky)?,
-        adsblol: adsblol::Client::new(config.adsblol)?,
         router: api::router(
-            AppState::new(Arc::new(NotStarted), build_info()).with_aircraft(
-                Arc::new(load_static_data(&config.enrichment_data_dir)),
-                Arc::new(NoLiveData),
-                RoutePlausibility::default(),
-            ),
+            AppState::new(Arc::new(NotStarted), build_info())
+                .with_aircraft(
+                    Arc::new(load_static_data(&config.enrichment_data_dir)),
+                    Arc::new(NoLiveData),
+                    RoutePlausibility::default(),
+                )
+                // Free and only for the selected aircraft; it does not spend
+                // the daily budget that history requests use.
+                .with_routeset(adsblol.clone(), config.routeset_cache),
         ),
+        adsblol,
         http_bind_addr: config.http_bind_addr,
     })
 }

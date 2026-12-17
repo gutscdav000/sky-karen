@@ -6,6 +6,51 @@ use crate::domain::{
     AircraftCategory, Callsign, Heading, Icao24, Meters, MetersPerSecond, Position, Squawk,
 };
 
+/// One aircraft to ask a route for: what it transmits and where it is now.
+/// ADSB.lol uses the position to pick between flights that share a callsign.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RouteQuery {
+    /// The callsign the aircraft transmits now.
+    pub callsign: Callsign,
+    /// The aircraft's current position.
+    pub position: Position,
+}
+
+/// A route that ADSB.lol knows for a callsign: every airport in flight order,
+/// origin first and destination last. Always at least two airports.
+///
+/// The data is vradarserver standing-data, as served by ADSB.lol. Show
+/// ADSB.lol (`ODbL` 1.0) as its source.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FlightRoute {
+    /// The callsign this route is for, as it was asked.
+    pub callsign: Callsign,
+    /// The airports in flight order.
+    pub airports: Vec<RouteAirport>,
+}
+
+impl FlightRoute {
+    /// The airport positions in flight order, for a plausibility check.
+    #[must_use]
+    pub fn positions(&self) -> Vec<Position> {
+        self.airports.iter().map(|a| a.position).collect()
+    }
+}
+
+/// One airport of a [`FlightRoute`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct RouteAirport {
+    /// The code the route uses, normally the four-letter ICAO code, such as
+    /// `EDDF`. Uppercase.
+    pub code: String,
+    /// The three-letter IATA code, such as `FRA`, when it has one.
+    pub iata: Option<String>,
+    /// The airport's name, when known.
+    pub name: Option<String>,
+    /// The airport's reference point.
+    pub position: Position,
+}
+
 /// Which part of an aircraft's stored trace to fetch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TraceSpan {
