@@ -3,8 +3,9 @@
 //! - [`domain`] holds provider-neutral aviation types.
 //! - [`opensky`] is the OpenSky Network client for real-time tracking.
 //! - [`adsblol`] is the ADSB.lol client for flight history.
+//! - [`live`] decides what live data to fetch, and when, and keeps the in-memory
+//!   live state built from snapshots.
 //! - [`net`] holds network types the clients share.
-//! - [`live`] decides what live data to fetch, and when.
 //!
 //! Configuration and wiring live in the binary (`main.rs`), not here.
 
