@@ -52,7 +52,7 @@ export function createLocal(
     style: "https://tiles.openfreemap.org/styles/dark",
     interactive: false,
     attributionControl: false,
-    maxPitch: 70,
+    maxPitch: 85,
     fadeDuration: 0,
     ...view(),
   });
