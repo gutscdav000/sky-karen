@@ -36,6 +36,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!(
         opensky = ?app.opensky,
         adsblol = ?app.adsblol,
+        live = ?app.live,
         "configuration loaded and dependencies built",
     );
     let listener = tokio::net::TcpListener::bind(app.http_bind_addr)

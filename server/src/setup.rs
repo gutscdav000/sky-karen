@@ -6,11 +6,14 @@ use std::error::Error as StdError;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
+use jiff::Timestamp;
+
 use thiserror::Error;
 
 use crate::config::{Config, LogFormat, LoggingConfig, OpenSkyConfig};
 use sky_karen::adsblol;
 use sky_karen::api::{self, AppState, BuildInfo, NotStarted};
+use sky_karen::live::{LiveConfig, LiveService, governor::InvalidConfig};
 use sky_karen::opensky::{self, Client};
 
 /// The constructed application: every dependency, ready to use.
@@ -24,6 +27,10 @@ pub(crate) struct App {
     pub router: axum::Router,
     /// Where the HTTP server listens.
     pub http_bind_addr: SocketAddr,
+    /// The live service: the governor, the viewer registry and the aircraft
+    /// store. Not polling yet: start it with [`LiveService::spawn`] inside a
+    /// tokio runtime.
+    pub live: Arc<LiveService>,
 }
 
 /// Why [`setup`] failed.
@@ -40,6 +47,10 @@ pub(crate) enum SetupError {
     /// The ADSB.lol client could not be built.
     #[error("could not build the ADSB.lol client")]
     AdsbLol(#[from] adsblol::Error),
+
+    /// The live settings were rejected.
+    #[error("could not build the live service")]
+    Live(#[from] InvalidConfig),
 }
 
 /// Installs logging and constructs the application from `config`.
@@ -50,8 +61,10 @@ pub(crate) enum SetupError {
 /// rejects its configuration.
 pub(crate) fn setup(config: Config) -> Result<App, SetupError> {
     init_logging(config.logging)?;
+    let opensky = build_opensky(config.opensky)?;
     Ok(App {
-        opensky: build_opensky(config.opensky)?,
+        live: Arc::new(build_live(opensky.clone(), config.live)?),
+        opensky,
         adsblol: adsblol::Client::new(config.adsblol)?,
         router: api::router(AppState::new(Arc::new(NotStarted), build_info())),
         http_bind_addr: config.http_bind_addr,
@@ -65,6 +78,12 @@ fn build_info() -> BuildInfo {
         commit: option_env!("SKY_KAREN_GIT_COMMIT").map(str::to_owned),
         ..BuildInfo::from_crate()
     }
+}
+
+fn build_live(opensky: Client, config: LiveConfig) -> Result<LiveService, InvalidConfig> {
+    // The seed only spreads 429 retries; it need not be unpredictable.
+    let seed = u64::try_from(Timestamp::now().as_nanosecond()).unwrap_or_default();
+    LiveService::new(opensky, config, seed)
 }
 
 fn init_logging(config: LoggingConfig) -> Result<(), SetupError> {
