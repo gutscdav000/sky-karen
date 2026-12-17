@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CreditList from "../flight-mode/CreditList.svelte";
   import { Play, Pause, RotateCcw } from "@lucide/svelte";
   import { clock, start, scrubs } from "../../data.ts";
   import type { Explorer } from "../../state/explorer.svelte";
@@ -60,15 +61,7 @@
   <time>{clock(app.second)} <em>UTC</em></time>
   {#if feed && !scrubs(app.mode)}
     <small id="attribution">
-      Data ©
-      {#each credited as c, i}{#if i > 0}
-          ·
-        {/if}{#if c.href}<a href={c.href} target="_blank" rel="noreferrer">
-            {c.name}
-          </a>{:else}{c.name}{/if}{#if c.license}
-          (<a href={c.license.href} target="_blank" rel="noreferrer">
-            {c.license.name}
-          </a>){/if}{/each}
+      Data ©{" "}<CreditList list={credited} />
     </small>
   {/if}
   {#if scrubs(app.mode)}
@@ -139,7 +132,7 @@
     font-size: 11px;
     white-space: nowrap;
   }
-  #attribution a {
+  #attribution :global(a) {
     color: inherit;
   }
   #timeline {
