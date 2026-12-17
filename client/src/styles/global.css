@@ -125,18 +125,18 @@ section {
   top: 102px;
   width: 299px;
   pointer-events: none;
+  /* The column (search, details card, flight panel) stops above the playback
+     bar in every mode and scrolls when it is taller than the space left, so
+     nothing in it ever sits under the bar. */
+  bottom: 110px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #b1cee955 transparent;
 }
 section > * {
   position: relative !important;
   pointer-events: auto;
-}
-/* Flight mode stacks its panel under the details card: stop the column above
-   the playback bar and let it scroll, so the panel stays reachable. */
-section:has(#flight) {
-  bottom: 110px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: none;
 }
 .search {
   border-radius: 13px;
@@ -585,7 +585,7 @@ button {
     top: 56px;
     width: calc(100% - 20px);
   }
-  section:has(#flight) {
+  section {
     bottom: 68px;
   }
   .search {
