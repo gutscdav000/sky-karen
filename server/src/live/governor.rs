@@ -596,18 +596,35 @@ impl<J: Jitter> Governor<J> {
     #[must_use]
     pub fn balance(&self, now: Timestamp) -> u32 {
         let window_start = now - BUDGET_WINDOW;
-        let spent: u32 = self
-            .spends
-            .iter()
-            .filter(|(at, _)| *at > window_start)
-            .map(|(_, cost)| cost)
-            .sum();
-        let ledger = self.config.daily_budget.saturating_sub(spent);
+        let ledger = self
+            .config
+            .daily_budget
+            .saturating_sub(self.ledger_spent(now));
         let header = self
             .header
             .filter(|header| header.at > window_start)
             .map(|header| header.remaining.saturating_sub(header.spent_since));
         header.map_or(ledger, |header| header.min(ledger))
+    }
+
+    /// Credits the governor's own ledger counts as spent in the 24 hours
+    /// before `now`. Unlike [`balance`](Self::balance), this ignores the
+    /// provider's header.
+    #[must_use]
+    pub fn ledger_spent(&self, now: Timestamp) -> u32 {
+        let window_start = now - BUDGET_WINDOW;
+        self.spends
+            .iter()
+            .filter(|(at, _)| *at > window_start)
+            .map(|(_, cost)| cost)
+            .sum()
+    }
+
+    /// The time between focus polls at `now`, or `None` when the tier turns
+    /// the focus lane off.
+    #[must_use]
+    pub fn focus_interval(&self, now: Timestamp) -> Option<SignedDuration> {
+        self.focus_interval_for(self.tier(now))
     }
 
     /// The budget tier at `now`.
