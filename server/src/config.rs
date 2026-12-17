@@ -15,11 +15,18 @@
 //! | `ADSB_LOL_API_BASE_URL` | no | Override the ADSB.lol API base URL |
 //! | `ADSB_LOL_TIMEOUT_SECS` | no | Per-request timeout, a positive integer |
 //! | `ADSB_LOL_DAILY_REQUEST_LIMIT` | no | Requests allowed per 24-hour quota window |
+//! | `HTTP_BIND_ADDR` | no | Address the HTTP server listens on (default `127.0.0.1:8080`) |
+//! | `LIVE_OVERVIEW_INTERVAL_SECS` | no | Seconds between global polls at the full rate, at least 5 (default 30) |
+//! | `LIVE_FOCUS_INTERVAL_SECS` | no | Seconds between focus-box polls at the full rate, at least 5 (default 10) |
+//! | `LIVE_CREDIT_RESERVE` | no | OpenSky states credits that scheduled polls never use, below the daily budget (default 400) |
+//! | `LIVE_IDLE_TIMEOUT_SECS` | no | Seconds after which an unseen viewer stops counting, a positive integer (default 90) |
+//! | `LIVE_MAX_POSITION_AGE_SECS` | no | Oldest position the store accepts, in seconds, a positive integer (default 60) |
 //! | `LOG_FORMAT` | no | `text` (default) or `json` |
 //! | `RUST_LOG` | no | Log filter directives (default `warn`) |
 
 use std::env::VarError;
 use std::fmt;
+use std::net::SocketAddr;
 use std::num::NonZeroU32;
 use std::time::Duration;
 
@@ -27,11 +34,15 @@ use thiserror::Error;
 use tracing_subscriber::EnvFilter;
 use url::Url;
 
+use jiff::SignedDuration;
 use sky_karen::adsblol::{self, ApiKey};
+use sky_karen::live::LiveConfig;
+use sky_karen::live::governor::{GovernorConfig, MIN_INTERVAL};
 use sky_karen::net::BaseUrl;
 use sky_karen::opensky::Credentials;
 
 const DEFAULT_LOG_FILTER: &str = "warn";
+const DEFAULT_HTTP_BIND_ADDR: &str = "127.0.0.1:8080";
 
 /// Everything the program reads from its environment.
 #[derive(Debug)]
@@ -40,6 +51,10 @@ pub(crate) struct Config {
     pub opensky: OpenSkyConfig,
     /// How to reach ADSB.lol. Every value in it is already checked.
     pub adsblol: adsblol::Settings,
+    /// Where the HTTP server listens.
+    pub http_bind_addr: SocketAddr,
+    /// Live polling and store settings. Every value in it is already checked.
+    pub live: LiveConfig,
     /// How to log.
     pub logging: LoggingConfig,
 }
@@ -137,6 +152,10 @@ impl Config {
             daily_request_limit: reader
                 .optional_parsed("ADSB_LOL_DAILY_REQUEST_LIMIT", parse_request_limit),
         };
+        let http_bind_addr = reader
+            .optional_parsed("HTTP_BIND_ADDR", parse_socket_addr)
+            .unwrap_or_else(default_http_bind_addr);
+        let live = read_live(&mut reader);
         let format = reader
             .optional_parsed("LOG_FORMAT", parse_log_format)
             .unwrap_or(LogFormat::Text);
@@ -155,10 +174,73 @@ impl Config {
                     timeout,
                 },
                 adsblol,
+                http_bind_addr,
+                live,
                 logging: LoggingConfig { format, filter },
             }),
             (.., problems) => Err(ConfigError { problems }),
         }
+    }
+}
+
+/// The live settings: defaults, with each variable that is set applied.
+fn read_live<F: Fn(&str) -> Result<String, VarError>>(reader: &mut Reader<F>) -> LiveConfig {
+    let mut live = LiveConfig::default();
+    let governor = &mut live.governor;
+    if let Some(interval) = reader.optional_parsed("LIVE_OVERVIEW_INTERVAL_SECS", parse_interval) {
+        governor.overview_interval = interval;
+    }
+    if let Some(interval) = reader.optional_parsed("LIVE_FOCUS_INTERVAL_SECS", parse_interval) {
+        governor.focus_interval = interval;
+    }
+    if let Some(reserve) = reader.optional_parsed("LIVE_CREDIT_RESERVE", parse_reserve) {
+        governor.reserve = reserve;
+    }
+    if let Some(timeout) = reader.optional_parsed("LIVE_IDLE_TIMEOUT_SECS", parse_positive_secs) {
+        governor.idle_timeout = timeout;
+    }
+    if let Some(age) = reader.optional_parsed("LIVE_MAX_POSITION_AGE_SECS", parse_positive_secs) {
+        live.store.max_position_age = age;
+    }
+    // The checks above cover every variable; this catches a combination
+    // the governor still rejects.
+    if let Err(error) = live.governor.validate() {
+        reader.problem("LIVE_*", error.to_string());
+    }
+    live
+}
+
+fn parse_secs(value: &str) -> Result<SignedDuration, String> {
+    value
+        .parse::<u32>()
+        .map(|secs| SignedDuration::from_secs(i64::from(secs)))
+        .map_err(|_| format!("expected a whole number of seconds, got {value:?}"))
+}
+
+fn parse_positive_secs(value: &str) -> Result<SignedDuration, String> {
+    match parse_secs(value)? {
+        secs if secs.is_positive() => Ok(secs),
+        _ => Err(format!("expected a positive integer, got {value:?}")),
+    }
+}
+
+fn parse_interval(value: &str) -> Result<SignedDuration, String> {
+    match parse_secs(value)? {
+        secs if secs >= MIN_INTERVAL => Ok(secs),
+        _ => Err(format!(
+            "expected at least {} seconds, got {value:?}",
+            MIN_INTERVAL.as_secs()
+        )),
+    }
+}
+
+fn parse_reserve(value: &str) -> Result<u32, String> {
+    let budget = GovernorConfig::default().daily_budget;
+    match value.parse::<u32>() {
+        Ok(reserve) if reserve < budget => Ok(reserve),
+        _ => Err(format!(
+            "expected a whole number of credits below {budget}, got {value:?}"
+        )),
     }
 }
 
@@ -190,6 +272,18 @@ fn parse_url(value: &str) -> Result<Url, String> {
         Ok(_) => Err(format!("expected an http or https URL, got {value:?}")),
         Err(e) => Err(format!("invalid URL {value:?}: {e}")),
     }
+}
+
+fn default_http_bind_addr() -> SocketAddr {
+    DEFAULT_HTTP_BIND_ADDR
+        .parse()
+        .expect("the default bind address is valid")
+}
+
+fn parse_socket_addr(value: &str) -> Result<SocketAddr, String> {
+    value.parse().map_err(|_| {
+        format!("expected an IP address and port such as 127.0.0.1:8080, got {value:?}")
+    })
 }
 
 fn parse_log_format(value: &str) -> Result<LogFormat, String> {
@@ -304,6 +398,7 @@ mod tests {
             ("ADSB_LOL_API_BASE_URL", "http://localhost:2/history"),
             ("ADSB_LOL_TIMEOUT_SECS", "7"),
             ("ADSB_LOL_DAILY_REQUEST_LIMIT", "250"),
+            ("HTTP_BIND_ADDR", "0.0.0.0:9000"),
             ("LOG_FORMAT", "json"),
             ("RUST_LOG", "sky_karen=debug"),
         ]);
@@ -326,6 +421,7 @@ mod tests {
         );
         assert_eq!(config.adsblol.timeout, Some(Duration::from_secs(7)));
         assert_eq!(config.adsblol.daily_request_limit, NonZeroU32::new(250));
+        assert_eq!(config.http_bind_addr.to_string(), "0.0.0.0:9000");
         assert_eq!(config.logging.format, LogFormat::Json);
         assert_eq!(config.logging.filter.to_string(), "sky_karen=debug");
     }
@@ -341,6 +437,7 @@ mod tests {
         assert!(config.adsblol.api_base_url.is_none());
         assert_eq!(config.adsblol.timeout, None);
         assert_eq!(config.adsblol.daily_request_limit, None);
+        assert_eq!(config.http_bind_addr.to_string(), "127.0.0.1:8080");
         assert_eq!(config.logging.format, LogFormat::Text);
         assert_eq!(config.logging.filter.to_string(), DEFAULT_LOG_FILTER);
     }
@@ -379,6 +476,7 @@ mod tests {
             ("OPENSKY_TIMEOUT_SECS", "soon"),
             ("ADSB_LOL_API_BASE_URL", "api.adsb.lol"),
             ("ADSB_LOL_DAILY_REQUEST_LIMIT", "0"),
+            ("HTTP_BIND_ADDR", "localhost"),
             ("LOG_FORMAT", "xml"),
         ]);
         let error = load(&vars).unwrap_err();
@@ -391,10 +489,62 @@ mod tests {
                 "OPENSKY_TIMEOUT_SECS",
                 "ADSB_LOL_API_BASE_URL",
                 "ADSB_LOL_DAILY_REQUEST_LIMIT",
+                "HTTP_BIND_ADDR",
                 "LOG_FORMAT"
             ]
         );
         assert!(!error.to_string().contains(SECRET));
+    }
+
+    #[test]
+    fn reads_the_live_variables() {
+        let mut vars = required();
+        vars.extend([
+            ("LIVE_OVERVIEW_INTERVAL_SECS", "60"),
+            ("LIVE_FOCUS_INTERVAL_SECS", "15"),
+            ("LIVE_CREDIT_RESERVE", "800"),
+            ("LIVE_IDLE_TIMEOUT_SECS", "120"),
+            ("LIVE_MAX_POSITION_AGE_SECS", "45"),
+        ]);
+        let live = load(&vars).unwrap().live;
+
+        assert_eq!(
+            live.governor.overview_interval,
+            SignedDuration::from_secs(60)
+        );
+        assert_eq!(live.governor.focus_interval, SignedDuration::from_secs(15));
+        assert_eq!(live.governor.reserve, 800);
+        assert_eq!(live.governor.idle_timeout, SignedDuration::from_secs(120));
+        assert_eq!(live.store.max_position_age, SignedDuration::from_secs(45));
+    }
+
+    #[test]
+    fn live_settings_default_to_the_library_defaults() {
+        assert_eq!(load(&required()).unwrap().live, LiveConfig::default());
+    }
+
+    #[test]
+    fn invalid_live_variables_are_all_reported() {
+        let mut vars = required();
+        vars.extend([
+            ("LIVE_OVERVIEW_INTERVAL_SECS", "4"),
+            ("LIVE_FOCUS_INTERVAL_SECS", "ten"),
+            ("LIVE_CREDIT_RESERVE", "4000"),
+            ("LIVE_IDLE_TIMEOUT_SECS", "0"),
+            ("LIVE_MAX_POSITION_AGE_SECS", "-1"),
+        ]);
+        let error = load(&vars).unwrap_err();
+
+        assert_eq!(
+            variables(&error),
+            [
+                "LIVE_OVERVIEW_INTERVAL_SECS",
+                "LIVE_FOCUS_INTERVAL_SECS",
+                "LIVE_CREDIT_RESERVE",
+                "LIVE_IDLE_TIMEOUT_SECS",
+                "LIVE_MAX_POSITION_AGE_SECS",
+            ]
+        );
     }
 
     #[test]

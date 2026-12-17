@@ -65,16 +65,20 @@ mutants *args:
 
 # ---- Run ---------------------------------------------------------------------
 
-# Run the server with dev credentials from .env
-run:
+# Start the HTTP server with dev credentials from .env (HTTP_BIND_ADDR, default 127.0.0.1:8080)
+serve:
     @just _require-credentials
     cargo run -q
 
+alias run := serve
+
 # ---- Encrypted environments (sops) -----------------------------------------
 
-# Run the server with credentials from .env.prd.enc (decrypted in memory only)
-run-prd:
+# Start the HTTP server with credentials from .env.prd.enc (decrypted in memory only)
+serve-prd:
     scripts/sops-exec.sh prd cargo run -q
+
+alias run-prd := serve-prd
 
 # Live provider checks with credentials from .env.prd.enc
 test-live-prd:
