@@ -20,7 +20,7 @@
   </button>
   <button
     title="Reset camera"
-    onclick={() => app.scene?.reset(app.chasing, app.selected)}
+    onclick={() => app.scene?.reset(app.chasing, app.selected, app.now)}
   >
     <LocateFixed size={18} />
   </button>

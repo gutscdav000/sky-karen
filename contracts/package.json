@@ -1,0 +1,20 @@
+{
+  "name": "sky-karen-contracts",
+  "private": true,
+  "type": "module",
+  "description": "Lints the sky-karen API contract and validates its fixtures.",
+  "engines": {
+    "node": ">=22.22"
+  },
+  "scripts": {
+    "check": "npm run lint && npm run validate && npm test",
+    "lint": "redocly lint api-v1.openapi.yaml",
+    "validate": "node scripts/validate-fixtures.mjs",
+    "test": "node --test \"scripts/*.test.mjs\""
+  },
+  "devDependencies": {
+    "@redocly/cli": "2.94.0",
+    "ajv": "8.20.0",
+    "yaml": "2.9.1"
+  }
+}
