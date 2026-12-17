@@ -77,4 +77,43 @@ describe("Explorer flight mode", () => {
     await flush();
     expect(app.trace?.result).toMatchObject({ reason: "upstream" });
   });
+
+  test("a found trace is drawn and framed; leaving or reloading removes it", async () => {
+    const { source, pending } = tracingSource();
+    const app = new Explorer(source);
+    const calls: string[] = [];
+    app.scene = {
+      setTrace: (t?: { icao24: string }) => calls.push(`set ${t?.icao24}`),
+      frameTrace: () => calls.push("frame"),
+      reset: () => calls.push("reset"),
+    } as unknown as NonNullable<typeof app.scene>;
+    app.track("3c6444");
+    expect(app.shownTrace).toBeUndefined();
+    const trace = {
+      icao24: "3c6444",
+      serverTime: 0,
+      stale: false,
+      sources: [],
+      attribution: [],
+      legs: [],
+    };
+    pending[0].answer({ kind: "found", trace });
+    await flush();
+    expect(app.shownTrace).toBe(trace);
+    expect(calls).toEqual(["set 3c6444", "frame"]);
+    // Reloading hides the old path until the new answer arrives.
+    app.loadTrace();
+    expect(app.shownTrace).toBeUndefined();
+    pending[1].answer({ kind: "found", trace });
+    await flush();
+    expect(app.shownTrace).toBe(trace);
+    app.untrack();
+    expect(app.shownTrace).toBeUndefined();
+    // No answer, no framing.
+    app.track("abcdef");
+    pending[2].answer({ kind: "none" });
+    await flush();
+    expect(app.shownTrace).toBeUndefined();
+    expect(calls.filter((c) => c === "frame")).toHaveLength(2);
+  });
 });

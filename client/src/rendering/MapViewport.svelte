@@ -31,6 +31,10 @@
       bottom: controls.getBoundingClientRect().top - 6,
     };
   }
+  // Flight mode: draw the tracked aircraft's trace; remove it on leaving.
+  $effect(() => {
+    app.scene?.setTrace(app.shownTrace);
+  });
   $effect(() => {
     void app.open;
     void app.collapsed;

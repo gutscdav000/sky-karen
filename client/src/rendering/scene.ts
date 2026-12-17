@@ -25,6 +25,14 @@ import type { Style } from "./themes/styles.ts";
 
 import { aircraft } from "./aircraft/model.ts";
 import { createFleet } from "./aircraft/fleet.ts";
+import type { Trace } from "../domain/trace.ts";
+import {
+  pathFrame,
+  splitAntimeridian,
+  tracePaths,
+  type PathPoint,
+} from "./trace/path.ts";
+import { traceLines } from "./trace/mesh.ts";
 export type Bounds = {
   left: number;
   right: number;
@@ -151,6 +159,41 @@ export function createScene(
     north = new T.Vector3();
   const route = new T.Group();
   scene.add(route);
+  // Flight mode: the tracked aircraft's trace, one line per leg.
+  let trace: Trace | undefined,
+    paths: PathPoint[][] = [],
+    // The legs split at the antimeridian, for the flat local map.
+    flatPaths: PathPoint[][] = [],
+    lines: ReturnType<typeof traceLines> | undefined,
+    linesForChase = false;
+  /** Show this trace's path, or none. Frees the previous path's GPU resources. */
+  function setTrace(next: Trace | undefined) {
+    if (next === trace) return;
+    trace = next;
+    lines?.dispose();
+    lines = undefined;
+    paths = next ? tracePaths(next) : [];
+    flatPaths = paths.flatMap(splitAntimeridian);
+    if (paths.length) host.dataset.traceLegs = String(paths.length);
+    else delete host.dataset.traceLegs;
+  }
+  /** Build the trace lines for the current camera (chase draws true height). */
+  function syncTrace() {
+    if (!paths.length || (lines && linesForChase === chase)) return;
+    lines?.dispose();
+    linesForChase = chase;
+    // Lift surface points over the globe's facets; in chase, by about 10 m.
+    lines = traceLines(paths, chase ? 1 : 60, chase ? 0.0000015 : 0.0002);
+    scene.add(lines.group);
+  }
+  /** Fit every leg of the shown trace on screen. */
+  function frameTrace(animate: boolean) {
+    if (!paths.length) return;
+    const { center, points, radiusDeg } = pathFrame(paths);
+    // A path round much of the globe: show the whole globe over its middle.
+    if (radiusDeg > 70) orbit.overview([center]);
+    else orbit.frame(points, animate, performance.now(), center);
+  }
   let current: Flight | undefined,
     chase = false,
     azimuth = 0,
@@ -388,6 +431,7 @@ export function createScene(
   }
   function render(t: number, f: Flight | undefined) {
     const list = flights();
+    syncTrace();
     const tilt = chase
       ? 0
       : orbit.apply(camera, performance.now(), !local?.loaded);
@@ -401,7 +445,7 @@ export function createScene(
     renderer.domElement.style.display = mapVisible ? "none" : "block";
     if (mapVisible && local) {
       container.dataset.mode = "map";
-      local.draw(context, t, f, list, style, glyph);
+      local.draw(context, t, f, list, style, glyph, flatPaths);
       return tilt;
     }
     pixelScale.value =
@@ -649,6 +693,7 @@ export function createScene(
 
   function dispose() {
     disposed = true;
+    lines?.dispose();
     local?.dispose();
     region?.dispose();
     scene.traverse((object) => {
@@ -676,6 +721,8 @@ export function createScene(
     hit,
     render,
     viewBox,
+    setTrace,
+    frameTrace,
     dispose,
   };
 }
