@@ -178,13 +178,21 @@ function traceResponse(icao24: string): Response {
  * GET .../aircraft/{icao24} from the aircraft fixtures and
  * GET .../aircraft/{icao24}/trace from the trace fixture. A new
  * snapshot (epoch) starts every pollS seconds of `now`.
+ *
+ * By default the script (which aircraft are present, and the feed status)
+ * advances one step per snapshot. With `script`, the step comes from that
+ * function instead: positions still advance with `now`, but the script only
+ * changes when the caller changes it. Browser tests use this to hold or
+ * advance the script explicitly (?mockStep=N, see select.ts).
  */
 export function mockLiveFetch(
-  options: { pollS?: number; now?: () => number } = {},
+  options: { pollS?: number; now?: () => number; script?: () => number } = {},
 ): Fetch {
   const pollS = options.pollS ?? full.next_poll_s;
   const now = options.now ?? (() => Date.now() / 1000);
   const startS = now();
+  /** The script step of each epoch served, for deltas. */
+  const served = new Map<number, number>();
   return async (url, init) => {
     const u = new URL(url, "http://mock.invalid");
     const history = /\/aircraft\/([^/]+)\/trace$/.exec(u.pathname);
@@ -205,8 +213,12 @@ export function mockLiveFetch(
         400,
       );
     const nowS = now();
-    const step = Math.max(0, Math.floor((nowS - startS) / pollS));
-    const epoch = full.epoch + step;
+    const tick = Math.max(0, Math.floor((nowS - startS) / pollS));
+    const step = options.script ? Math.max(0, options.script()) : tick;
+    // Both counts only grow, so each epoch names one state. A script change
+    // starts a new epoch even within a tick.
+    const epoch = full.epoch + (options.script ? tick + step : tick);
+    served.set(epoch, step);
     const etag = `"mock-${epoch}"`;
     const headers = new Headers(init?.headers);
     if (headers.get("If-None-Match") === etag)
@@ -214,10 +226,13 @@ export function mockLiveFetch(
     const sinceRaw = u.searchParams.get("since");
     const since = sinceRaw === null ? null : Number(sinceRaw);
     const isFull =
-      since === null || since > epoch || epoch - since > MAX_DELTA_EPOCHS;
+      since === null ||
+      since > epoch ||
+      epoch - since > MAX_DELTA_EPOCHS ||
+      !served.has(since);
     const present = presentAt(step);
-    const before = isFull ? [] : presentAt(since! - full.epoch);
-    const snapS = startS + step * pollS;
+    const before = isFull ? [] : presentAt(served.get(since!)!);
+    const snapS = startS + tick * pollS;
     const byId = new Map(PLANES.map((p) => [p.row.id, p]));
     const rows =
       !isFull && since === epoch

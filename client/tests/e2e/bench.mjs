@@ -3,7 +3,7 @@
 // Defaults: 12000 aircraft, 300 measured frames. Requires Google Chrome.
 // Prints one JSON line per browser variant: update + render CPU time per frame,
 // and the same time after gl.finish(), which includes the GPU work.
-import { chromium } from "playwright-core";
+import { launchBrowser } from "./harness.mjs";
 import { createServer } from "vite";
 
 const count = Number(process.argv[2] ?? 12000);
@@ -28,7 +28,7 @@ await server.listen();
 const base = server.resolvedUrls.local[0];
 try {
   for (const [variant, args] of Object.entries(variants)) {
-    const browser = await chromium.launch({ channel: "chrome", args });
+    const browser = await launchBrowser(args);
     try {
       const p = await browser.newPage({
         viewport: { width: 1280, height: 720 },

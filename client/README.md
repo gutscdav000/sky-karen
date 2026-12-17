@@ -67,7 +67,7 @@ Run `npm run lab` to open the smoothing lab at `/lab/`. The lab is a development
 
 - `npm test` checks route endpoints, time wrapping, altitude, playback modes, the motion model, the chase smoothing, the API client, delta merging, flight mode and the trace client, and that the generated API types are current. `tests/chase.test.ts` replays mock-live tracks at 60 fps: in steady flight the drawn speed changes by at most 2 m/s between frames, and a steady climb never moves down.
 - `npm run build` checks TypeScript and writes the production app to `dist/`.
-- `npm run test:browser` builds the app and runs Playwright against a temporary local preview, including `?source=mock-live`. This requires Google Chrome.
+- `npm run test:browser` builds the app and runs Playwright against a temporary local preview, including `?source=mock-live`. This requires Google Chrome. To use another Chromium build, such as Playwright's, set `E2E_BROWSER_PATH` to its executable. The checks never reach the network: the basemap style is served locally, and any other request to another origin fails the run. They wait on page state, not fixed times, so a slow machine passes too. In `mock-live` they add `&mockStep=0`, which holds the mock's script (which aircraft are present, and the feed status) at that step. Positions still advance. The check moves the script with `window.skyKarenMock.setStep(n)`.
 - `npm run test:e2e` (or `just e2e` from the repository root) runs the whole live chain without OpenSky credits. See below.
 
 ## End-to-end run
