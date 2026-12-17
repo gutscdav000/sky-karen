@@ -3,7 +3,8 @@
 //! Startup is config → setup → serve: the environment is read once into
 //! [`Config`], and [`setup()`] builds the dependencies from it. Startup fails
 //! before anything is constructed if required configuration is missing.
-//! The server itself is not implemented yet.
+//! The HTTP server then runs until Ctrl-C or SIGTERM, and finishes the
+//! requests in flight before it exits.
 
 mod config;
 mod setup;
@@ -12,9 +13,11 @@ use std::process::ExitCode;
 
 use config::Config;
 use setup::setup;
+use sky_karen::api;
 
-fn main() -> ExitCode {
-    match run() {
+#[tokio::main]
+async fn main() -> ExitCode {
+    match run().await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("error: {error}");
@@ -28,13 +31,19 @@ fn main() -> ExitCode {
     }
 }
 
-fn run() -> Result<(), Box<dyn std::error::Error>> {
+async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let app = setup(Config::from_env()?)?;
     tracing::info!(
         opensky = ?app.opensky,
         adsblol = ?app.adsblol,
         live = ?app.live,
-        "configuration loaded and dependencies built; no server to start yet",
+        "configuration loaded and dependencies built",
     );
+    let listener = tokio::net::TcpListener::bind(app.http_bind_addr)
+        .await
+        .map_err(|e| format!("cannot listen on {}: {e}", app.http_bind_addr))?;
+    tracing::warn!(address = %listener.local_addr()?, "HTTP server listening");
+    api::serve(listener, app.router, api::shutdown_signal()).await?;
+    tracing::info!("HTTP server stopped");
     Ok(())
 }

@@ -15,6 +15,7 @@
 //! | `ADSB_LOL_API_BASE_URL` | no | Override the ADSB.lol API base URL |
 //! | `ADSB_LOL_TIMEOUT_SECS` | no | Per-request timeout, a positive integer |
 //! | `ADSB_LOL_DAILY_REQUEST_LIMIT` | no | Requests allowed per 24-hour quota window |
+//! | `HTTP_BIND_ADDR` | no | Address the HTTP server listens on (default `127.0.0.1:8080`) |
 //! | `LIVE_OVERVIEW_INTERVAL_SECS` | no | Seconds between global polls at the full rate, at least 5 (default 30) |
 //! | `LIVE_FOCUS_INTERVAL_SECS` | no | Seconds between focus-box polls at the full rate, at least 5 (default 10) |
 //! | `LIVE_CREDIT_RESERVE` | no | OpenSky states credits that scheduled polls never use, below the daily budget (default 400) |
@@ -25,6 +26,7 @@
 
 use std::env::VarError;
 use std::fmt;
+use std::net::SocketAddr;
 use std::num::NonZeroU32;
 use std::time::Duration;
 
@@ -40,6 +42,7 @@ use sky_karen::net::BaseUrl;
 use sky_karen::opensky::Credentials;
 
 const DEFAULT_LOG_FILTER: &str = "warn";
+const DEFAULT_HTTP_BIND_ADDR: &str = "127.0.0.1:8080";
 
 /// Everything the program reads from its environment.
 #[derive(Debug)]
@@ -48,6 +51,8 @@ pub(crate) struct Config {
     pub opensky: OpenSkyConfig,
     /// How to reach ADSB.lol. Every value in it is already checked.
     pub adsblol: adsblol::Settings,
+    /// Where the HTTP server listens.
+    pub http_bind_addr: SocketAddr,
     /// Live polling and store settings. Every value in it is already checked.
     pub live: LiveConfig,
     /// How to log.
@@ -147,6 +152,9 @@ impl Config {
             daily_request_limit: reader
                 .optional_parsed("ADSB_LOL_DAILY_REQUEST_LIMIT", parse_request_limit),
         };
+        let http_bind_addr = reader
+            .optional_parsed("HTTP_BIND_ADDR", parse_socket_addr)
+            .unwrap_or_else(default_http_bind_addr);
         let live = read_live(&mut reader);
         let format = reader
             .optional_parsed("LOG_FORMAT", parse_log_format)
@@ -166,6 +174,7 @@ impl Config {
                     timeout,
                 },
                 adsblol,
+                http_bind_addr,
                 live,
                 logging: LoggingConfig { format, filter },
             }),
@@ -263,6 +272,18 @@ fn parse_url(value: &str) -> Result<Url, String> {
         Ok(_) => Err(format!("expected an http or https URL, got {value:?}")),
         Err(e) => Err(format!("invalid URL {value:?}: {e}")),
     }
+}
+
+fn default_http_bind_addr() -> SocketAddr {
+    DEFAULT_HTTP_BIND_ADDR
+        .parse()
+        .expect("the default bind address is valid")
+}
+
+fn parse_socket_addr(value: &str) -> Result<SocketAddr, String> {
+    value.parse().map_err(|_| {
+        format!("expected an IP address and port such as 127.0.0.1:8080, got {value:?}")
+    })
 }
 
 fn parse_log_format(value: &str) -> Result<LogFormat, String> {
@@ -377,6 +398,7 @@ mod tests {
             ("ADSB_LOL_API_BASE_URL", "http://localhost:2/history"),
             ("ADSB_LOL_TIMEOUT_SECS", "7"),
             ("ADSB_LOL_DAILY_REQUEST_LIMIT", "250"),
+            ("HTTP_BIND_ADDR", "0.0.0.0:9000"),
             ("LOG_FORMAT", "json"),
             ("RUST_LOG", "sky_karen=debug"),
         ]);
@@ -399,6 +421,7 @@ mod tests {
         );
         assert_eq!(config.adsblol.timeout, Some(Duration::from_secs(7)));
         assert_eq!(config.adsblol.daily_request_limit, NonZeroU32::new(250));
+        assert_eq!(config.http_bind_addr.to_string(), "0.0.0.0:9000");
         assert_eq!(config.logging.format, LogFormat::Json);
         assert_eq!(config.logging.filter.to_string(), "sky_karen=debug");
     }
@@ -414,6 +437,7 @@ mod tests {
         assert!(config.adsblol.api_base_url.is_none());
         assert_eq!(config.adsblol.timeout, None);
         assert_eq!(config.adsblol.daily_request_limit, None);
+        assert_eq!(config.http_bind_addr.to_string(), "127.0.0.1:8080");
         assert_eq!(config.logging.format, LogFormat::Text);
         assert_eq!(config.logging.filter.to_string(), DEFAULT_LOG_FILTER);
     }
@@ -452,6 +476,7 @@ mod tests {
             ("OPENSKY_TIMEOUT_SECS", "soon"),
             ("ADSB_LOL_API_BASE_URL", "api.adsb.lol"),
             ("ADSB_LOL_DAILY_REQUEST_LIMIT", "0"),
+            ("HTTP_BIND_ADDR", "localhost"),
             ("LOG_FORMAT", "xml"),
         ]);
         let error = load(&vars).unwrap_err();
@@ -464,6 +489,7 @@ mod tests {
                 "OPENSKY_TIMEOUT_SECS",
                 "ADSB_LOL_API_BASE_URL",
                 "ADSB_LOL_DAILY_REQUEST_LIMIT",
+                "HTTP_BIND_ADDR",
                 "LOG_FORMAT"
             ]
         );
