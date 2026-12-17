@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CreditList from "./CreditList.svelte";
   import { History, X } from "@lucide/svelte";
   import type { Explorer } from "../../state/explorer.svelte";
   import { credits, traceView } from "./view.ts";
@@ -42,15 +43,7 @@
     {/if}
     {#if app.traceAttribution.length}
       <p id="trace-credit" class="note">
-        Flight history:
-        {#each credits(app.traceAttribution) as c, i}{#if i > 0}
-            ·
-          {/if}{#if c.href}<a href={c.href} target="_blank" rel="noreferrer">
-              {c.name}
-            </a>{:else}{c.name}{/if}{#if c.license}
-            (<a href={c.license.href} target="_blank" rel="noreferrer">
-              {c.license.name}
-            </a>){/if}{/each}
+        Flight history:{" "}<CreditList list={credits(app.traceAttribution)} />
       </p>
     {/if}
     <button id="back-live" class="text" onclick={() => app.untrack()}>
@@ -94,7 +87,7 @@
     color: var(--muted);
     font-size: 12px;
   }
-  .note a {
+  .note :global(a) {
     color: inherit;
   }
   .warn,
