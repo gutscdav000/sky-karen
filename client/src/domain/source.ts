@@ -1,4 +1,4 @@
-import type { Flight } from "./flight.ts";
+import type { AircraftDetails, DetailsResult, Flight } from "./flight.ts";
 
 /** What the playback controls may do with a source. */
 export interface SourceCapabilities {
@@ -52,6 +52,13 @@ export interface FlightSource {
    * may call it every frame.
    */
   focus?(focus: Focus): void;
+  /**
+   * Live sources only: look up the static details of one aircraft. A source
+   * caches the answer, so calling again for the same address is cheap.
+   */
+  details?(icao24: string): Promise<DetailsResult>;
+  /** Live sources only: details already loaded, without a request. */
+  loadedDetails?(icao24: string): AircraftDetails | undefined;
   /** The current flights. The array is replaced, not mutated, on update. */
   flights(): readonly Flight[];
   /**
