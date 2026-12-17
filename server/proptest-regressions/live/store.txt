@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc afc0af2077d95f9add9da80e8557ccaee91cd1fd8496279ea43b13004d673a3a # shrinks to config = StoreConfig { samples_per_aircraft: 1, max_position_age: 1m, max_speed: MetersPerSecond(350.0), ground_speed_factor: 2.0, ground_speed_margin: MetersPerSecond(50.0), max_consecutive_rejections: 2, retention: 10m, change_history: 0 }, plan = [(0, [(0, 30, -19361.52449572233, None, true)]), (369, []), (202, [(0, 0, 17970.903079825086, Some(0.0), true)])]
