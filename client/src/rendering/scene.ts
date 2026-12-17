@@ -11,6 +11,7 @@ import {
 import type { Style } from "./themes/styles.ts";
 
 import { aircraft } from "./aircraft/model.ts";
+import { createFleet } from "./aircraft/fleet.ts";
 export type Bounds = {
   left: number;
   right: number;
@@ -111,19 +112,11 @@ export function createScene(
     ),
   );
   const texture = new T.CanvasTexture(glyph);
-  const markers = flights.map(() => {
-    const dot = new T.Sprite(
-      new T.SpriteMaterial({
-        map: texture,
-        sizeAttenuation: false,
-        transparent: true,
-        depthWrite: false,
-      }),
-    );
-    dot.scale.setScalar(0.014);
-    scene.add(dot);
-    return dot;
-  });
+  // Instance i draws flights[i]; the selected flight uses the detailed model.
+  const fleet = createFleet(flights.length, texture);
+  scene.add(fleet.mesh);
+  const position = new T.Vector3(),
+    ahead = new T.Vector3();
   const route = new T.Group();
   scene.add(route);
   let current: Flight | undefined,
@@ -144,7 +137,7 @@ export function createScene(
     routePaint.color.set(palette.route);
     ribPaint.color.set(palette.ribs);
     chasePaint.color.set(palette.route);
-    for (const m of markers) m.material.color.set(palette.marker);
+    fleet.material.color.set(palette.marker);
     trim.color.set(palette.trim);
     sun.color.set(palette.sun);
     earth.material = night;
@@ -309,11 +302,9 @@ export function createScene(
       new T.Vector2((x / innerWidth) * 2 - 1, 1 - (y / innerHeight) * 2),
       camera,
     );
-    const obj = ray.intersectObjects(
-      [earth, ...markers.filter((m) => m.visible)],
-      false,
-    )[0]?.object;
-    return flights[markers.findIndex((m) => m === obj && m.visible)];
+    const first = ray.intersectObjects([earth, fleet.mesh], false)[0];
+    if (first?.object !== fleet.mesh || first.instanceId === undefined) return;
+    return flights[first.instanceId];
   }
   function render(t: number, f: Flight) {
     const tilt = chase
@@ -428,20 +419,29 @@ export function createScene(
     earth.visible = atmosphere.visible = !chaseGround;
     route.children[1].visible = !chase || style === "altitude";
     camera.updateMatrixWorld();
-    markers.forEach((m, i) => {
-      const other = flights[i],
-        phase = progress(other, t);
-      m.visible = !chase && other !== f;
-      if (!m.visible) return;
-      m.position.copy(location(other, phase));
-      const direction = location(other, phase + 0.0001)
-        .project(camera)
-        .sub(m.position.clone().project(camera));
-      m.material.rotation = Math.atan2(
-        -direction.x * camera.aspect,
-        direction.y,
-      );
-    });
+    fleet.mesh.visible = !chase;
+    if (!chase) {
+      for (let i = 0; i < flights.length; i++) {
+        const other = flights[i];
+        if (other === f) {
+          fleet.hide(i);
+          continue;
+        }
+        const phase = progress(other, t);
+        flightPoint(other, phase, 60, position);
+        earthPoint(other.path(phase + 0.0001), ahead).multiplyScalar(
+          position.length(),
+        );
+        // Match the old screen-sized sprites: about 1.4% of the view depth.
+        fleet.place(
+          i,
+          position,
+          ahead,
+          0.014 * camera.position.distanceTo(position),
+        );
+      }
+      fleet.commit();
+    }
     routeProgress.value = style === "blue-hour" ? p : 1;
     if (style !== "orbit") earth.material = globeMaterial(style) ?? night;
     regionalSurface(chase ? 0 : orbit.regionBlend);
@@ -455,15 +455,12 @@ export function createScene(
     local?.dispose();
     region?.dispose();
     scene.traverse((object) => {
-      if (
-        object instanceof T.Mesh ||
-        object instanceof T.Line ||
-        object instanceof T.Sprite
-      ) {
-        if (!(object instanceof T.Sprite)) object.geometry.dispose();
+      if (object instanceof T.Mesh || object instanceof T.Line) {
+        object.geometry.dispose();
         object.material.dispose();
       }
     });
+    fleet.dispose();
     night.map?.dispose();
     night.dispose();
     texture.dispose();

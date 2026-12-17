@@ -5,17 +5,22 @@ const rad = Math.PI / 180;
 const globe = new Sphere(new Vector3(), 1);
 const clampLat = (lat: number) => MathUtils.clamp(lat, -89.9 * rad, 89.9 * rad);
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
-export function earthPoint([a, b]: Point) {
+export function earthPoint([a, b]: Point, out = new Vector3()) {
   const x = a * rad,
     y = b * rad;
-  return new Vector3(
+  return out.set(
     Math.cos(y) * Math.cos(x),
     Math.sin(y),
     -Math.cos(y) * Math.sin(x),
   );
 }
-export function flightPoint(f: Flight, p: number, heightScale: number) {
-  return earthPoint(f.path(p)).multiplyScalar(
+export function flightPoint(
+  f: Flight,
+  p: number,
+  heightScale: number,
+  out?: Vector3,
+) {
+  return earthPoint(f.path(p), out).multiplyScalar(
     1 + (altitude(f, p) * heightScale) / 20902260,
   );
 }

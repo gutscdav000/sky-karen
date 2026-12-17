@@ -1,0 +1,100 @@
+import * as T from "three";
+
+const up = new T.Vector3(),
+  nose = new T.Vector3(),
+  right = new T.Vector3();
+
+/**
+ * Write a column-major matrix that lays a unit quad on the tangent plane at
+ * `position`: local +Y points toward `ahead`, local +Z points away from the globe.
+ */
+export function writePose(
+  out: Float32Array,
+  index: number,
+  position: T.Vector3,
+  ahead: T.Vector3,
+  scale: number,
+) {
+  up.copy(position).normalize();
+  nose.subVectors(ahead, position);
+  nose.addScaledVector(up, -nose.dot(up));
+  // A missing heading falls back to any tangent direction.
+  if (nose.lengthSq() < 1e-24) {
+    nose.set(0, 1, 0).addScaledVector(up, -up.y);
+    if (nose.lengthSq() < 1e-12) nose.set(1, 0, 0).addScaledVector(up, -up.x);
+  }
+  nose.normalize();
+  right.crossVectors(nose, up);
+  const o = index * 16;
+  out[o] = right.x * scale;
+  out[o + 1] = right.y * scale;
+  out[o + 2] = right.z * scale;
+  out[o + 3] = 0;
+  out[o + 4] = nose.x * scale;
+  out[o + 5] = nose.y * scale;
+  out[o + 6] = nose.z * scale;
+  out[o + 7] = 0;
+  out[o + 8] = up.x * scale;
+  out[o + 9] = up.y * scale;
+  out[o + 10] = up.z * scale;
+  out[o + 11] = 0;
+  out[o + 12] = position.x;
+  out[o + 13] = position.y;
+  out[o + 14] = position.z;
+  out[o + 15] = 1;
+}
+
+/**
+ * All aircraft markers in one draw call. Instance `i` belongs to flight `i`
+ * of the caller's list; picking returns that index as `instanceId`.
+ */
+export function createFleet(capacity: number, glyph: T.Texture) {
+  const material = new T.MeshBasicMaterial({
+    map: glyph,
+    transparent: true,
+    depthWrite: false,
+  });
+  const mesh = new T.InstancedMesh(
+    new T.PlaneGeometry(1, 1),
+    material,
+    capacity,
+  );
+  mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
+  // Instances move every frame, so skip culling and give raycasts a fixed bound
+  // that holds every altitude the globe can show.
+  mesh.frustumCulled = false;
+  mesh.boundingSphere = new T.Sphere(new T.Vector3(), 2);
+  const matrices = mesh.instanceMatrix.array as Float32Array;
+  const colors = new Float32Array(capacity * 3).fill(1);
+  mesh.instanceColor = new T.InstancedBufferAttribute(colors, 3);
+  const paint = new T.Color();
+  let tinted = false;
+  return {
+    mesh,
+    material,
+    place(i: number, position: T.Vector3, ahead: T.Vector3, scale: number) {
+      writePose(matrices, i, position, ahead, scale);
+    },
+    hide(i: number) {
+      matrices.fill(0, i * 16, i * 16 + 16);
+    },
+    tint(i: number, color: T.ColorRepresentation) {
+      paint.set(color);
+      colors[i * 3] = paint.r;
+      colors[i * 3 + 1] = paint.g;
+      colors[i * 3 + 2] = paint.b;
+      tinted = true;
+    },
+    commit() {
+      mesh.instanceMatrix.needsUpdate = true;
+      if (tinted) mesh.instanceColor!.needsUpdate = true;
+      tinted = false;
+    },
+    dispose() {
+      mesh.geometry.dispose();
+      material.dispose();
+      mesh.dispose();
+    },
+  };
+}
+export type Fleet = ReturnType<typeof createFleet>;
