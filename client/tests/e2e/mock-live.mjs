@@ -63,3 +63,43 @@ export async function mockLive(browser, url) {
     await page.close();
   }
 }
+
+// Chase on live data: the HUD reports when the chased aircraft's reports stop,
+// and the camera returns to the globe when the aircraft leaves the feed.
+export async function mockLiveChase(browser, url) {
+  // Full motion: the exit blends the chase camera into the globe view.
+  const page = await browser.newPage();
+  page.setDefaultTimeout(8000);
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  try {
+    // No draw delay and 1 s of dead reckoning: aircraft go predicted, then stale.
+    await page.goto(url + "?source=mock-live&mockPoll=2&delay=0&drMax=1");
+    await page.locator("canvas[data-engine]").waitFor();
+    await page.locator("input[placeholder]").focus();
+    const ryanair = page.locator("#results button", { hasText: "RYR12KP" });
+    await ryanair.click();
+    await page.locator("#chase").click();
+    const hud = page.locator("#chase-hud");
+    await hud.waitFor();
+    assert.match(
+      await hud.textContent(),
+      /Signal lost · holding last position|No new report · estimated position/,
+    );
+    await page.waitForFunction(
+      () => document.querySelector("#chase-hud")?.dataset.phase === "stale",
+    );
+    // The mock removes the aircraft: chase ends, the HUD goes, the globe returns.
+    await page.locator("h2").waitFor({ state: "detached", timeout: 20000 });
+    assert.equal(await hud.count(), 0);
+    await page.waitForTimeout(1200);
+    assert.equal(
+      await page.locator("#detail-map").getAttribute("data-mode"),
+      "hidden",
+    );
+    assert.ok(await page.locator("canvas[data-engine]").isVisible());
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+}

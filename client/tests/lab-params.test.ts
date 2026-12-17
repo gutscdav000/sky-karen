@@ -22,3 +22,10 @@ test("sample sets nextPollS unless it is given; invalid values throw", () => {
   expect(() => parseLabParams("?decay=abc")).toThrow(/decay/);
   expect(() => parseLabParams("?drMax=-5")).toThrow(/drMaxS/);
 });
+
+test("chase selects the chase view flight; chase damping takes MotionConfig aliases", () => {
+  const { lab, config } = parseLabParams("?chase=1&chaseAlt=5&chaseHeading=1");
+  expect(lab.chase).toBe(1);
+  expect(config.chaseAltS).toBe(5);
+  expect(config.chaseHeadingS).toBe(1);
+});

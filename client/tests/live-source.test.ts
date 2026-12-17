@@ -78,6 +78,27 @@ describe("LiveSource", () => {
     expect(later.speed).toBeCloseTo((231.5 * 3600) / 1852, 0);
   });
 
+  test("the selected aircraft moves every frame; others share one frame per second", () => {
+    const s = source();
+    data(s, full);
+    const [dlh, other] = s.flights();
+    s.focus({ bbox: null, sel: dlh.icao24 });
+    const t = 1797432593;
+    dlh.position(t); // computes the shared frame
+    const a = dlh.position(t + 0.1);
+    const b = dlh.position(t + 0.2);
+    expect(b.lon).toBeLessThan(a.lon);
+    expect(other.position(t + 0.1)).toEqual(other.position(t + 0.2));
+    // Live positions carry the vertical trend and the motion phase.
+    expect(a.phase).toBe("predicted"); // one sample: dead reckoning
+    expect(typeof a.verticalRate).toBe("number");
+    expect(s.chaseDamping()).toEqual({
+      chasePosS: 1,
+      chaseAltS: 3,
+      chaseHeadingS: 2,
+    });
+  });
+
   test("a delta keeps flight objects, removes rm, and adds new aircraft", () => {
     const s = source();
     data(s, full);

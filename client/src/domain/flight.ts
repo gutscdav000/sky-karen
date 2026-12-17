@@ -19,6 +19,13 @@ export interface Position extends AirPoint {
    * because its data is stale. Missing means fully visible.
    */
   opacity?: number;
+  /** Live sources only: the vertical trend in feet per minute. */
+  verticalRate?: number;
+  /**
+   * Live sources only: `interpolated` between reports, `predicted` past the
+   * last report (dead reckoning), `stale` when the data ran out.
+   */
+  phase?: "interpolated" | "predicted" | "stale";
 }
 
 export interface Airport {

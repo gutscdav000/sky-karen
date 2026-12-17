@@ -22,3 +22,10 @@ export {
   type Vec3,
 } from "./geo.ts";
 export { MOTION_ALIASES, motionKey, parseMotionOverrides } from "./params.ts";
+export {
+  CHASE_MAX_STEP_S,
+  ChaseSmoother,
+  type ChaseConfig,
+  type ChasePose,
+  type ChaseTarget,
+} from "./chase.ts";

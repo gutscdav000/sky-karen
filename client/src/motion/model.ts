@@ -57,6 +57,11 @@ export interface DrawState extends DrawPose {
   id: string;
   /** Speed along the drawn curve in m/s. */
   speed: number;
+  /**
+   * Vertical trend in m/s: the reported vertical rates, interpolated between the two samples
+   * around the draw time. It holds the last rate while altitude dead-reckons, then is 0.
+   */
+  vr: number;
   phase: MotionPhase;
   /** During a cross-fade: the old position, held in place while it fades out. */
   ghost?: DrawPose;
@@ -87,6 +92,7 @@ interface Raw {
   pos: Vec3;
   vel: Vec3;
   alt: number;
+  vr: number;
   phase: MotionPhase;
   /** Draw time minus the last sample's time. */
   age: number;
@@ -219,36 +225,65 @@ export class MotionModel {
       const d = this.drawn(tr, tau);
       if (!d) continue;
       if (tr.appearTau === null || tau < tr.appearTau) tr.appearTau = tau;
-      const speed = norm(d.vel);
-      if (speed > 1e-3) tr.heading = track(d.pos, d.vel);
-      let opacity = d.opacity;
-      let ghost: DrawPose | undefined;
-      if (tr.ghost) {
-        const k = (tau - tr.ghost.tau) / this.config.crossfadeS;
-        if (k >= 1 || k < 0) tr.ghost = null;
-        else {
-          opacity *= k;
-          ghost = {
-            ...tr.ghost.pose,
-            opacity: tr.ghost.pose.opacity * (1 - k),
-          };
-        }
-      }
-      const [lat, lon] = toLatLon(d.pos);
-      out.push({
-        id,
-        pos: d.pos,
-        lat,
-        lon,
-        alt: d.alt,
-        heading: tr.heading,
-        speed,
-        phase: d.phase,
-        opacity,
-        ghost,
-      });
+      const state = this.state(id, tr, tau, d);
+      tr.heading = state.heading;
+      if (tr.ghost && !state.ghost) tr.ghost = null;
+      out.push(state);
     }
     return out;
+  }
+
+  /**
+   * The draw state of one aircraft at `serverNow - D`, without changing the model: frame()
+   * alone advances fade-ins, cross-fades and removal. Use it to draw one aircraft at an exact
+   * time between frames. Undefined when the aircraft is unknown or not drawable.
+   */
+  peek(id: string, serverNow: number): DrawState | undefined {
+    const tr = this.tracks.get(id);
+    if (!tr) return undefined;
+    const tau = serverNow - this.delayS;
+    const lastT = tr.knots.at(-1)?.t;
+    if (lastT === undefined || tau - lastT >= this.config.staleRemoveS)
+      return undefined;
+    const d = this.drawn(tr, tau);
+    return d ? this.state(id, tr, tau, d) : undefined;
+  }
+
+  /** The draw state for drawn values d; reads the track but does not change it. */
+  private state(
+    id: string,
+    tr: Track,
+    tau: number,
+    d: Raw & { opacity: number },
+  ): DrawState {
+    const speed = norm(d.vel);
+    const heading = speed > 1e-3 ? track(d.pos, d.vel) : tr.heading;
+    let opacity = d.opacity;
+    let ghost: DrawPose | undefined;
+    if (tr.ghost) {
+      const k = (tau - tr.ghost.tau) / this.config.crossfadeS;
+      if (k < 1 && k >= 0) {
+        opacity *= k;
+        ghost = {
+          ...tr.ghost.pose,
+          opacity: tr.ghost.pose.opacity * (1 - k),
+        };
+      }
+    }
+    const [lat, lon] = toLatLon(d.pos);
+    return {
+      id,
+      pos: d.pos,
+      lat,
+      lon,
+      alt: d.alt,
+      heading,
+      speed,
+      vr: d.vr,
+      phase: d.phase,
+      opacity,
+      ghost,
+    };
   }
 
   /** Raw curve plus decaying offsets, with the fade-in and stale opacity. */
@@ -287,6 +322,7 @@ export class MotionModel {
         pos: g.pos,
         vel: g.vel,
         alt: first.alt - first.vr * Math.min(back, c.altDrMaxS),
+        vr: back <= c.altDrMaxS ? first.vr : 0,
         phase: "predicted",
         age: tau - last.t,
       };
@@ -304,6 +340,7 @@ export class MotionModel {
         pos: g.pos,
         vel: phase === "stale" ? ZERO : g.vel,
         alt: last.alt + last.vr * Math.min(age, c.altDrMaxS),
+        vr: phase === "stale" || age > c.altDrMaxS ? 0 : last.vr,
         phase,
         age,
       };
@@ -315,6 +352,7 @@ export class MotionModel {
     return {
       ...segment(a, b, tau, c),
       alt: altitude(a, b, tau, c.altRateWeight),
+      vr: a.vr + ((b.vr - a.vr) * (tau - a.t)) / (b.t - a.t),
       phase: "interpolated",
       age: tau - last.t,
     };

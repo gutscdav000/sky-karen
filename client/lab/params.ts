@@ -31,6 +31,8 @@ export interface LabParams {
   seed: number;
   /** Metres per pixel in the panels. */
   scale: number;
+  /** The flight (panel index from 0) that the chase view panel follows. */
+  chase: number;
 }
 
 export const LAB_DEFAULTS: LabParams = {
@@ -44,6 +46,7 @@ export const LAB_DEFAULTS: LabParams = {
   speed: 1,
   seed: 1,
   scale: 40,
+  chase: 3,
 };
 
 export function parseLabParams(search: string): {

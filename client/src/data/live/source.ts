@@ -4,7 +4,12 @@
 import type { ApiClient } from "../../api/client.ts";
 import type { LiveMeta } from "../../api/types.ts";
 import type { Flight, FlightMeta, Position } from "../../domain/flight.ts";
-import type { FeedState, FlightSource, Focus } from "../../domain/source.ts";
+import type {
+  ChaseDamping,
+  FeedState,
+  FlightSource,
+  Focus,
+} from "../../domain/source.ts";
 import {
   ClockOffset,
   MotionModel,
@@ -21,6 +26,7 @@ import { LiveStore, toSample, type LiveRow } from "./store.ts";
 
 const FEET_PER_M = 1 / 0.3048;
 const KNOTS_PER_MPS = 3600 / 1852;
+const FPM_PER_MPS = 60 * FEET_PER_M;
 /** A frame this close to the requested time is reused (the details card asks per whole second). */
 const FRAME_REUSE_S = 1;
 
@@ -110,6 +116,11 @@ export class LiveSource implements FlightSource {
     return this.model.delayS;
   }
 
+  chaseDamping(): ChaseDamping {
+    const { chasePosS, chaseAltS, chaseHeadingS } = this.model.config;
+    return { chasePosS, chaseAltS, chaseHeadingS };
+  }
+
   feed(): FeedState {
     return this.state;
   }
@@ -171,9 +182,18 @@ export class LiveSource implements FlightSource {
     this.rebuild();
   }
 
-  /** Where aircraft `id` is drawn at time t (client wall clock minus the draw delay). */
+  /**
+   * Where aircraft `id` is drawn at time t (client wall clock minus the draw
+   * delay). Other aircraft share one frame per second; the selected aircraft
+   * is evaluated at exactly t, so the chase view moves every frame.
+   */
   positionOf(id: string, t: number): Position {
-    const s = this.frame(t).get(id);
+    const framed = this.frame(t).get(id);
+    const s =
+      framed && id === this.wanted.sel && t !== this.frameT
+        ? (this.model.peek(id, this.clock.peek(t + this.model.delayS)) ??
+          framed)
+        : framed;
     if (s)
       return {
         lon: s.lon,
@@ -182,6 +202,8 @@ export class LiveSource implements FlightSource {
         heading: s.heading,
         speed: s.speed * KNOTS_PER_MPS,
         opacity: s.opacity,
+        verticalRate: s.vr * FPM_PER_MPS,
+        phase: s.phase,
       };
     // Not drawable yet (or any more): the last reported position, hidden.
     const row = this.store.rows.get(id);
