@@ -128,6 +128,20 @@ paths:
           schema:
             $ref: '#/components/schemas/Icao24'
           example: '3c6444'
+        - name: X-Viewer-Id
+          in: header
+          required: false
+          description: |
+            An opaque id that the client picks once per page and sends with
+            every request: 1 to 64 characters of `[A-Za-z0-9_-]`. The server
+            counts viewers to decide when to poll upstream. Without this
+            header, or with an invalid value, the server uses a hash of the
+            client IP and `User-Agent` instead. All clients behind one proxy
+            then share an IP, so they should send this header.
+          schema:
+            type: string
+            pattern: '^[A-Za-z0-9_-]{1,64}$'
+          example: 9f2c4e1a7b3d4c5e8f60a1b2c3d4e5f6
         - name: If-None-Match
           in: header
           required: false

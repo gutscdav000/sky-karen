@@ -38,8 +38,6 @@ const POSITION_SOURCES: readonly PositionSource[] = [
   "MLAT",
   "FLARM",
 ];
-/** A frame this close to the requested time is reused (the details card asks per whole second). */
-const FRAME_REUSE_S = 1;
 
 export interface LiveSourceOptions {
   /** The header badge text. */
@@ -254,8 +252,9 @@ export class LiveSource implements FlightSource {
 
   /** The model's draw states at time t, computed once per frame. */
   private frame(t: number): Map<string, DrawState> {
-    if (this.frameT !== undefined && Math.abs(t - this.frameT) < FRAME_REUSE_S)
-      return this.states;
+    // Every aircraft asks for the same t within one rendered frame: compute
+    // once per t. A tolerance here would freeze motion between frames.
+    if (t === this.frameT) return this.states;
     this.frameT = t;
     const serverNow = this.clock.serverNow(t + this.model.delayS);
     this.states = new Map(this.model.frame(serverNow).map((s) => [s.id, s]));

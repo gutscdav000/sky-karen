@@ -78,6 +78,23 @@ describe("LiveSource", () => {
     expect(later.speed).toBeCloseTo((231.5 * 3600) / 1852, 0);
   });
 
+  test("position moves on every frame, not in whole-second steps", () => {
+    const s = source();
+    data(s, full);
+    const dlh = s.flights().find((f) => f.icao24 === "3c6444")!;
+    const t = 1797432593;
+    dlh.position(t); // the first drawn frame starts the fade-in
+    // A 60 Hz renderer asks 1/60 s apart; each frame must advance.
+    const a = dlh.position(t + 2);
+    const b = dlh.position(t + 2 + 1 / 60);
+    const c = dlh.position(t + 2 + 0.5);
+    expect(b.lon).toBeLessThan(a.lon);
+    expect(c.lon).toBeLessThan(b.lon);
+    // Whole-second calls (the details card) in between do not freeze it.
+    dlh.position(t + 2);
+    expect(dlh.position(t + 2 + 0.25).lon).toBeLessThan(a.lon);
+  });
+
   test("a delta keeps flight objects, removes rm, and adds new aircraft", () => {
     const s = source();
     data(s, full);

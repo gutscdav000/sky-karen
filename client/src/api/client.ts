@@ -42,6 +42,11 @@ export type AircraftResult =
  */
 export class ApiClient {
   private readonly fetch: Fetch;
+  /**
+   * Sent as X-Viewer-Id on /live requests, so the server counts this page as
+   * one viewer even behind a proxy. Random per client, so per page load.
+   */
+  private readonly viewerId = randomViewerId();
   constructor(
     private readonly base = "/api/v1",
     fetchFn?: Fetch,
@@ -55,7 +60,10 @@ export class ApiClient {
     if (request.since !== undefined) q.set("since", String(request.since));
     if (request.sel !== undefined) q.set("sel", request.sel);
     const query = q.toString();
-    const headers: Record<string, string> = { Accept: "application/json" };
+    const headers: Record<string, string> = {
+      Accept: "application/json",
+      "X-Viewer-Id": this.viewerId,
+    };
     if (request.etag) headers["If-None-Match"] = request.etag;
     let response: Response;
     try {
@@ -156,6 +164,12 @@ export function aircraftProblem(body: unknown): string | null {
   )
     return "route is not a route or null";
   return null;
+}
+
+/** 32 hex digits. getRandomValues works on plain HTTP too, unlike randomUUID. */
+function randomViewerId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 const ERROR_CODES: readonly string[] = [
