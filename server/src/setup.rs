@@ -7,14 +7,17 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
 
+use jiff::Timestamp;
+
 use thiserror::Error;
 
 use crate::config::{Config, LogFormat, LoggingConfig, OpenSkyConfig};
 use sky_karen::adsblol;
-use sky_karen::api::{self, AppState, BuildInfo, NoLiveData, NotStarted};
+use sky_karen::api::{self, AppState, BuildInfo};
 use sky_karen::enrichment::{
     AircraftDb, AirportDb, LoadError, RouteDb, RoutePlausibility, StaticData, layout,
 };
+use sky_karen::live::{LiveConfig, LiveService, governor::InvalidConfig};
 use sky_karen::opensky::{self, Client};
 
 /// The constructed application: every dependency, ready to use.
@@ -24,6 +27,10 @@ pub(crate) struct App {
     pub opensky: Client,
     /// The ADSB.lol client, for history.
     pub adsblol: adsblol::Client,
+    /// The live service: the governor, the viewer registry and the aircraft
+    /// store. The router reads it; it does not poll until
+    /// [`LiveService::spawn`] starts it inside a tokio runtime.
+    pub live: Arc<LiveService>,
     /// The HTTP API routes.
     pub router: axum::Router,
     /// Where the HTTP server listens.
@@ -44,6 +51,10 @@ pub(crate) enum SetupError {
     /// The ADSB.lol client could not be built.
     #[error("could not build the ADSB.lol client")]
     AdsbLol(#[from] adsblol::Error),
+
+    /// The live settings were rejected.
+    #[error("could not build the live service")]
+    Live(#[from] InvalidConfig),
 }
 
 /// Installs logging and constructs the application from `config`.
@@ -54,21 +65,26 @@ pub(crate) enum SetupError {
 /// rejects its configuration.
 pub(crate) fn setup(config: Config) -> Result<App, SetupError> {
     init_logging(config.logging)?;
+    let opensky = build_opensky(config.opensky)?;
     let adsblol = adsblol::Client::new(config.adsblol)?;
+    let live = Arc::new(build_live(opensky.clone(), config.live)?);
+    let router = api::router(
+        AppState::new(live.clone(), build_info())
+            .with_aircraft(
+                Arc::new(load_static_data(&config.enrichment_data_dir)),
+                live.clone(),
+                RoutePlausibility::default(),
+            )
+            .with_live(live.clone())
+            // Free and only for the selected aircraft; it does not spend
+            // the daily budget that history requests use.
+            .with_routeset(adsblol.clone(), config.routeset_cache),
+    );
     Ok(App {
-        opensky: build_opensky(config.opensky)?,
-        router: api::router(
-            AppState::new(Arc::new(NotStarted), build_info())
-                .with_aircraft(
-                    Arc::new(load_static_data(&config.enrichment_data_dir)),
-                    Arc::new(NoLiveData),
-                    RoutePlausibility::default(),
-                )
-                // Free and only for the selected aircraft; it does not spend
-                // the daily budget that history requests use.
-                .with_routeset(adsblol.clone(), config.routeset_cache),
-        ),
+        live,
+        opensky,
         adsblol,
+        router,
         http_bind_addr: config.http_bind_addr,
     })
 }
@@ -110,6 +126,12 @@ fn load_or_empty<T: Default>(source: &'static str, result: Result<T, LoadError>)
         );
         T::default()
     })
+}
+
+fn build_live(opensky: Client, config: LiveConfig) -> Result<LiveService, InvalidConfig> {
+    // The seed only spreads 429 retries; it need not be unpredictable.
+    let seed = u64::try_from(Timestamp::now().as_nanosecond()).unwrap_or_default();
+    LiveService::new(opensky, config, seed)
 }
 
 fn init_logging(config: LoggingConfig) -> Result<(), SetupError> {

@@ -1,9 +1,9 @@
 //! The `/api/v1/live` label metadata (the contract's `LiveMeta`):
 //! `{type, from, to}` for one aircraft.
 //!
-//! The `/live` handler (a later ticket) calls [`live_meta`] for each aircraft
-//! that needs a `meta` entry and puts the result in the response's `meta`
-//! map under the aircraft's `icao24`.
+//! The `/live` handler calls [`live_meta`] once per aircraft and epoch, and
+//! puts the result in the response's `meta` map under the aircraft's
+//! `icao24` when the aircraft needs an entry.
 
 use serde::Serialize;
 

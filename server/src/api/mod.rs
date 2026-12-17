@@ -5,6 +5,7 @@
 
 mod aircraft;
 mod error;
+mod live;
 mod meta;
 mod routeset;
 mod status;
@@ -24,6 +25,7 @@ use crate::enrichment::{RoutePlausibility, StaticData};
 
 pub use aircraft::{LiveFlight, LiveLookup, NoLiveData, source};
 pub use error::ApiError;
+pub use live::{LiveFeed, VIEWER_ID_HEADER, server_status};
 pub use meta::{LiveMeta, live_meta};
 pub use routeset::RoutesetCacheSettings;
 pub use status::{
@@ -37,6 +39,7 @@ pub struct AppState {
     status: Arc<dyn StatusSource>,
     build: Arc<BuildInfo>,
     aircraft: Arc<aircraft::AircraftSources>,
+    live: Option<Arc<live::LiveEndpoint>>,
     routeset: Option<Arc<routeset::RoutesetLookup>>,
 }
 
@@ -51,8 +54,16 @@ impl AppState {
             status,
             build: Arc::new(build),
             aircraft: Arc::default(),
+            live: None,
             routeset: None,
         }
+    }
+
+    /// Answers `/live` from `feed`. Without it, `/live` answers `503`.
+    #[must_use]
+    pub fn with_live(mut self, feed: Arc<dyn LiveFeed>) -> Self {
+        self.live = Some(Arc::new(live::LiveEndpoint::new(feed)));
+        self
     }
 
     /// Answers `/aircraft` from `data` (registration, type, routes,
@@ -101,6 +112,7 @@ impl std::fmt::Debug for AppState {
 /// error shape.
 pub fn router(state: AppState) -> Router {
     Router::new()
+        .route("/api/v1/live", get(live::get_live))
         .route("/api/v1/status", get(status::get_status))
         .route("/api/v1/aircraft/{icao24}", get(aircraft::get_aircraft))
         .fallback(unknown_route)
@@ -114,7 +126,8 @@ async fn unknown_route(uri: Uri) -> ApiError {
 }
 
 /// Serves `router` on `listener` until `shutdown` completes, then finishes
-/// the requests in flight and returns.
+/// the requests in flight and returns. Handlers see each client's address
+/// as `ConnectInfo<SocketAddr>`.
 ///
 /// # Errors
 ///
@@ -124,9 +137,12 @@ pub async fn serve(
     router: Router,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<()> {
-    axum::serve(listener, router)
-        .with_graceful_shutdown(shutdown)
-        .await
+    axum::serve(
+        listener,
+        router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown)
+    .await
 }
 
 /// Completes on Ctrl-C, or on SIGTERM on Unix.

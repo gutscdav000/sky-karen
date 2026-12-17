@@ -2,9 +2,9 @@
 //! and current route of one aircraft.
 //!
 //! Static fields come from [`StaticData`]. The current callsign and position
-//! come from a [`LiveLookup`], which the live store (built in a later ticket)
-//! implements; until then the server uses [`NoLiveData`], so `callsign` is
-//! always null and the route is never shown.
+//! come from a [`LiveLookup`]: the server uses the live service's aircraft
+//! store. With [`NoLiveData`] instead, `callsign` is always null and the
+//! route is never shown.
 //!
 //! The route comes from ADSB.lol's routeset endpoint when it is configured,
 //! the callsign and position are known, and its answer is plausible; else

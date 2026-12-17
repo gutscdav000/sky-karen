@@ -1,9 +1,9 @@
 //! `GET /api/v1/status`: server health, governor tier and credit budgets.
 //!
 //! The handler asks a [`StatusSource`] for a [`ServerStatus`] and renders
-//! it as the contract's `StatusResponse`. The credit governor (built in a
-//! later ticket) implements [`StatusSource`]; until then the server uses
-//! [`NotStarted`].
+//! it as the contract's `StatusResponse`. The server answers from the live
+//! service (`LiveService`); [`NotStarted`] stands in where no live service
+//! is wired, such as in tests.
 
 use std::num::NonZeroU32;
 
@@ -231,7 +231,7 @@ impl<'a> StatusBody<'a> {
 }
 
 /// Seconds since the Unix epoch, rounded to milliseconds.
-fn unix_seconds(time: Timestamp) -> f64 {
+pub(super) fn unix_seconds(time: Timestamp) -> f64 {
     // Millisecond precision is plenty for clock correction, and an i64 of
     // milliseconds converts to f64 exactly for the next few hundred years.
     #[allow(clippy::cast_precision_loss)]
