@@ -7,15 +7,8 @@ import {
   type PerspectiveCamera,
 } from "three";
 import { drawGeography, pixels } from "./map.ts";
-import {
-  city,
-  coord,
-  altitude,
-  flights,
-  progress,
-  type Flight,
-} from "../../data.ts";
-import { earthPoint, flightPoint } from "../camera/orbit.ts";
+import type { Airport, Flight } from "../../data.ts";
+import { airPoint, earthPoint } from "../camera/orbit.ts";
 
 import type { Style } from "../themes/styles.ts";
 const surfaces = new Map<Style, MeshBasicMaterial>();
@@ -83,22 +76,38 @@ function project(v: Vector3, camera: PerspectiveCamera) {
     y: ((1 - pt.y) * innerHeight) / 2,
   };
 }
-const airports = [...new Set(flights.flatMap((f) => [f.from, f.to]))].map(
-  (code) => ({ code, point: earthPoint(coord(code)) }),
-);
+// The airports on any route, recomputed when the flight list changes.
+let airportsOf: readonly Flight[] | undefined;
+let airports: { port: Airport; point: Vector3 }[] = [];
+function knownAirports(flights: readonly Flight[]) {
+  if (flights !== airportsOf) {
+    airportsOf = flights;
+    const ports = new Map<string, Airport>();
+    for (const f of flights)
+      if (f.route)
+        for (const port of [f.route.from, f.route.to])
+          if (!ports.has(port.code)) ports.set(port.code, port);
+    airports = [...ports.values()].map((port) => ({
+      port,
+      point: earthPoint(port.point),
+    }));
+  }
+  return airports;
+}
 export function annotate(
   ctx: CanvasRenderingContext2D,
   camera: PerspectiveCamera,
   style: Style,
-  f: Flight,
+  f: Flight | undefined,
+  flights: readonly Flight[],
   t: number,
   regionBlend: number,
 ) {
   ctx.clearRect(0, 0, innerWidth, innerHeight);
   const amber = style === "altitude";
   const accent = amber ? "#ffc16a" : "#56e4ff";
-  if (style === "blue-hour") {
-    const plane = project(flightPoint(f, progress(f, t), 60), camera);
+  if (style === "blue-hour" && f) {
+    const plane = project(airPoint(f.position(t), 60), camera);
     if (plane) {
       ctx.save();
       ctx.strokeStyle = "#56e4ff88";
@@ -116,11 +125,9 @@ export function annotate(
   ctx.font = 'bold 12px "IBM Plex Mono"';
   ctx.textAlign = "center";
   const labels: { x: number; y: number }[] = [];
-  for (const [p, code] of [
-    [0, f.from],
-    [1, f.to],
-  ] as const) {
-    const xy = project(earthPoint(f.path(p)), camera);
+  const route = f?.route;
+  for (const { code, point } of route ? [route.from, route.to] : []) {
+    const xy = project(earthPoint(point), camera);
     if (!xy) continue;
     const { x, y } = xy;
     ctx.strokeStyle = accent;
@@ -148,8 +155,9 @@ export function annotate(
     ctx.lineJoin = "round";
     ctx.strokeStyle = "#071423";
     ctx.fillStyle = "#cbdeee";
-    for (const { code, point } of airports) {
-      if (code === f.from || code === f.to) continue;
+    for (const { port, point } of knownAirports(flights)) {
+      if (port.code === route?.from.code || port.code === route?.to.code)
+        continue;
       const xy = project(point, camera);
       if (!xy) continue;
       const { x, y } = xy;
@@ -159,17 +167,19 @@ export function annotate(
       ctx.arc(x, y, 2, 0, 2 * Math.PI);
       ctx.stroke();
       ctx.fill();
-      ctx.strokeText(city(code), x, y + 16);
-      ctx.fillText(city(code), x, y + 16);
+      ctx.strokeText(port.city, x, y + 16);
+      ctx.fillText(port.city, x, y + 16);
       labels.push({ x, y: y + 12 });
     }
     ctx.restore();
   }
   if (!amber) return;
   ctx.font = '11px "IBM Plex Mono"';
-  for (const flight of [f, ...flights.filter((other) => other !== f)]) {
-    const p = progress(flight, t);
-    const point = flightPoint(flight, p, 60);
+  const ordered = f ? [f, ...flights.filter((other) => other !== f)] : flights;
+  for (const flight of ordered) {
+    const position = flight.position(t);
+    if (position.opacity === 0) continue;
+    const point = airPoint(position, 60);
     const plane = project(point, camera);
     if (!plane) continue;
     const base = project(point.normalize(), camera);
@@ -196,7 +206,7 @@ export function annotate(
     ctx.roundRect(x - 21, y - 10, 42, 18, 4);
     ctx.fill();
     ctx.fillStyle = accent;
-    ctx.fillText("FL" + altitude(flight, p) / 100, x, y + 3);
+    ctx.fillText("FL" + Math.round(position.altitude / 100), x, y + 3);
   }
 }
 

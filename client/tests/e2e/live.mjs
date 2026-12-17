@@ -1,0 +1,39 @@
+// Live mode, served by the dev-only stub source: no 24 h scrub controls exist.
+import assert from "node:assert/strict";
+export async function live(browser, url) {
+  const page = await browser.newPage({ reducedMotion: "reduce" });
+  page.setDefaultTimeout(6000);
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  try {
+    await page.goto(url + "?source=stub-live");
+    await page.locator("canvas[data-engine]").waitFor();
+    const badge = page.getByRole("status", { name: /^Live data/ });
+    assert.equal((await badge.textContent()).trim(), "LIVE · ~35s");
+    assert.match(
+      await badge.getAttribute("aria-label"),
+      /about 35 seconds behind real time/,
+    );
+    assert.equal(await page.locator("aside").textContent(), "Dev stub · live");
+    for (const hidden of [
+      "#timeline",
+      "#speed",
+      "#reset",
+      "#play",
+      "#airport",
+      'input[type="range"][max="86399"]',
+    ])
+      assert.equal(await page.locator(hidden).count(), 0, hidden);
+    assert.equal(await page.getByTitle("Restart simulation").count(), 0);
+    assert.equal(await page.locator("h2").textContent(), "STUB1");
+    // The live clock follows the wall clock even with reduced motion.
+    const first = await page.locator("time").textContent();
+    await page.waitForFunction(
+      (t) => document.querySelector("time").textContent !== t,
+      first,
+    );
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+}

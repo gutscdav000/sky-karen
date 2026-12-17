@@ -1,0 +1,62 @@
+import type { Flight } from "./flight.ts";
+
+/** What the playback controls may do with a source. */
+export interface SourceCapabilities {
+  /** The clock can jump to any time of day. */
+  seek: boolean;
+  /** The clock can run faster than real time. */
+  speed: boolean;
+}
+
+/** A geographic box: west, south, east, north, in degrees; west < east. */
+export type BBox = readonly [number, number, number, number];
+
+/** What a live source should request next. */
+export interface Focus {
+  /** The area in view, or null for the whole world. */
+  bbox: BBox | null;
+  /** The ICAO 24-bit address of the selected aircraft, or null. */
+  sel: string | null;
+}
+
+/** The state of a live data feed, for the status badge and attribution. */
+export interface FeedState {
+  /**
+   * `connecting` until the first response; `ok`, `degraded` and `stale` as the
+   * server reports; `error` while requests fail (old aircraft fade out).
+   */
+  status: "connecting" | "ok" | "degraded" | "stale" | "error";
+  /** Data sources that the app must credit while it shows this data. */
+  attribution: readonly string[];
+  /** A short text for the last failure, if status is `error`. */
+  message?: string;
+}
+
+/**
+ * A provider of flights: the simulator today, a live feed later. The app reads
+ * the current list with flights() and calls it again after each update.
+ */
+export interface FlightSource {
+  /** A short name for the header, such as "Simulation". */
+  readonly label: string;
+  readonly capabilities: SourceCapabilities;
+  /**
+   * Live sources only: how far behind real time aircraft are drawn, in
+   * seconds. It may change when the poll interval changes.
+   */
+  renderDelayS?(): number;
+  /** Live sources only: the feed state. */
+  feed?(): FeedState;
+  /**
+   * Live sources only: the view and selection to request next. Cheap; the app
+   * may call it every frame.
+   */
+  focus?(focus: Focus): void;
+  /** The current flights. The array is replaced, not mutated, on update. */
+  flights(): readonly Flight[];
+  /**
+   * Call listener after each change to flights(). Returns a function that
+   * stops the calls. A source may start its work on the first subscriber.
+   */
+  subscribe(listener: () => void): () => void;
+}

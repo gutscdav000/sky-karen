@@ -1,13 +1,7 @@
 import { Map as VectorMap, setWorkerUrl } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import "maplibre-gl/dist/maplibre-gl.css";
-import {
-  altitude,
-  flights,
-  progress,
-  type Flight,
-  type Point,
-} from "../../data.ts";
+import { samplePlan, type Flight, type Point } from "../../data.ts";
 import type { Style } from "../themes/styles.ts";
 import type { OrbitCamera } from "../camera/orbit.ts";
 
@@ -164,7 +158,8 @@ export function createLocal(
   function draw(
     ctx: CanvasRenderingContext2D,
     time: number,
-    selected: Flight,
+    selected: Flight | undefined,
+    flights: readonly Flight[],
     style: Style,
     glyph: HTMLCanvasElement,
   ) {
@@ -175,7 +170,12 @@ export function createLocal(
     ctx.clearRect(0, 0, innerWidth, innerHeight);
     if (current !== selected) {
       current = selected;
-      route = Array.from({ length: 257 }, (_, i) => selected.path(i / 256));
+      route = selected?.plan
+        ? samplePlan(selected.plan, 256).map(({ lon, lat }): Point => [
+            lon,
+            lat,
+          ])
+        : [];
     }
     ctx.beginPath();
     let prev: number | undefined;
@@ -197,14 +197,25 @@ export function createLocal(
     ctx.textBaseline = "alphabetic";
     ctx.setLineDash([]);
     for (const flight of flights) {
-      const phase = progress(flight, time);
-      const { x, y } = project(flight.path(phase));
+      const position = flight.position(time);
+      const { lon, lat, heading } = position;
+      // Live aircraft fade in when they appear and out when their data is stale.
+      const opacity = position.opacity ?? 1;
+      if (opacity <= 0) continue;
+      const { x, y } = project([lon, lat]);
       if (x < -20 || y < -20 || x > innerWidth + 20 || y > innerHeight + 20)
         continue;
       hits.push({ x, y, flight });
-      const next = project(flight.path(phase + 0.00001));
+      // A point slightly ahead gives the on-screen direction of travel.
+      const rad = Math.PI / 180,
+        step = 0.001;
+      const next = project([
+        lon + (step * Math.sin(heading * rad)) / Math.cos(lat * rad),
+        lat + step * Math.cos(heading * rad),
+      ]);
       const size = flight === selected ? 38 : 30;
       ctx.save();
+      ctx.globalAlpha = opacity;
       ctx.translate(x, y);
       ctx.rotate(Math.atan2(next.x - x, y - next.y));
       ctx.shadowColor = flight === selected ? accent : "#020919";
@@ -212,7 +223,7 @@ export function createLocal(
       ctx.drawImage(glyph, -size / 2, -size / 2, size, size);
       ctx.restore();
       if (camera.zoom < 8 && flight !== selected) continue;
-      const text = flight.id + " · " + altitude(flight, phase) + " ft";
+      const text = flight.callsign + " · " + position.altitude + " ft";
       const tx =
         x + ctx.measureText(text).width + 20 > innerWidth
           ? x - ctx.measureText(text).width - 18

@@ -1,0 +1,250 @@
+// The live flight source: polls /api/v1/live, merges deltas, feeds the motion
+// model, and exposes each aircraft as a Flight whose position(t) comes from
+// the model.
+import type { ApiClient } from "../../api/client.ts";
+import type { LiveMeta } from "../../api/types.ts";
+import type { Flight, FlightMeta, Position } from "../../domain/flight.ts";
+import type { FeedState, FlightSource, Focus } from "../../domain/source.ts";
+import {
+  ClockOffset,
+  MotionModel,
+  type DrawState,
+  type MotionConfig,
+} from "../../motion/index.ts";
+import {
+  LivePoller,
+  type PollEvent,
+  type PollerTiming,
+  type Timer,
+} from "./poller.ts";
+import { LiveStore, toSample, type LiveRow } from "./store.ts";
+
+const FEET_PER_M = 1 / 0.3048;
+const KNOTS_PER_MPS = 3600 / 1852;
+/** A frame this close to the requested time is reused (the details card asks per whole second). */
+const FRAME_REUSE_S = 1;
+
+export interface LiveSourceOptions {
+  /** The header badge text. */
+  label: string;
+  client: ApiClient;
+  /** MotionConfig overrides, for example from the URL. */
+  motion?: Partial<MotionConfig>;
+  /**
+   * Keep `nextPollS` as configured. Otherwise it follows each response's
+   * `next_poll_s`, and the draw delay with it (unless `delayS` is set).
+   */
+  fixedPollS?: boolean;
+  poller?: Partial<PollerTiming>;
+  timer?: Timer;
+  /** Client wall clock, seconds. */
+  now?: () => number;
+}
+
+/** One live aircraft. Immutable: a new object replaces it when its callsign or metadata changes. */
+class LiveFlight implements Flight {
+  readonly route = null;
+  constructor(
+    readonly icao24: string,
+    readonly callsign: string,
+    readonly meta: FlightMeta | undefined,
+    private readonly source: LiveSource,
+  ) {}
+  position(t: number): Position {
+    return this.source.positionOf(this.icao24, t);
+  }
+}
+
+function flightMeta(meta: LiveMeta | undefined): FlightMeta | undefined {
+  return meta?.type ? { model: meta.type } : undefined;
+}
+
+export class LiveSource implements FlightSource {
+  readonly label: string;
+  readonly capabilities = { seek: false, speed: false };
+  private readonly model: MotionModel;
+  private readonly clock: ClockOffset;
+  private readonly store = new LiveStore();
+  private readonly poller: LivePoller;
+  private readonly byId = new Map<string, LiveFlight>();
+  private list: readonly Flight[] = [];
+  private readonly listeners = new Set<() => void>();
+  private state: FeedState = {
+    status: "connecting",
+    // The contract requires this credit in every response.
+    attribution: ["OpenSky Network"],
+  };
+  /** The status of the last 200 response. */
+  private serverStatus: FeedState["status"] = "connecting";
+  private wanted: Focus = { bbox: null, sel: null };
+  private readonly fixedPollS: boolean;
+  private frameT: number | undefined;
+  private states = new Map<string, DrawState>();
+
+  constructor(options: LiveSourceOptions) {
+    this.label = options.label;
+    this.model = new MotionModel(options.motion);
+    this.clock = new ClockOffset(this.model.config);
+    this.fixedPollS = options.fixedPollS ?? false;
+    this.poller = new LivePoller(
+      options.client,
+      () => this.wanted,
+      (e) => this.onPoll(e),
+      {
+        timing: {
+          initialPollS: this.model.config.nextPollS,
+          ...options.poller,
+        },
+        timer: options.timer,
+        now: options.now,
+      },
+    );
+  }
+
+  flights(): readonly Flight[] {
+    return this.list;
+  }
+
+  /** The motion model's draw delay D: `nextPollS + marginS` unless `delayS` is set. */
+  renderDelayS(): number {
+    return this.model.delayS;
+  }
+
+  feed(): FeedState {
+    return this.state;
+  }
+
+  focus(focus: Focus): void {
+    this.wanted = focus;
+  }
+
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    if (this.listeners.size === 1) this.poller.start();
+    return () => {
+      this.listeners.delete(listener);
+      if (this.listeners.size === 0) this.poller.stop();
+    };
+  }
+
+  /** Apply one poll result. Public for tests; the poller calls it. */
+  onPoll(e: PollEvent): void {
+    if (e.kind === "not-modified") {
+      // Same data as before: restore its status after a failure.
+      if (this.state.status === "error")
+        this.setState({
+          status: this.serverStatus,
+          attribution: this.state.attribution,
+        });
+      return;
+    }
+    if (e.kind === "failure") {
+      const r = e.result;
+      const what =
+        r.kind === "network"
+          ? `Network error: ${r.message}`
+          : r.code === "unknown"
+            ? `Server error (HTTP ${r.status})`
+            : `${r.message} (${r.code})`;
+      this.setState({
+        ...this.state,
+        status: "error",
+        message: `${what}. Retry in ${Math.round(e.retryInS)} s.`,
+      });
+      return;
+    }
+    const body = e.body;
+    this.clock.observe(body.server_time, e.receivedS, e.sentS);
+    if (!this.fixedPollS) this.model.setNextPollS(body.next_poll_s);
+    const change = this.store.apply(body);
+    for (const id of change.removed) this.model.remove(id);
+    for (const row of change.upserted)
+      this.model.ingest(row.id, toSample(row), body.server_time);
+    this.frameT = undefined;
+    this.serverStatus = body.status;
+    this.state = {
+      status: body.status,
+      attribution: body.attribution.length
+        ? body.attribution
+        : this.state.attribution,
+    };
+    this.rebuild();
+  }
+
+  /** Where aircraft `id` is drawn at time t (client wall clock minus the draw delay). */
+  positionOf(id: string, t: number): Position {
+    const s = this.frame(t).get(id);
+    if (s)
+      return {
+        lon: s.lon,
+        lat: s.lat,
+        altitude: Math.round(s.alt * FEET_PER_M),
+        heading: s.heading,
+        speed: s.speed * KNOTS_PER_MPS,
+        opacity: s.opacity,
+      };
+    // Not drawable yet (or any more): the last reported position, hidden.
+    const row = this.store.rows.get(id);
+    return {
+      lon: row?.lon ?? 0,
+      lat: row?.lat ?? 0,
+      altitude: Math.round((row?.alt ?? 0) * FEET_PER_M),
+      heading: row?.trk ?? 0,
+      speed: row?.gs == null ? undefined : row.gs * KNOTS_PER_MPS,
+      opacity: 0,
+    };
+  }
+
+  /** The model's draw states at time t, computed once per frame. */
+  private frame(t: number): Map<string, DrawState> {
+    if (this.frameT !== undefined && Math.abs(t - this.frameT) < FRAME_REUSE_S)
+      return this.states;
+    this.frameT = t;
+    const serverNow = this.clock.serverNow(t + this.model.delayS);
+    this.states = new Map(this.model.frame(serverNow).map((s) => [s.id, s]));
+    // The model drops an aircraft once its stale fade ends.
+    let dropped = false;
+    for (const id of this.byId.keys())
+      if (!this.model.has(id)) {
+        this.store.rows.delete(id);
+        this.store.meta.delete(id);
+        dropped = true;
+      }
+    if (dropped) this.rebuild();
+    return this.states;
+  }
+
+  /** Rebuild the flight list from the store; keeps unchanged Flight objects. */
+  private rebuild(): void {
+    const next = new Map<string, LiveFlight>();
+    for (const row of this.store.rows.values()) {
+      if (!this.model.has(row.id)) continue;
+      next.set(row.id, this.flightFor(row));
+    }
+    const changed =
+      next.size !== this.byId.size ||
+      [...next].some(([id, f]) => this.byId.get(id) !== f);
+    this.byId.clear();
+    for (const [id, f] of next) this.byId.set(id, f);
+    if (changed) this.list = [...next.values()];
+    this.emit();
+  }
+
+  private flightFor(row: LiveRow): LiveFlight {
+    const callsign = row.cs?.trim() || row.id.toUpperCase();
+    const meta = flightMeta(this.store.meta.get(row.id));
+    const old = this.byId.get(row.id);
+    if (old && old.callsign === callsign && old.meta?.model === meta?.model)
+      return old;
+    return new LiveFlight(row.id, callsign, meta, this);
+  }
+
+  private setState(state: FeedState): void {
+    this.state = state;
+    this.emit();
+  }
+
+  private emit(): void {
+    for (const listener of this.listeners) listener();
+  }
+}

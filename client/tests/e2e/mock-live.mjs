@@ -1,0 +1,65 @@
+// Live mode on the in-page mock server (?source=mock-live): the contract
+// fixtures replayed with advancing time. Aircraft appear, move, and leave.
+import assert from "node:assert/strict";
+export async function mockLive(browser, url) {
+  const page = await browser.newPage({ reducedMotion: "reduce" });
+  page.setDefaultTimeout(8000);
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  try {
+    // A 2 s mock poll: snapshots change quickly, and the draw delay is 2 + 5 s.
+    await page.goto(url + "?source=mock-live&mockPoll=2");
+    await page.locator("canvas[data-engine]").waitFor();
+    // The badge shows the default delay (30 + 5 s) until the first response
+    // sets the poll interval.
+    await page.waitForFunction(
+      () =>
+        document.querySelector("#live")?.textContent.trim() === "LIVE · ~7s",
+    );
+    assert.equal(
+      await page.locator("aside").textContent(),
+      "Mock live · fixtures",
+    );
+    assert.match(
+      await page.locator("#attribution").textContent(),
+      /OpenSky Network/,
+    );
+    for (const hidden of ["#timeline", "#speed", "#play", "#airport"])
+      assert.equal(await page.locator(hidden).count(), 0, hidden);
+    // No aircraft is selected at start: the feed may still be empty.
+    assert.equal(await page.locator("h2").count(), 0);
+    assert.ok(await page.locator("#chase").isDisabled());
+
+    // The fixture aircraft arrive through the API client and the motion model.
+    await page.locator("input[placeholder]").focus();
+    const ryanair = page.locator("#results button", { hasText: "RYR12KP" });
+    await ryanair.waitFor();
+    assert.ok(
+      await page.locator("#results button", { hasText: "DLH4AB" }).count(),
+    );
+    await ryanair.click();
+    assert.equal(await page.locator("h2").textContent(), "RYR12KP");
+    // It climbs at 7.8 m/s: the drawn altitude changes as time passes.
+    const alt = await page.locator("#alt").textContent();
+    await page.waitForFunction(
+      (a) => document.querySelector("#alt")?.textContent !== a,
+      alt,
+    );
+    await page.locator("#chase").click();
+    assert.ok(
+      await page.getByRole("button", { name: "Exit chase" }).isVisible(),
+    );
+
+    // The mock removes this aircraft at its fourth snapshot (8 s): the
+    // selection and the chase clear without errors.
+    await page.locator("h2").waitFor({ state: "detached", timeout: 20000 });
+    assert.equal(
+      await page.getByRole("button", { name: "Exit chase" }).count(),
+      0,
+    );
+    assert.ok(await page.locator("#chase").isDisabled());
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+}

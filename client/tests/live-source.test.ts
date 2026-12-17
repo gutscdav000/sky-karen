@@ -1,0 +1,209 @@
+import { describe, expect, test } from "vitest";
+import { ApiClient } from "../src/api/client.ts";
+import type { LiveResponse } from "../src/api/types.ts";
+import { LiveSource } from "../src/data/live/source.ts";
+import { MOCK_CYCLE, mockLiveFetch, presentAt } from "../src/data/live/mock.ts";
+import fullJson from "../../contracts/fixtures/v1/live-full.json";
+import deltaJson from "../../contracts/fixtures/v1/live-delta.json";
+import staleJson from "../../contracts/fixtures/v1/live-stale.json";
+
+const full = fullJson as LiveResponse;
+const delta = deltaJson as LiveResponse;
+const stale = staleJson as LiveResponse;
+const never = new ApiClient("/api/v1", () =>
+  Promise.reject(new Error("unused")),
+);
+
+function source(motion = {}, fixedPollS = false) {
+  return new LiveSource({ label: "test", client: never, motion, fixedPollS });
+}
+
+function data(s: LiveSource, body: LiveResponse) {
+  s.onPoll({
+    kind: "data",
+    body,
+    sentS: body.server_time,
+    receivedS: body.server_time,
+  });
+}
+
+describe("LiveSource", () => {
+  test("cannot seek or speed up; starts empty and connecting with the OpenSky credit", () => {
+    const s = source();
+    expect(s.capabilities).toEqual({ seek: false, speed: false });
+    expect(s.flights()).toEqual([]);
+    expect(s.feed()).toEqual({
+      status: "connecting",
+      attribution: ["OpenSky Network"],
+    });
+  });
+
+  test("renderDelayS is next_poll_s + margin, follows the server, and honours URL overrides", () => {
+    const s = source();
+    expect(s.renderDelayS()).toBe(35);
+    data(s, { ...full, next_poll_s: 60 });
+    expect(s.renderDelayS()).toBe(65);
+    const fixed = source({ nextPollS: 30, marginS: 10 }, true);
+    data(fixed, { ...full, next_poll_s: 60 });
+    expect(fixed.renderDelayS()).toBe(40);
+    const delayed = source({ delayS: 70 });
+    data(delayed, full);
+    expect(delayed.renderDelayS()).toBe(70);
+  });
+
+  test("rows become flights whose position comes from the motion model", () => {
+    const s = source();
+    data(s, full);
+    const flights = s.flights();
+    expect(flights.map((f) => f.icao24)).toEqual([
+      "3c6444",
+      "4ca1b2",
+      "a1b2c3",
+    ]);
+    const [dlh, , ground] = flights;
+    expect(dlh.callsign).toBe("DLH4AB");
+    expect(dlh.meta).toEqual({ model: "A320" });
+    expect(dlh.route).toBeNull();
+    expect(dlh.plan).toBeUndefined();
+    expect(ground.callsign).toBe("A1B2C3");
+    // Draw time: the sample's own time; the aircraft is exactly at its report.
+    const t = 1797432593 - s.renderDelayS() + s.renderDelayS();
+    const at = dlh.position(t);
+    expect(at.lat).toBeCloseTo(50.03412, 4);
+    expect(at.lon).toBeCloseTo(8.56021, 4);
+    expect(at.altitude).toBe(Math.round(10668 / 0.3048));
+    // It moves west (track 271°) as time goes on.
+    const later = dlh.position(t + 10);
+    expect(later.lon).toBeLessThan(at.lon);
+    expect(later.speed).toBeCloseTo((231.5 * 3600) / 1852, 0);
+  });
+
+  test("a delta keeps flight objects, removes rm, and adds new aircraft", () => {
+    const s = source();
+    data(s, full);
+    const before = s.flights();
+    data(s, delta);
+    const after = s.flights();
+    expect(after.map((f) => f.icao24).sort()).toEqual([
+      "3c6444",
+      "3c66b1",
+      "a1b2c3",
+    ]);
+    expect(after.find((f) => f.icao24 === "3c6444")).toBe(before[0]);
+    expect(after.find((f) => f.icao24 === "3c66b1")?.meta).toEqual({
+      model: "A21N",
+    });
+  });
+
+  test("status and failures reach feed(); listeners hear each change", () => {
+    const s = source();
+    let calls = 0;
+    const stop = s.subscribe(() => calls++);
+    data(s, full);
+    data(s, stale);
+    expect(s.feed().status).toBe("stale");
+    s.onPoll({
+      kind: "failure",
+      result: { kind: "network", message: "offline" },
+      retryInS: 4,
+    });
+    expect(s.feed()).toMatchObject({
+      status: "error",
+      attribution: ["OpenSky Network"],
+    });
+    expect(s.feed().message).toMatch(/offline.*4 s/);
+    // A 304 after the failure restores the last server status.
+    s.onPoll({ kind: "not-modified" });
+    expect(s.feed()).toEqual({
+      status: "stale",
+      attribution: ["OpenSky Network"],
+    });
+    expect(calls).toBe(4);
+    stop();
+  });
+
+  test("a stale aircraft fades and then leaves the list", () => {
+    const s = source();
+    data(s, full);
+    data(s, stale);
+    const dlh = s.flights().find((f) => f.icao24 === "3c6444")!;
+    // Stale row t = 1797432773; it fades from age 60 s and is dropped at 120 s.
+    const t0 = 1797432773;
+    dlh.position(t0 + 20); // first drawn frame: the fade-in starts here
+    expect(dlh.position(t0 + 30).opacity).toBe(1);
+    const fading = dlh.position(t0 + 90).opacity!;
+    expect(fading).toBeGreaterThan(0);
+    expect(fading).toBeLessThan(1);
+    // Held in place: no dead reckoning.
+    expect(dlh.position(t0 + 90).lon).toBeCloseTo(7.97813, 3);
+    dlh.position(t0 + 130);
+    expect(s.flights().some((f) => f.icao24 === "3c6444")).toBe(false);
+  });
+});
+
+describe("mock-live", () => {
+  test("serves the fixtures in a loop: full, then deltas with rm and meta, 304 within an epoch", async () => {
+    let now = 1_800_000_000;
+    const client = new ApiClient(
+      "/api/v1",
+      mockLiveFetch({ pollS: 10, now: () => now }),
+    );
+    const first = await client.live();
+    expect(first.kind).toBe("data");
+    if (first.kind !== "data") return;
+    expect(first.body).toMatchObject({
+      full: true,
+      epoch: full.epoch,
+      status: "ok",
+      rm: [],
+    });
+    expect(first.body.upd.id).toEqual(presentAt(0));
+    expect(first.body.upd.t[0]).toBe(now - 15);
+    expect(
+      await client.live({ since: first.body.epoch, etag: first.etag! }),
+    ).toEqual({ kind: "not-modified" });
+
+    now += 20;
+    const second = await client.live({ since: first.body.epoch });
+    if (second.kind !== "data") throw new Error(second.kind);
+    expect(second.body.full).toBe(false);
+    expect(second.body.epoch).toBe(full.epoch + 2);
+    expect(Object.keys(second.body.meta)).toEqual(["3c66b1"]);
+    // Aircraft fly on: 20 s at 231.5 m/s westwards.
+    expect(second.body.upd.lon[0]).toBeLessThan(first.body.upd.lon[0]);
+
+    now += 20;
+    const third = await client.live({ since: second.body.epoch });
+    if (third.kind !== "data") throw new Error(third.kind);
+    expect(third.body.rm).toEqual(["4ca1b2"]);
+    expect(MOCK_CYCLE).toBeGreaterThan(4);
+
+    expect(await client.live({ t: 1 } as never)).toMatchObject({
+      kind: "data",
+    }); // unknown keys are not sent
+    const bad = await mockLiveFetch()("/api/v1/live?time=1");
+    expect(bad.status).toBe(400);
+  });
+
+  test("a LiveSource on the mock shows moving aircraft", async () => {
+    let now = 1_800_000_000;
+    const s = new LiveSource({
+      label: "mock",
+      client: new ApiClient("/api/v1", mockLiveFetch({ now: () => now })),
+      timer: { set: () => 0, clear: () => {} },
+      now: () => now,
+    });
+    const stop = s.subscribe(() => {});
+    await new Promise((r) => setTimeout(r, 0));
+    expect(s.flights().length).toBe(presentAt(0).length);
+    const dlh = s.flights()[0];
+    const t = now - s.renderDelayS();
+    dlh.position(t - 2); // first drawn frame: the fade-in starts here
+    const a = dlh.position(t);
+    now += 5;
+    const b = dlh.position(t + 5);
+    expect(a.opacity).toBeGreaterThan(0);
+    expect(b.lon).not.toBe(a.lon);
+    stop();
+  });
+});

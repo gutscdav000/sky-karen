@@ -43,16 +43,17 @@
           bounds,
           container,
           (value) => (status = value),
+          () => app.flights,
         );
         app.scene = scene;
         scene.resize();
-        scene.reset(app.chasing, app.selected);
+        scene.reset(app.chasing, app.selected, app.now);
         const params = new URLSearchParams(location.search);
-        const endpoint = params.get("region");
-        if (
-          endpoint &&
-          [app.selected.from, app.selected.to].includes(endpoint)
-        ) {
+        const route = app.selected?.route;
+        const endpoint = [route?.from, route?.to].find(
+          (port) => port && port.code === params.get("region"),
+        );
+        if (endpoint) {
           const style = params.get("style");
           if (
             style === "altitude" ||
@@ -60,9 +61,7 @@
             style === "blue-hour"
           )
             app.style = style;
-          scene.orbit.region(
-            app.selected.path(endpoint === app.selected.from ? 0 : 1),
-          );
+          scene.orbit.region(endpoint.point);
         }
         const detach = gestures(host, scene, (f) => app.select(f, app.local));
         const observer = new ResizeObserver(() => scene.resize());
@@ -76,6 +75,7 @@
             app.tick((now - last) / 1000),
             app.selected,
           );
+          app.syncFocus();
           app.local = !app.chasing && scene.orbit.local;
           last = now;
           if (!app.chasing) app.tilt = Math.round(angle);

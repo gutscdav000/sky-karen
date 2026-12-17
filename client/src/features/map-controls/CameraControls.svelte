@@ -20,7 +20,7 @@
   </button>
   <button
     title="Reset camera"
-    onclick={() => app.scene?.reset(app.chasing, app.selected)}
+    onclick={() => app.scene?.reset(app.chasing, app.selected, app.now)}
   >
     <LocateFixed size={18} />
   </button>
@@ -59,10 +59,19 @@
     style:--p={app.tilt / 0.7 + "%"}
     oninput={(e) => tilt(e.currentTarget.valueAsNumber)}
   /><output for="tilt">{app.tilt}°</output>
-  <button id="frame-route" title="Frame route" onclick={() => app.frameRoute()}>
+  <button
+    id="frame-route"
+    title="Frame route"
+    disabled={!app.selected}
+    onclick={() => app.frameRoute()}
+  >
     <Scan size={18} />Frame route
   </button>
-  <button id="chase" onclick={() => app.chase(!app.chasing)}>
+  <button
+    id="chase"
+    disabled={!app.selected && !app.chasing}
+    onclick={() => app.chase(!app.chasing)}
+  >
     {#if app.chasing}<X size={18} />Exit chase{:else}<Plane
         size={18}
       />Chase{/if}

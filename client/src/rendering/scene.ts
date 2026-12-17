@@ -1,7 +1,18 @@
 import type { createLocal, Status } from "./basemap/local.ts";
 import * as T from "three";
-import { altitude, flights, progress, type Flight } from "../data.ts";
-import { earthPoint, flightPoint, OrbitCamera } from "./camera/orbit.ts";
+import {
+  flightTrack,
+  samplePlan,
+  type AirPoint,
+  type Flight,
+} from "../data.ts";
+import { airPoint, headingVector, OrbitCamera } from "./camera/orbit.ts";
+import {
+  boxAround,
+  CHASE_BOX_HALF_DEG,
+  visibleHalfAngle,
+} from "./camera/view-box.ts";
+import type { BBox } from "../domain/source.ts";
 import {
   disposeSurfaces,
   annotate,
@@ -24,6 +35,7 @@ export function createScene(
   getBounds: () => Bounds | undefined,
   container: HTMLDivElement,
   report: (status: Status) => void,
+  flights: () => readonly Flight[],
 ) {
   const orbit = new OrbitCamera();
   let local: ReturnType<typeof createLocal> | undefined;
@@ -111,19 +123,26 @@ export function createScene(
     ),
   );
   const texture = new T.CanvasTexture(glyph);
-  const markers = flights.map(() => {
-    const dot = new T.Sprite(
-      new T.SpriteMaterial({
-        map: texture,
-        sizeAttenuation: false,
-        transparent: true,
-        depthWrite: false,
-      }),
-    );
-    dot.scale.setScalar(0.014);
-    scene.add(dot);
-    return dot;
-  });
+  const markers: T.Sprite[] = [];
+  let markerColor = 0xffffff;
+  // The flights that the markers showed in the last frame, in marker order.
+  let shown: readonly Flight[] = [];
+  function syncMarkers(count: number) {
+    while (markers.length < count) {
+      const dot = new T.Sprite(
+        new T.SpriteMaterial({
+          map: texture,
+          sizeAttenuation: false,
+          transparent: true,
+          depthWrite: false,
+        }),
+      );
+      dot.scale.setScalar(0.014);
+      dot.material.color.set(markerColor);
+      scene.add(dot);
+      markers.push(dot);
+    }
+  }
   const route = new T.Group();
   scene.add(route);
   let current: Flight | undefined,
@@ -144,7 +163,8 @@ export function createScene(
     routePaint.color.set(palette.route);
     ribPaint.color.set(palette.ribs);
     chasePaint.color.set(palette.route);
-    for (const m of markers) m.material.color.set(palette.marker);
+    markerColor = palette.marker;
+    for (const m of markers) m.material.color.set(markerColor);
     trim.color.set(palette.trim);
     sun.color.set(palette.sun);
     earth.material = night;
@@ -172,7 +192,7 @@ export function createScene(
       sun: 0xffe6bc,
     },
   };
-  function reset(close: boolean, f: Flight) {
+  function reset(close: boolean, f: Flight | undefined, t: number) {
     const returning = chase && !close;
     chase = close;
     overlay.hidden = chase;
@@ -183,7 +203,10 @@ export function createScene(
 
     current = undefined;
     layoutCamera();
-    if (!close && !returning) orbit.overview(f);
+    if (!close && !returning)
+      orbit.overview(
+        f ? flightTrack(f, t) : [{ lon: 0, lat: 30, altitude: 0 }],
+      );
   }
   function resize() {
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -223,13 +246,16 @@ export function createScene(
     if (!chase) return orbit.zoom(factor, x, y);
     zoomScale = T.MathUtils.clamp(zoomScale / factor, 0.45, 8);
   }
-  function location(f: Flight, p: number) {
-    return flightPoint(f, p, chase ? 1 : 60);
+  function location(point: AirPoint) {
+    return airPoint(point, chase ? 1 : 60);
   }
-  function rebuild(f: Flight) {
+  function rebuild(f: Flight | undefined) {
     for (const m of route.children) (m as T.Mesh).geometry.dispose();
     route.clear();
-    const points = Array.from({ length: 201 }, (_, i) => location(f, i / 200));
+    current = f;
+    // Draw a route only when the source knows the whole trajectory.
+    if (!f?.plan) return;
+    const points = samplePlan(f.plan, 200).map(location);
     if (chase) {
       const geometry = new T.BufferGeometry().setFromPoints(points);
       geometry.setAttribute(
@@ -254,7 +280,6 @@ export function createScene(
     route.add(
       new T.LineSegments(new T.BufferGeometry().setFromPoints(ribs), ribPaint),
     );
-    current = f;
   }
   const routePaint = new T.MeshBasicMaterial({ color: 0x45faff }),
     chasePaint = new T.LineBasicMaterial({ color: 0x45faff }),
@@ -313,9 +338,27 @@ export function createScene(
       [earth, ...markers.filter((m) => m.visible)],
       false,
     )[0]?.object;
-    return flights[markers.findIndex((m) => m === obj && m.visible)];
+    return shown[markers.findIndex((m) => m === obj && m.visible)];
   }
-  function render(t: number, f: Flight) {
+  /** The area in view for a live feed's bbox, or null for the whole world. */
+  function viewBox(f: Flight | undefined, t: number): BBox | null {
+    if (chase && f) {
+      const p = f.position(t);
+      return boxAround(p.lon, p.lat, CHASE_BOX_HALF_DEG);
+    }
+    const { lon, lat, range, tilt } = orbit.pose;
+    const half = Math.atan(
+      Math.tan(T.MathUtils.degToRad(camera.fov / 2)) *
+        Math.hypot(1, camera.aspect),
+    );
+    return boxAround(
+      T.MathUtils.radToDeg(lon),
+      T.MathUtils.radToDeg(lat),
+      T.MathUtils.radToDeg(visibleHalfAngle(range, Math.min(1.5, half + tilt))),
+    );
+  }
+  function render(t: number, f: Flight | undefined) {
+    const list = flights();
     const tilt = chase
       ? 0
       : orbit.apply(camera, performance.now(), !local?.loaded);
@@ -328,21 +371,34 @@ export function createScene(
     renderer.domElement.style.display = mapVisible ? "none" : "block";
     if (mapVisible && local) {
       container.dataset.mode = "map";
-      local.draw(context, t, f, style, glyph);
+      local.draw(context, t, f, list, style, glyph);
       return tilt;
     }
     pixelScale.value =
       (3 * Math.tan(T.MathUtils.degToRad(camera.fov / 2))) / innerHeight;
     if (current !== f) rebuild(f);
-    const p = progress(f, t),
-      point = f.path(p),
-      pos = location(f, p),
+    model.visible = !!f;
+    if (!f) {
+      sun.position
+        .copy(camera.position)
+        .normalize()
+        .addScaledVector(camera.up, 0.7);
+      container.dataset.mode = "hidden";
+      earth.visible = atmosphere.visible = true;
+      drawMarkers(list, undefined, t);
+      routeProgress.value = 1;
+      if (style !== "orbit") earth.material = globeMaterial(style) ?? night;
+      regionalSurface(orbit.regionBlend);
+      annotate(context, camera, style, undefined, list, t, orbit.regionBlend);
+      renderer.render(scene, camera);
+      return tilt;
+    }
+    const now = f.position(t),
+      point: [number, number] = [now.lon, now.lat],
+      pos = location(now),
       up = pos.clone().normalize();
     // Use the same horizontal heading for the aircraft and the follow camera.
-    const front = earthPoint(f.path(Math.min(1, p + 0.0001))).sub(
-      earthPoint(f.path(Math.max(0, p - 0.0001))),
-    );
-    front.addScaledVector(up, -front.dot(up)).normalize();
+    const front = headingVector(now.lon, now.heading, up);
     const side = up.clone().cross(front).normalize();
     model.quaternion.setFromRotationMatrix(
       new T.Matrix4().makeBasis(side, up, side.clone().cross(up)),
@@ -354,7 +410,7 @@ export function createScene(
       // In globe units, the baseline is about 1 km at the runway.
       const baseline = 0.00016 + 1.35 * (pos.length() - 1);
       const distance = baseline * zoomScale;
-      const height = altitude(f, p);
+      const height = now.altitude;
       // Keep the globe near the poles, outside the chase basemap's coverage.
       const canUseBasemap = Math.abs(point[1]) < 80;
       const nearGround = height <= 5000 && canUseBasemap;
@@ -426,15 +482,46 @@ export function createScene(
     }
     container.dataset.mode = chaseGround ? "chase" : "hidden";
     earth.visible = atmosphere.visible = !chaseGround;
-    route.children[1].visible = !chase || style === "altitude";
+    const ribs = route.children[1];
+    if (ribs) ribs.visible = !chase || style === "altitude";
+    drawMarkers(list, f, t);
+    routeProgress.value =
+      style === "blue-hour" && f.plan ? f.plan.progress(t) : 1;
+    if (style !== "orbit") earth.material = globeMaterial(style) ?? night;
+    regionalSurface(chase ? 0 : orbit.regionBlend);
+    if (!chase) annotate(context, camera, style, f, list, t, orbit.regionBlend);
+    renderer.render(scene, camera);
+    return tilt;
+  }
+  function drawMarkers(
+    list: readonly Flight[],
+    f: Flight | undefined,
+    t: number,
+  ) {
     camera.updateMatrixWorld();
+    syncMarkers(list.length);
+    shown = list;
     markers.forEach((m, i) => {
-      const other = flights[i],
-        phase = progress(other, t);
-      m.visible = !chase && other !== f;
+      const other = list[i];
+      m.visible = !chase && !!other && other !== f;
       if (!m.visible) return;
-      m.position.copy(location(other, phase));
-      const direction = location(other, phase + 0.0001)
+      const there = other.position(t);
+      // Live aircraft fade in when they appear and out when their data is stale.
+      m.material.opacity = there.opacity ?? 1;
+      m.visible = m.material.opacity > 0;
+      if (!m.visible) return;
+      m.position.copy(location(there));
+      const ahead = m.position
+        .clone()
+        .addScaledVector(
+          headingVector(
+            there.lon,
+            there.heading,
+            m.position.clone().normalize(),
+          ),
+          0.0001,
+        );
+      const direction = ahead
         .project(camera)
         .sub(m.position.clone().project(camera));
       m.material.rotation = Math.atan2(
@@ -442,12 +529,6 @@ export function createScene(
         direction.y,
       );
     });
-    routeProgress.value = style === "blue-hour" ? p : 1;
-    if (style !== "orbit") earth.material = globeMaterial(style) ?? night;
-    regionalSurface(chase ? 0 : orbit.regionBlend);
-    if (!chase) annotate(context, camera, style, f, t, orbit.regionBlend);
-    renderer.render(scene, camera);
-    return tilt;
   }
 
   function dispose() {
@@ -481,6 +562,7 @@ export function createScene(
     reset,
     hit,
     render,
+    viewBox,
     dispose,
   };
 }
