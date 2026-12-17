@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "lab": "vite --open /lab/",
     "build": "npm run check && vite build",
     "preview": "vite preview",
     "test": "vitest run",
