@@ -1,5 +1,5 @@
 import { MathUtils, PerspectiveCamera, Ray, Sphere, Vector3 } from "three";
-import { altitude, type Flight, type Point } from "../../domain/flight.ts";
+import type { AirPoint, Point } from "../../domain/flight.ts";
 
 const rad = Math.PI / 180;
 const globe = new Sphere(new Vector3(), 1);
@@ -14,9 +14,22 @@ export function earthPoint([a, b]: Point) {
     -Math.cos(y) * Math.sin(x),
   );
 }
-export function flightPoint(f: Flight, p: number, heightScale: number) {
-  return earthPoint(f.path(p)).multiplyScalar(
-    1 + (altitude(f, p) * heightScale) / 20902260,
+/** The horizontal unit vector of a heading in degrees clockwise from north. */
+export function headingVector(lon: number, heading: number, up: Vector3) {
+  const east = new Vector3(-Math.sin(lon * rad), 0, -Math.cos(lon * rad));
+  const north = up.clone().cross(east);
+  return north
+    .multiplyScalar(Math.cos(heading * rad))
+    .addScaledVector(east, Math.sin(heading * rad))
+    .normalize();
+}
+/** A point in the air, with its altitude in feet scaled by heightScale. */
+export function airPoint(
+  { lon, lat, altitude }: AirPoint,
+  heightScale: number,
+) {
+  return earthPoint([lon, lat]).multiplyScalar(
+    1 + (altitude * heightScale) / 20902260,
   );
 }
 type Pose = { lon: number; lat: number; range: number; tilt: number };
@@ -33,7 +46,7 @@ export class OrbitCamera {
   private focal = 0;
   private halfWidth = 0;
   private halfHeight = 0;
-  private framed?: Flight;
+  private framed?: readonly AirPoint[];
   private wholeGlobe = false;
   resize(
     camera: PerspectiveCamera,
@@ -61,8 +74,9 @@ export class OrbitCamera {
       this.pose.tilt = tilt;
     }
   }
-  overview(f: Flight) {
-    this.frame(f, false);
+  /** Show the whole globe, centered on a track. */
+  overview(track: readonly AirPoint[]) {
+    this.frame(track, false);
     this.wholeGlobe = true;
     // Fit the globe's visible disc, leaving room for the atmosphere.
     const radius = Math.min(this.halfWidth, this.halfHeight) * 1.06;
@@ -71,8 +85,9 @@ export class OrbitCamera {
       Math.hypot(1, this.focal / radius) - 1,
     );
   }
-  frame(f: Flight, animate: boolean, now = performance.now()) {
-    const [lon, lat] = f.path(0.5);
+  /** Fit a track (see flightTrack) on screen, centered on its middle point. */
+  frame(track: readonly AirPoint[], animate: boolean, now = performance.now()) {
+    const { lon, lat } = track[(track.length - 1) >> 1];
     const to = {
       lon: lon * rad,
       lat: clampLat(lat * rad),
@@ -82,8 +97,8 @@ export class OrbitCamera {
     };
     const { up, east, north } = basis(to);
     // Bound the elevated path and its ground track in the perspective frustum.
-    for (let i = 0; i <= 200; i++) {
-      const v = flightPoint(f, i / 200, 60);
+    for (const point of track) {
+      const v = airPoint(point, 60);
       const depth = v.dot(up);
       to.range = Math.max(
         to.range,
@@ -97,7 +112,7 @@ export class OrbitCamera {
         v.length() / Math.max(0.001, depth) - 0.96,
       );
     }
-    this.framed = f;
+    this.framed = track;
     this.wholeGlobe = false;
     this.transition = animate
       ? { from: { ...this.pose }, to, start: now }

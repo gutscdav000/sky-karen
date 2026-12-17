@@ -24,9 +24,13 @@ The app opens directly on the Fusion globe. Existing `#/fusion` links still work
 
 Use the timeline to scrub a UTC day. The speed button cycles through 1×, 10×, 60×, and 600×. All aircraft follow repeating simulated routes. The globe exaggerates altitude by 60× and Chase by 12×. The details panel reports simulated feet. FL350 means 35,000 feet.
 
+## Live mode (dev stub)
+
+Open the app with `?source=stub-live` to test the live-mode UI without a server. This dev-only source serves three fixed, fictional aircraft. Live mode has no day slider, speed button, pause, or restart. A **LIVE · ~35s** badge shows how far the view runs behind real time. The delay is the poll interval plus a margin (30 s + 5 s by default).
+
 ## Verification
 
-- `npm test` checks route endpoints, time wrapping, and altitude.
+- `npm test` checks route endpoints, time wrapping, altitude, and playback modes.
 - `npm run build` checks TypeScript and writes the production app to `dist/`.
 - `npm run test:browser` builds the app and runs Playwright against a temporary local preview. This requires Google Chrome.
 

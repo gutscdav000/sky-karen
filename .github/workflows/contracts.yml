@@ -1,0 +1,26 @@
+name: Contracts
+on:
+  pull_request:
+    paths: ['contracts/**', '.github/workflows/contracts.yml']
+  push:
+    branches: [main]
+    paths: ['contracts/**', '.github/workflows/contracts.yml']
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: contracts
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: contracts/package-lock.json
+      - run: npm ci
+      # Lint the spec, validate every fixture, run the validator's own tests.
+      - run: npm run check

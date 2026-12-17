@@ -1,0 +1,13 @@
+{
+  "icao24": "3c6444",
+  "reg": "D-AIUA",
+  "type_code": "A320",
+  "type_name": "Airbus A320-214",
+  "operator": "Lufthansa",
+  "callsign": "DLH4AB",
+  "route": {
+    "from": { "icao": "EDDF", "iata": "FRA", "name": "Frankfurt am Main Airport", "lat": 50.03333, "lon": 8.57056 },
+    "to": { "icao": "LEMD", "iata": "MAD", "name": "Adolfo Suárez Madrid–Barajas Airport", "lat": 40.47193, "lon": -3.56264 }
+  },
+  "sources": ["OpenSky Network", "ADSB.lol"]
+}
