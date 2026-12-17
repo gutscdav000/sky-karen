@@ -20,7 +20,11 @@ use http_body_util::BodyExt;
 use serde_json::{Map, Value, json};
 use tower::ServiceExt;
 
-use sky_karen::api::{self, ApiError, AppState, BuildInfo, NotStarted};
+use sky_karen::api::{
+    self, ApiError, AppState, BuildInfo, LiveFlight, LiveLookup, NotStarted, live_meta,
+};
+use sky_karen::domain::{Callsign, Icao24, Latitude, Longitude, Position};
+use sky_karen::enrichment::{AircraftDb, AirportDb, RouteDbBuilder, RoutePlausibility, StaticData};
 
 fn contracts_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../contracts")
@@ -111,7 +115,91 @@ fn top_and_nested_keys(value: &Value) -> Vec<String> {
 }
 
 fn app() -> axum::Router {
-    api::router(AppState::new(Arc::new(NotStarted), BuildInfo::from_crate()))
+    api::router(
+        AppState::new(Arc::new(NotStarted), BuildInfo::from_crate()).with_aircraft(
+            Arc::new(static_data()),
+            Arc::new(FakeLive),
+            RoutePlausibility::default(),
+        ),
+    )
+}
+
+/// A tiny in-memory copy of the static sources, holding the aircraft and
+/// airports of the contract fixtures `aircraft.json` and
+/// `aircraft-no-route.json`.
+fn static_data() -> StaticData {
+    let aircraft = AircraftDb::parse(
+        "3C6444;D-AIUA;A320;00;Airbus A320-214;;Lufthansa;\n\
+         A1B2C3;N123AB;;;;;;\n"
+            .as_bytes(),
+    )
+    .unwrap();
+    let mut routes = RouteDbBuilder::default();
+    routes
+        .add(
+            "Callsign,Code,Number,AirlineCode,AirportCodes\n\
+             DLH4AB,DLH,4,DLH,EDDF-LEMD\n"
+                .as_bytes(),
+            Path::new("routes.csv"),
+        )
+        .unwrap();
+    let mut airports = AirportDb::default();
+    airports
+        .add(
+            "Code,Name,ICAO,IATA,Location,CountryISO2,Latitude,Longitude,AltitudeFeet\n\
+             EDDF,Frankfurt am Main Airport,EDDF,FRA,Frankfurt,DE,50.033333,8.570556,364\n\
+             LEMD,Adolfo Suárez Madrid–Barajas Airport,LEMD,MAD,Madrid,ES,40.471926,-3.56264,1998\n"
+                .as_bytes(),
+            Path::new("airports.csv"),
+        )
+        .unwrap();
+    StaticData {
+        aircraft,
+        routes: routes.build(),
+        airports,
+    }
+}
+
+fn position(lat: f64, lon: f64) -> Position {
+    Position {
+        latitude: Latitude::from_degrees(lat).unwrap(),
+        longitude: Longitude::from_degrees(lon).unwrap(),
+    }
+}
+
+/// Stands in for the live store: `3c6444` flies `DLH4AB` over France, and
+/// `abcdef` is live but unknown to the aircraft database.
+struct FakeLive;
+
+impl LiveLookup for FakeLive {
+    fn current(&self, icao24: Icao24) -> Option<LiveFlight> {
+        match icao24.to_string().as_str() {
+            "3c6444" => Some(LiveFlight {
+                callsign: Callsign::new("DLH4AB  "),
+                position: Some(position(46.0, 3.0)),
+            }),
+            "abcdef" => Some(LiveFlight {
+                callsign: None,
+                position: None,
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// `body` without `sources`, which names this server's real sources rather
+/// than the fixture's examples.
+fn without_sources(body: &Value) -> Value {
+    let mut body = body.clone();
+    body.as_object_mut().unwrap().remove("sources");
+    body
+}
+
+fn sorted_keys(value: &Value) -> Vec<String> {
+    let mut keys = Vec::new();
+    key_paths(value, "", &mut keys);
+    keys.sort();
+    keys
 }
 
 struct Reply {
@@ -151,6 +239,12 @@ fn the_validator_accepts_the_fixtures_and_rejects_a_broken_one() {
     let Some(contract) = contract() else { return };
     let status = fixture("status.json");
     assert_valid(&contract, "StatusResponse", &status);
+    assert_valid(&contract, "AircraftResponse", &fixture("aircraft.json"));
+    assert_valid(
+        &contract,
+        "AircraftResponse",
+        &fixture("aircraft-no-route.json"),
+    );
     assert_valid(&contract, "Error", &fixture("error-not_found.json"));
     assert_valid(&contract, "Error", &fixture("error-bad_request.json"));
     for name in [
@@ -328,4 +422,135 @@ async fn serve_answers_on_a_socket_and_stops_on_shutdown() {
         tokio::net::TcpStream::connect(addr).await.is_err(),
         "the port is closed after shutdown"
     );
+}
+
+#[tokio::test]
+async fn aircraft_with_a_route_matches_the_fixture() {
+    let reply = get("/api/v1/aircraft/3c6444").await;
+
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(reply.header(header::CACHE_CONTROL), Some("max-age=600"));
+    assert_eq!(reply.header(header::CONTENT_TYPE), Some("application/json"));
+    let body = reply.json();
+    assert_eq!(
+        body["sources"],
+        json!([
+            "OpenSky Network",
+            "tar1090-db",
+            "vradarserver standing-data"
+        ])
+    );
+
+    // The fixtures live next to the contract, so they skip with it.
+    let Some(contract) = contract() else { return };
+    let expected = fixture("aircraft.json");
+    assert_eq!(without_sources(&body), without_sources(&expected));
+    assert_eq!(sorted_keys(&body), sorted_keys(&expected));
+    assert_valid(&contract, "AircraftResponse", &body);
+}
+
+#[tokio::test]
+async fn aircraft_without_a_route_matches_the_fixture() {
+    let reply = get("/api/v1/aircraft/a1b2c3").await;
+
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(reply.header(header::CACHE_CONTROL), Some("max-age=600"));
+    let body = reply.json();
+    assert_eq!(body["sources"], json!(["tar1090-db"]));
+
+    // The fixtures live next to the contract, so they skip with it.
+    let Some(contract) = contract() else { return };
+    let expected = fixture("aircraft-no-route.json");
+    assert_eq!(without_sources(&body), without_sources(&expected));
+    assert_eq!(sorted_keys(&body), sorted_keys(&expected));
+    assert_valid(&contract, "AircraftResponse", &body);
+}
+
+#[tokio::test]
+async fn a_live_aircraft_unknown_to_the_database_is_found() {
+    let reply = get("/api/v1/aircraft/abcdef").await;
+
+    assert_eq!(reply.status, StatusCode::OK);
+    let body = reply.json();
+    assert_eq!(body["reg"], Value::Null);
+    assert_eq!(body["route"], Value::Null);
+    assert_eq!(body["sources"], json!(["OpenSky Network"]));
+    if let Some(contract) = contract() {
+        assert_valid(&contract, "AircraftResponse", &body);
+    }
+}
+
+#[tokio::test]
+async fn an_unknown_aircraft_is_404() {
+    let reply = get("/api/v1/aircraft/ffffff").await;
+
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
+    assert_eq!(reply.header(header::CACHE_CONTROL), None);
+    let body = reply.json();
+    assert_eq!(body["error"]["code"], "not_found");
+    if let Some(contract) = contract() {
+        assert_valid(&contract, "Error", &body);
+    }
+}
+
+#[tokio::test]
+async fn a_malformed_icao24_is_400() {
+    for path in [
+        "/api/v1/aircraft/3C6444",
+        "/api/v1/aircraft/3c644",
+        "/api/v1/aircraft/3c64444",
+        "/api/v1/aircraft/zzzzzz",
+        "/api/v1/aircraft/3c%206444",
+    ] {
+        let reply = get(path).await;
+
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{path}");
+        let body = reply.json();
+        assert_eq!(body["error"]["code"], "bad_request", "{path}");
+        if let Some(contract) = contract() {
+            assert_valid(&contract, "Error", &body);
+        }
+    }
+}
+
+#[tokio::test]
+async fn aircraft_is_404_without_static_data() {
+    let app = api::router(AppState::new(Arc::new(NotStarted), BuildInfo::from_crate()));
+    let response = app
+        .oneshot(
+            Request::get("/api/v1/aircraft/3c6444")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
+#[test]
+fn live_meta_matches_the_contract() {
+    let data = static_data();
+    let check = RoutePlausibility::default();
+    let icao = |hex: &str| hex.parse::<Icao24>().unwrap();
+    let with_route = live_meta(
+        &data,
+        icao("3c6444"),
+        Some("DLH4AB"),
+        Some(position(46.0, 3.0)),
+        &check,
+    );
+    let with_route = serde_json::to_value(with_route).unwrap();
+    assert_eq!(
+        with_route,
+        json!({"type": "A320", "from": "EDDF", "to": "LEMD"})
+    );
+    let empty = serde_json::to_value(live_meta(&data, icao("a1b2c3"), None, None, &check)).unwrap();
+    assert_eq!(empty, json!({"type": null, "from": null, "to": null}));
+
+    let Some(contract) = contract() else { return };
+    assert_valid(&contract, "LiveMeta", &with_route);
+    assert_valid(&contract, "LiveMeta", &empty);
+    let live = fixture("live-full.json");
+    let fixture_meta = live["meta"].as_object().unwrap().values().next().unwrap();
+    assert_eq!(sorted_keys(&with_route), sorted_keys(fixture_meta));
 }

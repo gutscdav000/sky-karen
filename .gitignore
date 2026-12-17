@@ -29,6 +29,8 @@ dist/
 
 # Local captures and downloaded archives
 /data/
+# Static enrichment files from `just enrichment-data`
+/server/data/
 
 # Operating system files
 .DS_Store

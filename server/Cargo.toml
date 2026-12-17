@@ -8,6 +8,8 @@ description = "Real-time and historical flight tracking"
 
 [dependencies]
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio", "query", "tracing"] }
+csv = "1"
+flate2 = "1.1.11"
 jiff = "1.1.1"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "form", "query", "gzip"] }
 secrecy = { version = "0.10.3", features = ["serde"] }
@@ -21,7 +23,6 @@ tracing-subscriber = { version = "0.3.24", features = ["env-filter", "json"] }
 url = "2.5.9"
 
 [dev-dependencies]
-flate2 = "1.1.11"
 http-body-util = "0.1.5"
 jsonschema = { version = "0.66.1", default-features = false }
 proptest = "1.12.0"
