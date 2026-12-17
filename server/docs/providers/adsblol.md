@@ -2,7 +2,9 @@
 
 ADSB.lol is the history provider for sky-karen. OpenSky supplies live
 positions; ADSB.lol supplies stored traces (about one day back through the
-API) and, later, older days from its daily archive.
+API) and, later, older days from its daily archive. Its free routeset
+endpoint also refines the route of the one aircraft that `/api/v1/aircraft`
+shows.
 
 ## Official documentation
 
@@ -57,6 +59,19 @@ notice.
 | Callsign location | There is no top-level callsign. It appears in the per-point "extras" object (index 8), which was present on about 25% of points. | Implied by the format. |
 | Point length | Every observed point had 14 elements. Older files may have 8. | Consistent. |
 
+### Routeset (`POST /api/0/routeset`)
+
+Used only by `/api/v1/aircraft`, for the one selected aircraft. Never call it
+for every live aircraft.
+
+| Behavior | Observation | Docs |
+| --- | --- | --- |
+| Quota | The schema marks it `x-quota: free`, so it does not count against the daily quota. The client does not spend its budget on it, but still pauses after a `429`. | Not described outside the schema. |
+| Response shape | The schema types the `200` answer only as `string`. The source code (`adsblol/api`, commit `3c969c8`, `utils/api_routes.py` and `utils/provider.py`) returns a JSON list with one object per callsign: `callsign`, `number`, `airline_code`, `airport_codes` (`EDDF-KJFK` or `unknown`), `_airport_codes_iata`, `_airports` (objects with `name`, `icao`, `iata`, `location`, `countryiso2`, `lat`, `lon`, `alt_feet`, `alt_meters`) and `plausible`. `_airports` leaves out airports it cannot place. | Only `string`. |
+| Live answer | On 2026-12-17 at about 02:19 UTC, three requests (`DLH400`, `UAL1`, `AAL100` and an unknown callsign, keyless) all returned `201 Created` with an empty body (`content-length: 0`). The client treats an empty body as "no routes" and `/aircraft` falls back to the local route database. Recheck later. | `200` with a body. |
+| Limits | More than 100 planes, or none, returns `400`. The client refuses more than 100 before sending. | Not described. |
+| Cache | ADSB.lol caches an answer for 20 minutes if plausible, 1 minute if not. sky-karen caches per callsign for 6 hours (`ROUTESET_CACHE_TTL_SECS`). | Not described. |
+
 ### Archive
 
 | Behavior | Observation | Docs |
@@ -71,5 +86,6 @@ notice.
 ## License
 
 ADSB.lol data is licensed under ODbL 1.0. Attribute ADSB.lol where its data is
-displayed, and keep databases derived from it under the same license. Store
+displayed (`/api/v1/aircraft` lists `ADSB.lol (ODbL 1.0)` in `sources` when
+the route came from routeset), and keep databases derived from it under the same license. Store
 ADSB.lol data separately from OpenSky data.

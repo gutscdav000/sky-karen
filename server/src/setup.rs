@@ -66,6 +66,7 @@ pub(crate) enum SetupError {
 pub(crate) fn setup(config: Config) -> Result<App, SetupError> {
     init_logging(config.logging)?;
     let opensky = build_opensky(config.opensky)?;
+    let adsblol = adsblol::Client::new(config.adsblol)?;
     let live = Arc::new(build_live(opensky.clone(), config.live)?);
     let router = api::router(
         AppState::new(live.clone(), build_info())
@@ -74,12 +75,15 @@ pub(crate) fn setup(config: Config) -> Result<App, SetupError> {
                 live.clone(),
                 RoutePlausibility::default(),
             )
-            .with_live(live.clone()),
+            .with_live(live.clone())
+            // Free and only for the selected aircraft; it does not spend
+            // the daily budget that history requests use.
+            .with_routeset(adsblol.clone(), config.routeset_cache),
     );
     Ok(App {
         live,
         opensky,
-        adsblol: adsblol::Client::new(config.adsblol)?,
+        adsblol,
         router,
         http_bind_addr: config.http_bind_addr,
     })

@@ -36,9 +36,13 @@ impl LiveMeta<'_> {
 /// The label metadata of `icao24`, with the given current `callsign` and
 /// `position`.
 ///
-/// The type comes from the aircraft database. The route follows the same
-/// rule as `/api/v1/aircraft`: with a position it must pass `check`, without
-/// one the route database's entry is used. An airport end without a
+/// The type comes from the aircraft database. The route comes from the local
+/// route database only: with a position it must pass `check`, without one
+/// the route database's entry is used.
+///
+/// Never call ADSB.lol's routeset endpoint from here: this runs for every
+/// live aircraft, and routeset refinement is only for the one aircraft that
+/// `/api/v1/aircraft` answers for. An airport end without a
 /// four-character ICAO code is `None`.
 #[must_use]
 pub fn live_meta<'a>(

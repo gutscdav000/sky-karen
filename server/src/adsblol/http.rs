@@ -1,11 +1,12 @@
-//! GET requests to the ADSB.lol API, with the optional API key.
+//! GET and POST requests to the ADSB.lol API, with the optional API key.
 //!
 //! This layer only knows about the key. It turns 401 into
 //! [`Error::InvalidApiKey`]; every other status goes back to the caller as is.
 
 use std::fmt;
+use std::time::Duration;
 
-use reqwest::header::HeaderValue;
+use reqwest::header::{CONTENT_TYPE, HeaderValue};
 use reqwest::{Response, StatusCode};
 
 use super::error::Error;
@@ -75,11 +76,37 @@ impl Http {
     /// did not complete, and [`Error::Configuration`] if `path` does not
     /// resolve against the base URL.
     pub(super) async fn get(&self, path: &str) -> Result<Response, Error> {
-        let url = self
-            .base_url
+        let request = self.client.get(self.url(path)?);
+        self.send(request).await
+    }
+
+    /// POSTs `body` as JSON to `path`, with the API key if there is one, and
+    /// gives up after `timeout` instead of the client's default.
+    ///
+    /// # Errors
+    /// The same as [`Http::get`].
+    pub(super) async fn post_json(
+        &self,
+        path: &str,
+        body: Vec<u8>,
+        timeout: Duration,
+    ) -> Result<Response, Error> {
+        let request = self
+            .client
+            .post(self.url(path)?)
+            .header(CONTENT_TYPE, "application/json")
+            .timeout(timeout)
+            .body(body);
+        self.send(request).await
+    }
+
+    fn url(&self, path: &str) -> Result<url::Url, Error> {
+        self.base_url
             .join(path)
-            .map_err(|e| Error::Configuration(e.to_string()))?;
-        let mut request = self.client.get(url);
+            .map_err(|e| Error::Configuration(e.to_string()))
+    }
+
+    async fn send(&self, mut request: reqwest::RequestBuilder) -> Result<Response, Error> {
         if let Some(key) = &self.api_key {
             request = request.header(API_KEY_HEADER, key.0.clone());
         }
