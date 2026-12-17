@@ -37,8 +37,10 @@ info:
   summary: Live aircraft positions and aircraft details for the sky-karen globe.
   description: |
     The server polls OpenSky Network for live state vectors and serves them
-    to the client. The API is LIVE only: it has no time travel, no
-    history query and no persistence.
+    to the client. The API is LIVE only: it has no time travel and no
+    persistence. The one history query is
+    `/api/v1/aircraft/{icao24}/trace`, which passes on the positions that
+    ADSB.lol stored for one aircraft over about the last 24 hours.
 
     All responses are JSON (`application/json; charset=utf-8`). The server
     compresses responses with gzip when the request allows it
@@ -56,7 +58,7 @@ tags:
   - name: live
     description: Live aircraft positions.
   - name: aircraft
-    description: Static details of one aircraft.
+    description: Static details and recent trace of one aircraft.
   - name: status
     description: Server health and upstream budgets.
 paths:
@@ -231,6 +233,100 @@ paths:
           $ref: '#/components/responses/NotFound'
         '503':
           $ref: '#/components/responses/Unavailable'
+  /api/v1/aircraft/{icao24}/trace:
+    get:
+      tags: [aircraft]
+      operationId: getAircraftTrace
+      summary: Stored positions of one aircraft over about the last 24 hours, split into legs.
+      description: |
+        Returns the positions that ADSB.lol stored for one aircraft over
+        about the last 24 hours (ADSB.lol does not document the exact
+        window), split into legs (flights). ADSB.lol marks the first point
+        of each leg; the server keeps that split.
+
+        This endpoint takes no query parameters. The server rejects every
+        query parameter with `400 bad_request`.
+
+        **Upstream cost.** Each fetch is one ADSB.lol request. The server
+        caches each aircraft's trace for about 5 minutes, so repeated calls
+        within that time cost nothing. ADSB.lol requests count against a
+        daily budget that `/api/v1/status` shows as provider `adsblol`,
+        bucket `trace`.
+
+        **Budget spent.** When the budget is spent the server answers with
+        its last cached copy of this trace, even if that copy is older than
+        5 minutes, and sets `stale: true`. Only when it has no cached copy
+        does it answer `503 budget_exhausted`.
+
+        **Attribution.** ADSB.lol data is licensed under the Open Database
+        License (ODbL 1.0). The client must show every name in
+        `attribution` wherever it shows the trace.
+      parameters:
+        - name: icao24
+          in: path
+          required: true
+          description: ICAO 24-bit address, 6 lowercase hexadecimal digits.
+          schema:
+            $ref: '#/components/schemas/Icao24'
+          example: '3c6444'
+      responses:
+        '200':
+          description: The trace, with at least one leg.
+          headers:
+            Cache-Control:
+              description: |
+                Always `max-age=300`, the same time the server caches the
+                trace.
+              schema:
+                type: string
+                const: max-age=300
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TraceResponse'
+              examples:
+                trace:
+                  summary: Two legs, the second still in progress
+                  externalValue: fixtures/v1/trace.json
+                stale:
+                  summary: Cached copy served because the ADSB.lol budget is spent
+                  externalValue: fixtures/v1/trace-stale.json
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          description: |
+            `not_found`: ADSB.lol has no stored positions for this address
+            (or none in its window). An empty trace is always a 404, never a
+            200 with no legs.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                notFound:
+                  externalValue: fixtures/v1/error-not_found.json
+        '503':
+          description: |
+            The server cannot answer now. Two codes:
+            - `upstream_unavailable`: ADSB.lol failed and the server has no
+              cached copy of this trace.
+            - `budget_exhausted`: the daily ADSB.lol request budget is spent
+              and the server has no cached copy of this trace. With a cached
+              copy the server answers 200 with `stale: true` instead.
+            The `Retry-After` header and `error.retry_after_s` are always
+            present.
+          headers:
+            Retry-After:
+              $ref: '#/components/headers/RetryAfter'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorUnavailable'
+              examples:
+                upstreamUnavailable:
+                  externalValue: fixtures/v1/error-upstream_unavailable.json
+                budgetExhausted:
+                  externalValue: fixtures/v1/error-budget_exhausted.json
   /api/v1/status:
     get:
       tags: [status]
@@ -604,7 +700,17 @@ components:
             minLength: 1
     Budget:
       type: object
-      description: Credit budget of one upstream bucket for the current day.
+      description: |
+        Credit budget of one upstream bucket for the current day.
+
+        Known entries:
+        - provider `opensky`, buckets such as `states` and `tracks`: OpenSky
+          API credits.
+        - provider `adsblol`, bucket `trace`: ADSB.lol requests for
+          `/api/v1/aircraft/{icao24}/trace`. One request is one credit.
+          ADSB.lol reports no remaining count, so `remaining` is always null;
+          the `ledger_*` fields are the server's own count over its daily
+          window.
       required: [provider, bucket, remaining, ledger_spent, ledger_limit, ledger_remaining]
       properties:
         provider:
@@ -620,7 +726,8 @@ components:
           description: |
             Credits left as the provider reported them in its last response
             (OpenSky `X-Rate-Limit-Remaining`). Null if the server has not
-            called this bucket yet.
+            called this bucket yet, or if the provider reports no count
+            (always null for `adsblol`).
           minimum: 0
         ledger_spent:
           type: integer
@@ -634,6 +741,106 @@ components:
           type: integer
           minimum: 0
           description: ledger_limit - ledger_spent, never below 0.
+    TraceResponse:
+      type: object
+      description: |
+        Stored positions of one aircraft from ADSB.lol, split into legs
+        (flights). Legs are in time order and do not overlap.
+      required: [v, icao24, server_time, stale, sources, attribution, legs]
+      properties:
+        v:
+          description: Contract major version. Always 1 for `/api/v1`.
+          const: 1
+        icao24:
+          $ref: '#/components/schemas/Icao24'
+        server_time:
+          $ref: '#/components/schemas/UnixTime'
+          description: |
+            Server clock when it made this response, UTC seconds with a
+            fraction. Not the time the trace was fetched.
+        stale:
+          type: boolean
+          description: |
+            True if the daily ADSB.lol budget is spent and the server serves
+            a cached copy that is older than its usual cache time (about 5
+            minutes). The positions can then be far behind. False otherwise.
+        sources:
+          type: array
+          description: |
+            Names of the data sources of this response, for attribution,
+            like `sources` in `/api/v1/aircraft/{icao24}`. Always includes
+            `ADSB.lol`.
+          uniqueItems: true
+          minItems: 1
+          items:
+            type: string
+            minLength: 1
+          contains:
+            const: ADSB.lol
+        attribution:
+          type: array
+          minItems: 1
+          description: |
+            Names of the data sources that the client must show with the
+            trace. Always includes `ADSB.lol`, whose data is licensed under
+            the Open Database License (ODbL 1.0).
+          items:
+            type: string
+            minLength: 1
+          contains:
+            const: ADSB.lol
+        legs:
+          type: array
+          minItems: 1
+          description: |
+            Legs (flights) in time order, oldest first. Never empty: a trace
+            without positions is `404 not_found`. A new leg starts where
+            ADSB.lol marks one; points before the first mark form the first
+            leg.
+          items:
+            $ref: '#/components/schemas/TraceLeg'
+    TraceLeg:
+      type: object
+      description: |
+        One leg (flight) in columnar form, like `LiveColumns`. All arrays
+        have the same length N >= 1. Index i of every array describes the
+        same point. Points are in time order: `t` strictly increases (when
+        two stored points fall in the same whole second, the server keeps
+        the first).
+      required: [start, end, ongoing, t, lat, lon, alt, gs, trk, gnd]
+      properties:
+        start:
+          $ref: '#/components/schemas/UnixTimeInt'
+          description: Time of the first point, equal to `t[0]`.
+        end:
+          $ref: '#/components/schemas/UnixTimeInt'
+          description: Time of the last point, equal to `t[N-1]`.
+        ongoing:
+          type: boolean
+          description: |
+            True if the leg may still be in progress: it is the last leg and
+            its last point is at most 900 seconds older than `server_time`
+            (`server_time - end <= 900`). False for every other leg.
+        t:
+          type: array
+          minItems: 1
+          description: |
+            Position time: UTC whole seconds when the aircraft was at this
+            point. Integer, never null, strictly increasing.
+          items:
+            $ref: '#/components/schemas/UnixTimeInt'
+        lat:
+          $ref: '#/components/schemas/LiveColumns/properties/lat'
+        lon:
+          $ref: '#/components/schemas/LiveColumns/properties/lon'
+        alt:
+          $ref: '#/components/schemas/LiveColumns/properties/alt'
+        gs:
+          $ref: '#/components/schemas/LiveColumns/properties/gs'
+        trk:
+          $ref: '#/components/schemas/LiveColumns/properties/trk'
+        gnd:
+          $ref: '#/components/schemas/LiveColumns/properties/gnd'
     StatusResponse:
       type: object
       description: Server status.

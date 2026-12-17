@@ -247,6 +247,9 @@ fn the_validator_accepts_the_fixtures_and_rejects_a_broken_one() {
     );
     assert_valid(&contract, "Error", &fixture("error-not_found.json"));
     assert_valid(&contract, "Error", &fixture("error-bad_request.json"));
+    let trace = fixture("trace.json");
+    assert_valid(&contract, "TraceResponse", &trace);
+    assert_valid(&contract, "TraceResponse", &fixture("trace-stale.json"));
     for name in [
         "error-upstream_unavailable.json",
         "error-budget_exhausted.json",
@@ -263,6 +266,12 @@ fn the_validator_accepts_the_fixtures_and_rejects_a_broken_one() {
     assert_invalid(&contract, "StatusResponse", &broken);
     let missing_retry = json!({"error": {"code": "budget_exhausted", "message": "x"}});
     assert_invalid(&contract, "ErrorUnavailable", &missing_retry);
+    let mut broken = trace.clone();
+    broken["legs"] = json!([]);
+    assert_invalid(&contract, "TraceResponse", &broken);
+    let mut broken = trace;
+    broken["legs"][0]["trk"][1] = json!(360);
+    assert_invalid(&contract, "TraceResponse", &broken);
 }
 
 #[tokio::test]

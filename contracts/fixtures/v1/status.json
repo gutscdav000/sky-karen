@@ -4,7 +4,8 @@
   "governor": { "tier": "normal" },
   "budgets": [
     { "provider": "opensky", "bucket": "states", "remaining": 3212, "ledger_spent": 788, "ledger_limit": 4000, "ledger_remaining": 3212 },
-    { "provider": "opensky", "bucket": "tracks", "remaining": null, "ledger_spent": 0, "ledger_limit": 4000, "ledger_remaining": 4000 }
+    { "provider": "opensky", "bucket": "tracks", "remaining": null, "ledger_spent": 0, "ledger_limit": 4000, "ledger_remaining": 4000 },
+    { "provider": "adsblol", "bucket": "trace", "remaining": null, "ledger_spent": 14, "ledger_limit": 500, "ledger_remaining": 486 }
   ],
   "last_fetch": { "at": 1797432601.2, "ok": true, "success_at": 1797432601.2 },
   "intervals": { "overview_s": 30, "focus_s": 10 },
