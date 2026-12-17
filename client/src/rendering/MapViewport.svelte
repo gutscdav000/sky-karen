@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import type { Explorer } from "../state/explorer.svelte";
   import { gestures } from "./gestures.ts";
+  import { frameProbe } from "./bench.ts";
   let {
     app,
     controls,
@@ -69,13 +70,17 @@
         observer.observe(host);
         let last = performance.now(),
           handle = 0;
+        const canvas = host.querySelector("canvas[data-engine]");
+        const measure =
+          import.meta.env.DEV && canvas instanceof HTMLCanvasElement
+            ? frameProbe(location.search, canvas)
+            : undefined;
         function frame(now: number) {
           handle = requestAnimationFrame(frame);
           if (now - last < 30) return;
-          const angle = scene.render(
-            app.tick((now - last) / 1000),
-            app.selected,
-          );
+          const draw = () =>
+            scene.render(app.tick((now - last) / 1000), app.selected);
+          const angle = measure ? measure(draw) : draw();
           app.local = !app.chasing && scene.orbit.local;
           last = now;
           if (!app.chasing) app.tilt = Math.round(angle);

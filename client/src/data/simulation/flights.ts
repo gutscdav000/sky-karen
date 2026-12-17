@@ -1,6 +1,7 @@
 import { geoInterpolate, geoDistance } from "d3-geo";
 import type { Flight, Point } from "../../domain/flight.ts";
 import { start } from "../../domain/playback.ts";
+import { seeded, simCount } from "./scale.ts";
 const ports: Record<string, [string, number, number]> = {
   TPA: ["Tampa", -82.5332475, 27.9754694],
   JFK: ["New York", -73.78, 40.64],
@@ -144,7 +145,7 @@ AA225 TPA MIA 0.5
 UA204 ORD TPA 99.4
 DL205 TPA JFK 0.6
 AA742 DFW MIA 50`;
-export const flights: Flight[] = schedule.split("\n").map((row, i) => {
+function build(row: string, i: number): Flight {
   const [id, from, to, p] = row.split(" ");
   const origin = coord(from),
     destination = coord(to);
@@ -184,4 +185,27 @@ export const flights: Flight[] = schedule.split("\n").map((row, i) => {
     ][i % 4],
     alt: [37000, 32000, 39000, 35000, 34000, 41000][i % 6],
   };
-});
+}
+export const scheduled = () => schedule.split("\n").map(build);
+/** The schedule, padded with seeded random routes up to `count` flights. */
+export function simulate(count: number | undefined) {
+  const base = scheduled();
+  const codes = Object.keys(ports),
+    carriers = Object.keys(airlines);
+  const random = seeded();
+  const pick = <T>(list: T[]) => list[Math.floor(random() * list.length)];
+  for (let i = base.length; i < (count ?? 0); i++) {
+    const from = pick(codes);
+    let to = pick(codes);
+    while (to === from) to = pick(codes);
+    const row = `${pick(carriers)}${10000 + i} ${from} ${to} ${random() * 100}`;
+    base.push(build(row, i));
+  }
+  return base;
+}
+// Production builds drop the URL check entirely.
+export const flights: Flight[] = simulate(
+  import.meta.env.DEV
+    ? simCount(globalThis.location?.search ?? "", true)
+    : undefined,
+);
