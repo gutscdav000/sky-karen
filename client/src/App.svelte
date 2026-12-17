@@ -9,6 +9,20 @@
   import PlaybackBar from "./features/playback/PlaybackBar.svelte";
   import { scrubs, sourceFor } from "./data.ts";
   const app = new Explorer(sourceFor(location.search));
+  // ?probe: a read-only hook for the end-to-end check (tests/e2e/live-e2e.mjs).
+  // It reads each flight's drawn position at the current playback time.
+  if (new URLSearchParams(location.search).has("probe"))
+    Object.assign(globalThis, {
+      skyKarenProbe: {
+        now: () => app.now,
+        flights: () =>
+          app.flights.map((f) => ({
+            icao24: f.icao24,
+            callsign: f.callsign,
+            ...f.position(app.now),
+          })),
+      },
+    });
   let search = $state<HTMLInputElement>();
   let searchPanel = $state<HTMLDivElement>();
   let controls = $state<HTMLDivElement>();

@@ -37,7 +37,7 @@ The `source` URL parameter selects the flight source:
 
 Live mode has no day slider, speed button, pause, or restart. A **LIVE · ~35s** badge shows how far the view runs behind real time. This delay is the poll interval plus a margin (30 s + 5 s by default). The server can change the poll interval (`next_poll_s`). A second badge shows when the feed is connecting, degraded, stale, or offline. The footer credits OpenSky Network whenever live data is shown.
 
-The live source polls `GET /api/v1/live` after each `next_poll_s`. It sends the last `epoch` as `since` and the last `ETag` as `If-None-Match`, and merges full snapshots and deltas. Failed requests back off from 2 s to 60 s, or wait the server's `retry_after_s`. When zoomed in, the request carries the visible area as `bbox`. The globe overview and views across the antimeridian request the whole world. The selected aircraft goes as `sel`. A new area or selection asks for a full snapshot.
+The live source polls `GET /api/v1/live` after each `next_poll_s`. It sends the last `epoch` as `since`, the last `ETag` as `If-None-Match`, and a random `X-Viewer-Id` that stays the same until the page reloads. It merges full snapshots and deltas. The server polls OpenSky only while viewers request data, and it counts each `X-Viewer-Id` as one viewer. Failed requests back off from 2 s to 60 s, or wait the server's `retry_after_s`. When zoomed in, the request carries the visible area as `bbox`. The globe overview and views across the antimeridian request the whole world. The selected aircraft goes as `sel`. A new area or selection asks for a full snapshot.
 
 Each row becomes a motion sample at its position time `t`. The motion model then draws the aircraft (see below). Stale rows are held in place and fade out. If the selected aircraft leaves the feed, the selection and Chase clear.
 
@@ -63,6 +63,30 @@ Run `npm run lab` to open the smoothing lab at `/lab/`. The lab is a development
 - `npm test` checks route endpoints, time wrapping, altitude, playback modes, the motion model, the API client, delta merging, and that the generated API types are current.
 - `npm run build` checks TypeScript and writes the production app to `dist/`.
 - `npm run test:browser` builds the app and runs Playwright against a temporary local preview, including `?source=mock-live`. This requires Google Chrome.
+- `npm run test:e2e` (or `just e2e` from the repository root) runs the whole live chain without OpenSky credits. See below.
+
+## End-to-end run
+
+`npm run test:e2e` builds the client and then runs `tests/e2e/live-e2e.mjs`. The script does these steps:
+
+1. It starts `tests/e2e/opensky-stub.mjs`, a local OpenSky stand-in. The stub answers the OAuth token request and `/api/states/all` with four fictional aircraft. One aircraft circles, two fly straight, and one is parked. Their positions follow the wall clock. The stub records every request.
+2. It builds the server with `cargo build` and starts it on a free port. The server gets dummy credentials, the stub URLs (`OPENSKY_API_BASE_URL`, `OPENSKY_TOKEN_URL`, `ADSB_LOL_API_BASE_URL`), 5 s poll intervals, a 6 s idle timeout, and the enrichment fixtures in `server/tests/fixtures/enrichment`.
+3. It starts a Vite preview that proxies `/api` to that server, and it opens `?source=live&delay=8&probe` in Chrome.
+4. It runs these checks:
+   - The server does not poll before the page opens.
+   - The badge shows the 8 s delay from the URL.
+   - Aircraft appear.
+   - Three aircraft move on every frame at their true speed, with no jump. The circling aircraft turns.
+   - The feed is not offline.
+   - Searching for and selecting AAL100 fills the card from `/api/v1/aircraft` (registration N401AN, JFK → LHR).
+   - `/api/v1/status` shows a recent successful fetch.
+   - The stub sees no polls after the page closes and the idle timeout ends.
+   - No request goes to ADSB.lol.
+5. It stops every process, also after a failure.
+
+The run takes about 45 s after the first build, and it needs Google Chrome and the Rust toolchain. Run it in the Nix dev shell (`nix develop -c just e2e`). CI does not run it.
+
+The `?probe` URL parameter adds a read-only `skyKarenProbe` object to the page. The check reads the drawn position of each aircraft from it. To run the stub alone, use `node tests/e2e/opensky-stub.mjs 8090` and point the server at `http://127.0.0.1:8090/api/` and `http://127.0.0.1:8090/token`.
 
 ## Data and imagery
 

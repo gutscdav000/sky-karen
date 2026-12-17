@@ -21,7 +21,8 @@
   - `tests/`: integration tests; fixtures in `tests/fixtures/`.
 - `client/`: the frontend, a Vite + TypeScript app (three.js, d3-geo). Run
   `npm` from `client/` (Node 22.22+): `npm ci`, `npm run dev`, `npm test`,
-  `npm run build` (writes `client/dist/`). By default it simulates fictional
+  `npm run build` (writes `client/dist/`), `npm run test:e2e` (stub OpenSky +
+  server + browser, no credits; also `just e2e`). By default it simulates fictional
   flights; `?source=live` polls the server's `/api/v1/live`. Its dependencies, build output and
   tooling stay inside `client/`; see `client/README.md`.
   - `src/`: the app; `tests/`: unit tests (`*.test.ts`) and Playwright
