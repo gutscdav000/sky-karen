@@ -3,6 +3,7 @@
   import { clock, start, nextSpeed } from "../../data.ts";
   import type { Explorer } from "../../state/explorer.svelte";
   let { app }: { app: Explorer } = $props();
+  const can = $derived(app.source.capabilities);
 </script>
 
 <footer class="panel">
@@ -13,9 +14,11 @@
   >
     {#if app.playing}<Pause />{:else}<Play />{/if}
   </button>
-  <button id="speed" onclick={() => (app.speed = nextSpeed(app.speed))}>
-    {app.speed}×
-  </button>
+  {#if can.speed}
+    <button id="speed" onclick={() => (app.speed = nextSpeed(app.speed))}>
+      {app.speed}×
+    </button>
+  {/if}
   <time>{clock(app.second)} <em>UTC</em></time>
   <div id="timeline">
     <input
@@ -23,6 +26,7 @@
       type="range"
       min="0"
       max="86399"
+      disabled={!can.seek}
       value={app.second}
       oninput={(e) => app.seek(e.currentTarget.valueAsNumber)}
       style:--p={app.second / 864 + "%"}
@@ -33,9 +37,15 @@
         </span>{/each}
     </div>
   </div>
-  <button id="reset" title="Restart simulation" onclick={() => app.seek(start)}>
-    <RotateCcw size={18} />
-  </button>
+  {#if can.seek}
+    <button
+      id="reset"
+      title="Restart simulation"
+      onclick={() => app.seek(start)}
+    >
+      <RotateCcw size={18} />
+    </button>
+  {/if}
 </footer>
 
 <style>

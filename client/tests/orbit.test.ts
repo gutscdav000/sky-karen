@@ -3,16 +3,19 @@ import assert from "node:assert/strict";
 import { PerspectiveCamera, Raycaster, Sphere, Vector2, Vector3 } from "three";
 import {
   OrbitCamera,
-  flightPoint,
+  airPoint,
   earthPoint,
 } from "../src/rendering/camera/orbit.ts";
-import { flights } from "../src/data.ts";
+import { SimSource, flightTrack, start, type Flight } from "../src/data.ts";
+
+const flights = new SimSource().flights();
+const track = (f: Flight) => flightTrack(f, start);
 
 function setup(w = 1440, h = 900) {
   const camera = new PerspectiveCamera(42, w / h, 0.001, 100);
   const orbit = new OrbitCamera();
   orbit.resize(camera, w, h);
-  orbit.frame(flights[0], false);
+  orbit.frame(track(flights[0]), false);
   function apply(now = 0) {
     orbit.apply(camera, now);
     camera.updateMatrixWorld();
@@ -60,21 +63,21 @@ test("every route fits with both airports visible above the horizon", () => {
   ]) {
     const { camera, orbit, apply, project } = setup(w, h);
     for (const f of flights) {
-      orbit.frame(f, false);
+      orbit.frame(track(f), false);
       apply();
       for (let i = 0; i <= 100; i++) {
-        const v = flightPoint(f, i / 100, 60);
+        const v = airPoint(f.plan!.at(i / 100), 60);
         const { x, y } = project(v);
         assert.ok(
           x > (w < 760 ? 16 : w <= 970 ? 290 : 344) &&
             x < w - (w < 760 ? 16 : 94),
-          f.id,
+          f.callsign,
         );
         assert.ok(
           y > (w <= 970 ? 164 : 96) && y < h - (w < 760 ? 312 : 164),
-          f.id,
+          f.callsign,
         );
-        assert.ok(camera.position.dot(v.normalize()) > 1, f.id);
+        assert.ok(camera.position.dot(v.normalize()) > 1, f.callsign);
       }
     }
   }
@@ -82,17 +85,18 @@ test("every route fits with both airports visible above the horizon", () => {
 test("framing animates along the short longitude arc and yields to manual control", () => {
   const { orbit, apply } = setup();
   orbit.tilt(60);
-  orbit.frame(flights[1], true, 0);
+  orbit.frame(track(flights[1]), true, 0);
   apply(425);
   assert.ok(Math.abs(orbit.pose.tilt - Math.PI / 6) < 0.001);
   orbit.drag(10, 0);
   const interrupted = { ...orbit.pose };
   apply(900);
   assert.deepEqual(orbit.pose, interrupted);
-  orbit.frame(flights[1], true, 1000);
+  orbit.frame(track(flights[1]), true, 1000);
   apply(1850);
   assert.equal(orbit.pose.tilt, 0);
-  const target = earthPoint(flights[1].path(0.5));
+  const middle = flights[1].plan!.at(0.5);
+  const target = earthPoint([middle.lon, middle.lat]);
   assert.ok(
     target.distanceTo(
       earthPoint([
@@ -105,7 +109,7 @@ test("framing animates along the short longitude arc and yields to manual contro
 
 test("Fusion swipes rotate independently and slow down at higher zoom", () => {
   const { orbit } = setup(390, 844);
-  orbit.overview(flights[0]);
+  orbit.overview(track(flights[0]));
   const { lon, lat } = orbit.pose;
   orbit.drag(35, 0);
   assert.equal(orbit.pose.lat, lat);
@@ -130,7 +134,7 @@ test("airport zoom keeps the TPA center and returns to the globe on framing", ()
   assert.ok(Math.abs(orbit.localView(390, 844).zoom - initial.zoom - 1) < 1e-8);
   orbit.drag(25, 10);
   assert.ok(orbit.localView(390, 844).center[0] < initial.center[0]);
-  orbit.frame(flights[0], false);
+  orbit.frame(track(flights[0]), false);
   assert.equal(orbit.local, false);
 });
 
@@ -141,11 +145,11 @@ test("zoom prepares tiles before the globe texture loses regional detail", () =>
     [844, 390],
   ]) {
     const { orbit } = setup(width, height);
-    const flight = flights.find((f) => f.id === "DL420")!;
-    orbit.overview(flight);
+    const flight = flights.find((f) => f.callsign === "DL420")!;
+    orbit.overview(track(flight));
     assert.equal(orbit.local, false);
     assert.equal(orbit.prepareMap, false);
-    orbit.frame(flight, false);
+    orbit.frame(track(flight), false);
     assert.equal(orbit.local, false);
     assert.equal(orbit.prepareMap, true);
     orbit.zoom(1.25);
@@ -164,7 +168,7 @@ test("JFK regional view reaches vector detail before tile handoff, even while lo
     [1440, 900],
   ]) {
     const { orbit, camera } = setup(w, h);
-    orbit.overview(flights[0]);
+    orbit.overview(track(flights[0]));
     assert.equal(orbit.regionBlend, 0);
     orbit.region([-73.78, 40.64]);
     assert.equal(orbit.regionBlend, 1);

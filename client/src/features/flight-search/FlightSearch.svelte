@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Search } from "@lucide/svelte";
-  import { city, flights, type Flight } from "../../data.ts";
+  import type { Flight } from "../../data.ts";
   import type { Explorer } from "../../state/explorer.svelte";
   let {
     app,
@@ -13,10 +13,15 @@
   } = $props();
   let query = $state("");
   const matches = $derived(
-    flights.filter((f) =>
-      [f.id, f.from, f.to, city(f.from), city(f.to), f.airline].some((s) =>
-        s.toLowerCase().includes(query.trim().toLowerCase()),
-      ),
+    app.flights.filter((f) =>
+      [
+        f.callsign,
+        f.route?.from.code,
+        f.route?.to.code,
+        f.route?.from.city,
+        f.route?.to.city,
+        f.meta?.airline,
+      ].some((s) => s?.toLowerCase().includes(query.trim().toLowerCase())),
     ),
   );
   function pick(f: Flight) {
@@ -42,8 +47,11 @@
     /><kbd>/</kbd>
   </label>
   <div id="results">
-    {#each matches as f (f.id)}
-      <button onclick={() => pick(f)}><b>{f.id}</b> {f.from} → {f.to}</button>
+    {#each matches as f (f.icao24)}
+      <button onclick={() => pick(f)}>
+        <b>{f.callsign}</b>
+        {f.route ? `${f.route.from.code} → ${f.route.to.code}` : ""}
+      </button>
     {:else}<p>No flights found</p>{/each}
   </div>
 </div>
