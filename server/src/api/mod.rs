@@ -33,7 +33,7 @@ pub use status::{
     BudgetStatus, BuildInfo, LastFetch, LiveHealth, NotStarted, PollIntervals, ServerStatus,
     StatusSource,
 };
-pub use trace::TraceCacheSettings;
+pub use trace::{LiveTrail, TraceCacheSettings};
 
 /// What the handlers share.
 #[derive(Clone)]
@@ -44,6 +44,7 @@ pub struct AppState {
     live: Option<Arc<live::LiveEndpoint>>,
     routeset: Option<Arc<routeset::RoutesetLookup>>,
     trace: Option<Arc<trace::TraceLookup>>,
+    trail: Option<Arc<dyn LiveTrail>>,
 }
 
 impl AppState {
@@ -60,6 +61,7 @@ impl AppState {
             live: None,
             routeset: None,
             trace: None,
+            trail: None,
         }
     }
 
@@ -108,6 +110,16 @@ impl AppState {
     #[must_use]
     pub fn with_trace(mut self, client: adsblol::Client, cache: TraceCacheSettings) -> Self {
         self.trace = Some(Arc::new(trace::TraceLookup::new(client, cache)));
+        self
+    }
+
+    /// Appends `trail`, the live service's recent positions, to every
+    /// `/aircraft/{icao24}/trace` answer: the points newer than ADSB.lol's
+    /// last one, which add `OpenSky Network` to `sources` and
+    /// `attribution`. Without this call, the trace is ADSB.lol's alone.
+    #[must_use]
+    pub fn with_trail(mut self, trail: Arc<dyn LiveTrail>) -> Self {
+        self.trail = Some(trail);
         self
     }
 }

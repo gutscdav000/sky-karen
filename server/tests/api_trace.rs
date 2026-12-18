@@ -1,7 +1,8 @@
 //! `GET /api/v1/aircraft/{icao24}/trace` against a mock ADSB.lol: the
 //! response shape (validated against `contracts/api-v1.openapi.yaml`), the
 //! cache, `fetched_at`, the stale paths with their `stale_reason`, the error
-//! paths, and the ADSB.lol entry in `/status`.
+//! paths, the ADSB.lol entry in `/status`, and the live tail appended from
+//! a fake live trail.
 //!
 //! The router is called in memory. The contract lives outside `server/`;
 //! the hermetic Nix test build only sees `server/`, so the schema checks
@@ -22,7 +23,9 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use sky_karen::adsblol::{Client, Settings};
-use sky_karen::api::{self, AppState, BuildInfo, NotStarted, TraceCacheSettings};
+use sky_karen::api::{self, AppState, BuildInfo, LiveTrail, NotStarted, TraceCacheSettings};
+use sky_karen::domain::{Heading, Icao24, Latitude, Longitude, Meters, MetersPerSecond, Position};
+use sky_karen::live::{Sample, TrailPoint};
 use sky_karen::net::BaseUrl;
 
 const TWO_LEGS: &str = include_str!("fixtures/adsblol/trace_two_legs.json");
@@ -108,6 +111,49 @@ fn client(server: &MockServer, daily_limit: u32) -> Client {
 fn app(client: Client, cache: TraceCacheSettings) -> axum::Router {
     api::router(
         AppState::new(Arc::new(NotStarted), BuildInfo::from_crate()).with_trace(client, cache),
+    )
+}
+
+/// A live trail with fixed points, as the live service would keep them.
+struct FakeTrail(Vec<TrailPoint>);
+
+impl LiveTrail for FakeTrail {
+    fn trail_after(&self, _icao24: Icao24, after: Timestamp) -> Vec<TrailPoint> {
+        self.0
+            .iter()
+            .filter(|p| p.time_second() > after.as_second())
+            .copied()
+            .collect()
+    }
+}
+
+/// An airborne live point `age_s` seconds before now.
+fn live_point(age_s: i64) -> TrailPoint {
+    TrailPoint::from_sample(&Sample {
+        time: Timestamp::from_second(Timestamp::now().as_second() - age_s).unwrap(),
+        position: Position {
+            latitude: Latitude::from_degrees(48.123_456_7).unwrap(),
+            longitude: Longitude::from_degrees(11.765_432_1).unwrap(),
+        },
+        barometric_altitude: Some(Meters(10_972.83)),
+        geometric_altitude: Some(Meters(11_003.27)),
+        on_ground: false,
+        ground_speed: Some(MetersPerSecond(231.46)),
+        true_track: Heading::from_degrees(121.36),
+        vertical_rate: None,
+    })
+    .unwrap()
+}
+
+fn app_with_trail(
+    client: Client,
+    cache: TraceCacheSettings,
+    trail: Vec<TrailPoint>,
+) -> axum::Router {
+    api::router(
+        AppState::new(Arc::new(NotStarted), BuildInfo::from_crate())
+            .with_trace(client, cache)
+            .with_trail(Arc::new(FakeTrail(trail))),
     )
 }
 
@@ -463,4 +509,74 @@ async fn status_reports_the_adsblol_budget() {
         json!([{"provider": "adsblol", "bucket": "trace", "remaining": null,
                 "ledger_spent": 1, "ledger_limit": 500, "ledger_remaining": 499}])
     );
+}
+
+#[tokio::test]
+async fn the_live_tail_extends_the_last_leg_and_matches_the_contract() {
+    let server = MockServer::start().await;
+    // ADSB.lol's last point is an hour old: alone, the last leg is not ongoing.
+    mock(&server, ok_json(two_legs_ending(3600)), 1).await;
+    // The first point is older than ADSB.lol's last: it is skipped.
+    let trail = vec![live_point(4000), live_point(120), live_point(60)];
+    let app = app_with_trail(client(&server, 10), TraceCacheSettings::default(), trail);
+
+    let reply = get(&app, ENDPOINT).await;
+
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    let body = &reply.body;
+    assert_valid("TraceResponse", body);
+    assert_leg_invariants(body);
+    assert_eq!(body["sources"], json!(["ADSB.lol", "OpenSky Network"]));
+    assert_eq!(body["attribution"], json!(["ADSB.lol", "OpenSky Network"]));
+    assert_eq!(body["stale_reason"], Value::Null);
+    let legs = body["legs"].as_array().unwrap();
+    assert_eq!(legs.len(), 2);
+    let last = &legs[1];
+    assert_eq!(last["t"].as_array().unwrap().len(), 4);
+    assert_eq!(last["ongoing"], true);
+    assert_eq!(last["lat"][2], 48.12346);
+    assert_eq!(last["lon"][3], 11.76543);
+    // Geometric altitude wins, as for ADSB.lol points.
+    assert_eq!(last["alt"][3], 11003.3);
+    assert_eq!(last["gs"][3], 231.5);
+    assert_eq!(last["trk"][3], 121.4);
+    assert_eq!(last["gnd"][3], 0);
+}
+
+#[tokio::test]
+async fn a_stale_copy_gets_the_live_tail_too() {
+    let server = MockServer::start().await;
+    mock(&server, ok_json(two_legs_ending(3600)), 1).await;
+    let app = app_with_trail(client(&server, 1), expiring(), vec![live_point(30)]);
+
+    let first = get(&app, ENDPOINT).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let stale = get(&app, ENDPOINT).await;
+
+    assert_eq!(stale.status, StatusCode::OK);
+    assert_eq!(stale.body["stale_reason"], "budget_exhausted");
+    assert_eq!(stale.body["fetched_at"], first.body["fetched_at"]);
+    assert_eq!(stale.body["legs"], first.body["legs"]);
+    assert_eq!(stale.body["legs"][1]["ongoing"], true);
+    assert_eq!(
+        stale.body["attribution"],
+        json!(["ADSB.lol", "OpenSky Network"])
+    );
+    assert_valid("TraceResponse", &stale.body);
+    assert_leg_invariants(&stale.body);
+}
+
+#[tokio::test]
+async fn the_live_tail_alone_never_makes_a_trace() {
+    let server = MockServer::start().await;
+    mock(&server, ResponseTemplate::new(404), 1).await;
+    let app = app_with_trail(
+        client(&server, 10),
+        TraceCacheSettings::default(),
+        vec![live_point(30)],
+    );
+
+    let reply = get(&app, ENDPOINT).await;
+
+    assert_error(&reply, StatusCode::NOT_FOUND, "not_found");
 }

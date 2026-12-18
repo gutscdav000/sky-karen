@@ -275,6 +275,35 @@ async fn the_first_viewer_gets_a_global_poll_at_once_and_it_is_ingested() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn each_ingest_feeds_the_thinned_trail() {
+    let h = start(&[]);
+    watch(&h.service, europe(), 300).await;
+    settle().await;
+
+    let icao24 = Icao24::new(0x00ab_cdef).unwrap();
+    let origin: Timestamp = "2026-12-16T12:00:00Z".parse().unwrap();
+    let trail: Vec<i64> = h
+        .service
+        .trail(icao24, Timestamp::MIN)
+        .iter()
+        .map(|p| p.time_second() - origin.as_second())
+        .collect();
+    // Overview polls every 30 s: kept once a minute, plus the newest point.
+    let newest = h
+        .service
+        .read_store(|store| store.get(icao24).unwrap().newest().time);
+    assert_eq!(trail.first(), Some(&0));
+    assert_eq!(
+        trail.last(),
+        Some(&(newest.as_second() - origin.as_second()))
+    );
+    assert!(trail.windows(2).all(|w| w[1] - w[0] >= 30), "{trail:?}");
+    assert!(trail.len() <= 300 / 60 + 2, "{trail:?}");
+    assert_eq!(h.service.trail(icao24, newest), []);
+    assert_eq!(h.service.trail(Icao24::new(1).unwrap(), Timestamp::MIN), []);
+}
+
+#[tokio::test(start_paused = true)]
 async fn polls_follow_the_interval_and_stop_when_the_viewer_goes_idle() {
     let h = start(&[]);
     h.service.register_viewer("a", europe(), None);

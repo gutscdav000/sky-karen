@@ -249,7 +249,11 @@ fn the_validator_accepts_the_fixtures_and_rejects_a_broken_one() {
     assert_valid(&contract, "Error", &fixture("error-bad_request.json"));
     let trace = fixture("trace.json");
     assert_valid(&contract, "TraceResponse", &trace);
-    for name in ["trace-stale-budget.json", "trace-stale-upstream.json"] {
+    for name in [
+        "trace-stale-budget.json",
+        "trace-stale-upstream.json",
+        "trace-live-tail.json",
+    ] {
         assert_valid(&contract, "TraceResponse", &fixture(name));
     }
     for name in [
