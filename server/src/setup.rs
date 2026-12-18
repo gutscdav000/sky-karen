@@ -78,7 +78,9 @@ pub(crate) fn setup(config: Config) -> Result<App, SetupError> {
             .with_live(live.clone())
             // Free and only for the selected aircraft; it does not spend
             // the daily budget that history requests use.
-            .with_routeset(adsblol.clone(), config.routeset_cache),
+            .with_routeset(adsblol.clone(), config.routeset_cache)
+            // Spends the daily ADSB.lol budget, one request per cache miss.
+            .with_trace(adsblol.clone(), config.trace_cache),
     );
     Ok(App {
         live,
