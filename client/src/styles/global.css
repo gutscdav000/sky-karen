@@ -892,7 +892,7 @@ body[data-style="orbit"] {
 @media (max-width: 759px), (max-height: 550px) {
   body[data-flight-panels] {
     /* From the bottom of the screen to the top of the playback bar, plus a gap. */
-    --bar: 126px;
+    --bar: 108px;
   }
   body[data-flight-panels] header {
     align-items: center;
@@ -901,22 +901,27 @@ body[data-style="orbit"] {
   body[data-flight-panels] header aside {
     display: none;
   }
-  /* The playback bar in three rows: buttons and time, the timeline at full
-     width, then the data credits. */
+  /* The playback bar in three tight rows: buttons and time, the timeline at
+     full width, then the data credits in small text. */
   body[data-flight-panels] footer {
-    height: 110px;
+    height: 92px;
     flex-wrap: wrap;
     align-content: center;
-    row-gap: 2px;
+    row-gap: 0;
   }
   body[data-flight-panels] footer #timeline {
     order: 1;
     flex-basis: 100%;
   }
+  body[data-flight-panels] footer #timeline input {
+    height: 32px;
+  }
   body[data-flight-panels] footer #attribution {
     order: 2;
     flex-basis: 100%;
     margin: 0;
+    font-size: 10px;
+    line-height: 12px;
     text-align: right;
     white-space: normal;
   }
@@ -959,6 +964,9 @@ body[data-style="orbit"] {
     order: 0;
     flex-basis: auto;
     min-width: 120px;
+  }
+  body[data-flight-panels] footer #timeline input {
+    height: 40px;
   }
   body[data-flight-panels] footer #attribution {
     order: 0;

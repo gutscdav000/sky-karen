@@ -2,6 +2,7 @@
 // flight history shows, and each entry starts on the history.
 import { describe, expect, test } from "vitest";
 import {
+  FIRST_EXPANDED,
   FIRST_PANEL,
   FlightPanels,
   tapPanel,
@@ -73,5 +74,49 @@ describe("FlightPanels", () => {
     expect(panels.shows("history")).toBe(true);
     panels.sync(true);
     expect(panels.shown).toBe("history");
+  });
+});
+
+describe("FlightPanels: the collapsible flight history", () => {
+  test("inactive, the history is never collapsed", () => {
+    const panels = new FlightPanels();
+    expect(panels.collapsed).toBe(false);
+    panels.toggleExpanded();
+    panels.toggleExpanded();
+    expect(panels.collapsed).toBe(false);
+  });
+  test("entering compact flight mode collapses the history to its chip", () => {
+    expect(FIRST_EXPANDED).toBe(false);
+    const panels = new FlightPanels();
+    panels.sync(true);
+    expect(panels.expanded).toBe(false);
+    expect(panels.collapsed).toBe(true);
+    expect(panels.shows("history")).toBe(true);
+  });
+  test("a tap on the chip expands, another collapses", () => {
+    const panels = new FlightPanels();
+    panels.sync(true);
+    panels.toggleExpanded();
+    expect(panels.collapsed).toBe(false);
+    panels.toggleExpanded();
+    expect(panels.collapsed).toBe(true);
+  });
+  test("the choice holds in flight mode, across the toggle, and resets on each entry", () => {
+    const panels = new FlightPanels();
+    panels.sync(true);
+    panels.toggleExpanded();
+    // Scrubbing, live updates and rotating the phone.
+    panels.sync(true);
+    expect(panels.expanded).toBe(true);
+    // Showing the details, then the history again.
+    panels.tap("info");
+    panels.tap("history");
+    expect(panels.collapsed).toBe(false);
+    // Leaving flight mode: nothing collapses.
+    panels.sync(false);
+    expect(panels.collapsed).toBe(false);
+    // A new entry starts collapsed.
+    panels.sync(true);
+    expect(panels.collapsed).toBe(true);
   });
 });
