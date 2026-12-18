@@ -106,9 +106,14 @@ export async function mockLive(browser, url) {
     assert.equal(await page.locator("h2").textContent(), "DLH4AB");
 
     // Track this flight: flight mode loads the trace fixture and credits
-    // ADSB.lol with its ODbL license next to OpenSky.
+    // ADSB.lol with its ODbL license next to OpenSky. It shows only the
+    // tracked aircraft; the others stay in the data.
+    const aircraft = () => page.locator("#map").getAttribute("data-aircraft");
+    const all = Number(await aircraft());
+    assert.ok(all > 1, `aircraft before tracking: ${all}`);
     await page.locator("#track").click();
     await page.locator("#flight").waitFor();
+    await page.locator('#map[data-aircraft="1"]').waitFor();
     assert.equal(await page.locator("#track").count(), 0);
     await page.waitForFunction(
       () =>
@@ -161,9 +166,13 @@ export async function mockLive(browser, url) {
     await page.locator('#timeline[data-at="live"]').waitFor();
     assert.equal(await timeline.getAttribute("data-phase"), "live");
     assert.ok(await page.locator("#live").isVisible());
+    // Scrubbing keeps the others hidden.
+    assert.equal(await aircraft(), "1");
     // Back to live: the panel, the path and the trace credit go, the button returns.
     await page.locator("#back-live").click();
     await page.locator("#flight").waitFor({ state: "detached" });
+    // Every aircraft shows again.
+    await page.locator(`#map[data-aircraft="${all}"]`).waitFor();
     await page.locator("#map:not([data-trace-legs])").waitFor();
     // The join and the scrub bar go with it.
     await page.locator("#map:not([data-trace-join])").waitFor();
@@ -180,8 +189,21 @@ export async function mockLive(browser, url) {
         "No history for this aircraft",
     );
     assert.equal(await page.locator("#map[data-trace-legs]").count(), 0);
+    await page.locator('#map[data-aircraft="1"]').waitFor();
     await page.keyboard.press("Escape");
     await page.locator("#flight").waitFor({ state: "detached" });
+    await page.locator(`#map[data-aircraft="${all}"]`).waitFor();
+    // Search in flight mode: another aircraft leaves flight mode and is
+    // selected live, with every aircraft shown again.
+    await page.locator("#track").click();
+    await page.locator("#flight").waitFor();
+    await page.locator('#map[data-aircraft="1"]').waitFor();
+    await page.locator("input[placeholder]").fill("dlh4ab");
+    await page.keyboard.press("Enter");
+    await page.locator("#flight").waitFor({ state: "detached" });
+    assert.equal(await page.locator("h2").textContent(), "DLH4AB");
+    await page.locator(`#map[data-aircraft="${all}"]`).waitFor();
+    await page.locator("#track").waitFor();
     assert.deepEqual(errors, []);
     assert.deepEqual(blocked, [], "requests that left the preview server");
   } finally {

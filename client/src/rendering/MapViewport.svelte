@@ -52,7 +52,7 @@
           bounds,
           container,
           (value) => (status = value),
-          () => app.drawnFlights,
+          () => app.shownFlights,
           () => app.source.chaseDamping?.(),
         );
         app.scene = scene;
@@ -118,7 +118,12 @@
   });
 </script>
 
-<main id="map" aria-label="Interactive flight map" bind:this={host}>
+<main
+  id="map"
+  aria-label="Interactive flight map"
+  data-aircraft={app.shownFlights.length}
+  bind:this={host}
+>
   <div id="detail-map" data-status={status} bind:this={container}></div>
   {#if app.local}
     {#if status !== "ready"}<p role="status" class="notice">
