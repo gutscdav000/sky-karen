@@ -23,6 +23,7 @@ const ROOT_ID = 'https://sky-karen.invalid/contracts/api-v1';
 const COMPONENT_PREFIX = '#/components/schemas/';
 const STALE_AFTER_S = 60;
 const ONGOING_WITHIN_S = 900;
+const TRACE_CACHE_S = 300;
 const MAX_DECIMALS = 5;
 const CODES_BY_STATUS = {
   400: ['bad_request'],
@@ -146,6 +147,11 @@ function checkAircraft(data) {
 
 function checkTrace(data) {
   const errors = [];
+  const age = data.server_time - data.fetched_at;
+  if (age < 0) errors.push(`fetched_at ${data.fetched_at} is after server_time ${data.server_time}`);
+  if (data.stale_reason === null && age > TRACE_CACHE_S) {
+    errors.push(`stale_reason is null but fetched_at is ${age.toFixed(1)} s old (more than ${TRACE_CACHE_S})`);
+  }
   let previousEnd = -Infinity;
   data.legs.forEach((leg, n) => {
     const where = `legs[${n}]`;
