@@ -4,6 +4,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import { samplePlan, type Flight, type Point } from "../../data.ts";
 import type { Style } from "../themes/styles.ts";
 import type { OrbitCamera } from "../camera/orbit.ts";
+import { altitudeColor, cssColor, type PathPoint } from "../trace/path.ts";
 
 // Include the worker in both the Vite dev server and static builds.
 setWorkerUrl(workerUrl);
@@ -162,6 +163,7 @@ export function createLocal(
     flights: readonly Flight[],
     style: Style,
     glyph: HTMLCanvasElement,
+    trace: readonly (readonly PathPoint[])[] = [],
   ) {
     const camera = view();
 
@@ -190,6 +192,8 @@ export function createLocal(
     ctx.strokeStyle = accent;
     ctx.setLineDash([6, 5]);
     ctx.stroke();
+    ctx.setLineDash([]);
+    drawTrace(ctx, trace, 256 * 2 ** camera.zoom);
     hits.length = 0;
     ctx.font = 'bold 12px "IBM Plex Mono",monospace';
     ctx.lineJoin = "round";
@@ -233,6 +237,55 @@ export function createLocal(
       ctx.strokeText(text, tx, y + 4);
       ctx.fillStyle = flight === selected ? accent : "#fff";
       ctx.fillText(text, tx, y + 4);
+    }
+    ctx.restore();
+  }
+  // Colours of each trace run, made once per run.
+  const runColors = new WeakMap<readonly PathPoint[], string[]>();
+  /**
+   * The trace legs (already split at the antimeridian), coloured by altitude
+   * over a dark casing. A step longer than half the world is a wrap: skipped.
+   */
+  function drawTrace(
+    ctx: CanvasRenderingContext2D,
+    runs: readonly (readonly PathPoint[])[],
+    halfWorld: number,
+  ) {
+    if (!runs.length) return;
+    ctx.save();
+    ctx.lineCap = ctx.lineJoin = "round";
+    const projected = runs.map((run) => {
+      let colors = runColors.get(run);
+      if (!colors) {
+        colors = run.map((p) => cssColor(altitudeColor(p)));
+        runColors.set(run, colors);
+      }
+      return { xy: run.map((p) => project([p.lon, p.lat])), colors };
+    });
+    const joined = (a: { x: number }, b: { x: number }) =>
+      Math.abs(b.x - a.x) <= halfWorld;
+    // The casing: one path per run.
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = "#081424";
+    ctx.beginPath();
+    for (const { xy } of projected)
+      xy.forEach((p, i) =>
+        i && joined(xy[i - 1], p) ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y),
+      );
+    ctx.stroke();
+    // The colour: one stroke per run of equal colour.
+    ctx.lineWidth = 3;
+    for (const { xy, colors } of projected) {
+      for (let i = 1; i < xy.length;) {
+        const color = colors[i - 1];
+        ctx.strokeStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(xy[i - 1].x, xy[i - 1].y);
+        for (; i < xy.length && colors[i - 1] === color; i++)
+          if (joined(xy[i - 1], xy[i])) ctx.lineTo(xy[i].x, xy[i].y);
+          else ctx.moveTo(xy[i].x, xy[i].y);
+        ctx.stroke();
+      }
     }
     ctx.restore();
   }

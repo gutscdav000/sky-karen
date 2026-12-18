@@ -48,6 +48,7 @@ export class OrbitCamera {
   private halfWidth = 0;
   private halfHeight = 0;
   private framed?: readonly AirPoint[];
+  private framedCenter?: AirPoint;
   private wholeGlobe = false;
   resize(
     camera: PerspectiveCamera,
@@ -71,7 +72,7 @@ export class OrbitCamera {
     if (this.framed) {
       const tilt = this.pose.tilt;
       if (this.wholeGlobe) this.overview(this.framed);
-      else this.frame(this.framed, false);
+      else this.frame(this.framed, false, undefined, this.framedCenter);
       this.pose.tilt = tilt;
     }
   }
@@ -86,9 +87,17 @@ export class OrbitCamera {
       Math.hypot(1, this.focal / radius) - 1,
     );
   }
-  /** Fit a track (see flightTrack) on screen, centered on its middle point. */
-  frame(track: readonly AirPoint[], animate: boolean, now = performance.now()) {
-    const { lon, lat } = track[(track.length - 1) >> 1];
+  /**
+   * Fit a track (see flightTrack) on screen, centered on `center`: by default
+   * its middle point.
+   */
+  frame(
+    track: readonly AirPoint[],
+    animate: boolean,
+    now = performance.now(),
+    center?: AirPoint,
+  ) {
+    const { lon, lat } = center ?? track[(track.length - 1) >> 1];
     const to = {
       lon: lon * rad,
       lat: clampLat(lat * rad),
@@ -114,6 +123,7 @@ export class OrbitCamera {
       );
     }
     this.framed = track;
+    this.framedCenter = center;
     this.wholeGlobe = false;
     this.transition = animate
       ? { from: { ...this.pose }, to, start: now }
@@ -218,6 +228,7 @@ export class OrbitCamera {
   private manual() {
     this.transition = undefined;
     this.framed = undefined;
+    this.framedCenter = undefined;
   }
   tilt(degrees: number) {
     if (this.transition) this.manual();

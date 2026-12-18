@@ -14,6 +14,7 @@ import {
   type FlightSource,
 } from "../data.ts";
 import type { TraceState } from "../features/flight-mode/view.ts";
+import type { Trace } from "../domain/trace.ts";
 import type { Style } from "../rendering/themes/styles.ts";
 import type { Scene } from "../rendering/scene.ts";
 export class Explorer {
@@ -136,9 +137,29 @@ export class Explorer {
     const request = ++this.traceRequest;
     this.trace = { icao24 };
     load.call(this.source, icao24).then((result) => {
-      if (request === this.traceRequest && this.mode.kind === "flight")
-        this.trace = { icao24, result };
+      if (request !== this.traceRequest || this.mode.kind !== "flight") return;
+      this.trace = { icao24, result };
+      if (result.kind === "found") this.frameTrace();
     });
+  }
+  /** Flight mode only: the found trace of the tracked aircraft, to draw. */
+  get shownTrace(): Trace | undefined {
+    const r = this.trace?.result;
+    return this.mode.kind === "flight" &&
+      this.trace?.icao24 === this.mode.icao24 &&
+      r?.kind === "found"
+      ? r.trace
+      : undefined;
+  }
+  /** Fit the whole drawn trace on screen (leaves chase). */
+  frameTrace() {
+    const trace = this.shownTrace;
+    if (!trace || !this.scene) return;
+    if (this.chasing) this.chase(false);
+    this.scene.setTrace(trace);
+    this.scene.frameTrace(
+      !matchMedia("(prefers-reduced-motion: reduce)").matches,
+    );
   }
   /** Data sources to credit for the trace on screen; empty without one. */
   get traceAttribution(): readonly string[] {

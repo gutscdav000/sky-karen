@@ -126,9 +126,12 @@ export async function mockLive(browser, url) {
       /OpenSky Network\s*·\s*ADSB\.lol\s*\(ODbL\)/,
     );
     assert.ok(await page.locator("#live").isVisible());
-    // Back to live: the panel and the trace credit go, the button returns.
+    // The globe draws both legs of the trace.
+    await page.locator('#map[data-trace-legs="2"]').waitFor();
+    // Back to live: the panel, the path and the trace credit go, the button returns.
     await page.locator("#back-live").click();
     await page.locator("#flight").waitFor({ state: "detached" });
+    await page.locator("#map:not([data-trace-legs])").waitFor();
     assert.doesNotMatch(await text(page.locator("#attribution")), /ADSB/);
     await page.locator("#track").waitFor();
     // An aircraft without stored positions: "No history".
@@ -140,6 +143,7 @@ export async function mockLive(browser, url) {
         document.querySelector("#trace-state")?.textContent.trim() ===
         "No history for this aircraft",
     );
+    assert.equal(await page.locator("#map[data-trace-legs]").count(), 0);
     await page.keyboard.press("Escape");
     await page.locator("#flight").waitFor({ state: "detached" });
     assert.deepEqual(errors, []);
