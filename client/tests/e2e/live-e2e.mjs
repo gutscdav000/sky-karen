@@ -9,7 +9,7 @@ import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
-import { chromium } from "playwright-core";
+import { launchBrowser } from "./harness.mjs";
 import { preview } from "vite";
 import {
   startOpenSkyStub,
@@ -202,10 +202,7 @@ try {
     preview: { host: "127.0.0.1", port: 0, proxy: { "/api": api } },
   });
   const url = site.resolvedUrls.local[0];
-  browser = await chromium.launch({
-    channel: "chrome",
-    args: ["--enable-unsafe-swiftshader"],
-  });
+  browser = await launchBrowser();
   const page = await browser.newPage();
   page.setDefaultTimeout(20_000);
   const errors = [];

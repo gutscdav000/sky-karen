@@ -3,6 +3,7 @@
   import { Explorer } from "./state/explorer.svelte";
   import MapViewport from "./rendering/MapViewport.svelte";
   import FlightCard from "./features/flight-details/FlightCard.svelte";
+  import FlightPanel from "./features/flight-mode/FlightPanel.svelte";
   import FlightSearch from "./features/flight-search/FlightSearch.svelte";
   import CameraControls from "./features/map-controls/CameraControls.svelte";
   import StylePicker from "./features/map-controls/StylePicker.svelte";
@@ -51,6 +52,7 @@
       "/": () => search?.focus(),
       Escape: () => {
         if (app.chasing) app.chase(false);
+        else if (app.mode.kind === "flight") app.untrack();
       },
       ArrowLeft: () => app.scene?.rotate(24, 0),
       ArrowRight: () => app.scene?.rotate(-24, 0),
@@ -94,6 +96,7 @@
 <section>
   <FlightSearch {app} bind:search bind:searchPanel />
   <FlightCard {app} />
+  <FlightPanel {app} />
 </section>
 <CameraControls {app} bind:controls />
 <StylePicker {app} />

@@ -2,14 +2,14 @@
 // Frame route and Chase stay adjacent and tappable after rotation.
 import assert from "node:assert/strict";
 import { airport } from "./airport.mjs";
+import { testPage } from "./harness.mjs";
 export async function mobile(browser, url) {
-  const page = await browser.newPage({
+  const { page, blocked } = await testPage(browser, url, {
     viewport: { width: 320, height: 568 },
     hasTouch: true,
     isMobile: true,
     reducedMotion: "reduce",
   });
-  page.setDefaultTimeout(10000);
   try {
     await page.goto(url + "#/fusion");
     const chase = page.getByRole("button", { name: "Chase", exact: true });
@@ -47,6 +47,7 @@ export async function mobile(browser, url) {
       assert.equal(await page.getByRole("heading").textContent(), "BA178");
     }
     await airport(page);
+    assert.deepEqual(blocked, [], "requests that left the preview server");
   } finally {
     await page.close();
   }

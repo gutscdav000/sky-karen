@@ -1,7 +1,9 @@
 <script lang="ts">
+  import CreditList from "../flight-mode/CreditList.svelte";
   import { Play, Pause, RotateCcw } from "@lucide/svelte";
   import { clock, start, scrubs } from "../../data.ts";
   import type { Explorer } from "../../state/explorer.svelte";
+  import { credits } from "../flight-mode/view.ts";
   let { app }: { app: Explorer } = $props();
   const delay = $derived(Math.round(app.delayS ?? 0));
   const FEED_TEXT = {
@@ -18,6 +20,10 @@
     error: "Live data requests fail. Aircraft fade out as their data ages.",
   } as const;
   const feed = $derived(app.feed);
+  // The feed's credits, and the trace's while flight mode shows one.
+  const credited = $derived(
+    credits(feed?.attribution ?? [], app.traceAttribution),
+  );
 </script>
 
 <footer class="panel">
@@ -55,16 +61,7 @@
   <time>{clock(app.second)} <em>UTC</em></time>
   {#if feed && !scrubs(app.mode)}
     <small id="attribution">
-      Data ©
-      {#each feed.attribution as name, i}{#if i > 0}
-          ·
-        {/if}{#if name === "OpenSky Network"}<a
-            href="https://opensky-network.org/"
-            target="_blank"
-            rel="noreferrer"
-          >
-            {name}
-          </a>{:else}{name}{/if}{/each}
+      Data ©{" "}<CreditList list={credited} />
     </small>
   {/if}
   {#if scrubs(app.mode)}
@@ -135,7 +132,7 @@
     font-size: 11px;
     white-space: nowrap;
   }
-  #attribution a {
+  #attribution :global(a) {
     color: inherit;
   }
   #timeline {

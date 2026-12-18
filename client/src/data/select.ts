@@ -7,7 +7,14 @@ import { StubLiveSource } from "./dev/stub-live.ts";
 import { LiveSource } from "./live/source.ts";
 
 /** URL parameters that are not MotionConfig overrides. */
-const APP_PARAMS = ["source", "style", "region", "mockPoll", "probe"];
+const APP_PARAMS = [
+  "source",
+  "style",
+  "region",
+  "mockPoll",
+  "mockStep",
+  "probe",
+];
 
 /**
  * MotionConfig overrides from the URL, with the same names as the smoothing
@@ -35,11 +42,52 @@ function liveSource(q: URLSearchParams, label: string, client: ApiClient) {
   });
 }
 
+/** The test hook that `?source=mock-live&mockStep=N` adds to the page. */
+export interface MockControl {
+  /** The mock's current script step. */
+  readonly step: number;
+  /** Hold the script at step n from the next request on. */
+  setStep(n: number): void;
+}
+
+declare global {
+  interface Window {
+    skyKarenMock?: MockControl;
+  }
+}
+
+/**
+ * With `?mockStep=N`, the mock holds its script at step N instead of advancing
+ * it with the clock, and `window.skyKarenMock` lets a browser test move it.
+ */
+function mockScript(q: URLSearchParams): (() => number) | undefined {
+  const raw = q.get("mockStep");
+  if (raw === null) return undefined;
+  const start = Number(raw);
+  let step = Number.isInteger(start) && start >= 0 ? start : 0;
+  window.skyKarenMock = {
+    get step() {
+      return step;
+    },
+    setStep(n: number) {
+      if (!Number.isInteger(n) || n < 0)
+        throw new RangeError("mock step must be a whole number ≥ 0");
+      step = n;
+    },
+  };
+  return () => step;
+}
+
 /** The mock server loads on the first request, so the fixtures stay out of the main bundle. */
-function lazyMockFetch(pollS: number | undefined): Fetch {
+function lazyMockFetch(
+  pollS: number | undefined,
+  script: (() => number) | undefined,
+): Fetch {
   let mock: Promise<Fetch> | undefined;
   return async (url, init) => {
-    mock ??= import("./live/mock.ts").then((m) => m.mockLiveFetch({ pollS }));
+    mock ??= import("./live/mock.ts").then((m) =>
+      m.mockLiveFetch({ pollS, script }),
+    );
     return (await mock)(url, init);
   };
 }
@@ -49,7 +97,8 @@ function lazyMockFetch(pollS: number | undefined): Fetch {
  * - default: the simulator;
  * - `?source=live`: the server's /api/v1 on the same origin;
  * - `?source=mock-live`: the contract fixtures in a loop, no server
- *   (`&mockPoll=10` sets its poll interval in seconds);
+ *   (`&mockPoll=10` sets its poll interval in seconds, `&mockStep=0` holds
+ *   its script for tests);
  * - `?source=stub-live`: the dev-only stub with three parked aircraft.
  */
 export function sourceFor(search: string): FlightSource {
@@ -64,7 +113,10 @@ export function sourceFor(search: string): FlightSource {
       return liveSource(
         q,
         "Mock live · fixtures",
-        new ApiClient("/api/v1", lazyMockFetch(poll >= 1 ? poll : undefined)),
+        new ApiClient(
+          "/api/v1",
+          lazyMockFetch(poll >= 1 ? poll : undefined, mockScript(q)),
+        ),
       );
     }
     default:

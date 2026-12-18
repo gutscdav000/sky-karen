@@ -1,16 +1,21 @@
 // Live mode on the in-page mock server (?source=mock-live): the contract
 // fixtures replayed with advancing time. Aircraft appear, move, and leave.
+// ?mockStep=0 holds the mock's script (which aircraft are present, and the feed
+// status) at its first step: positions still advance, but an aircraft leaves
+// only when the test moves the script with setMockStep, whatever the runner's speed.
 import assert from "node:assert/strict";
+import { setMockStep, testPage } from "./harness.mjs";
 const text = async (locator) => (await locator.textContent()).trim();
 
 export async function mockLive(browser, url) {
-  const page = await browser.newPage({ reducedMotion: "reduce" });
-  page.setDefaultTimeout(8000);
+  const { page, blocked } = await testPage(browser, url, {
+    reducedMotion: "reduce",
+  });
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   try {
     // A 2 s mock poll: snapshots change quickly, and the draw delay is 2 + 5 s.
-    await page.goto(url + "?source=mock-live&mockPoll=2");
+    await page.goto(url + "?source=mock-live&mockPoll=2&mockStep=0");
     await page.locator("canvas[data-engine]").waitFor();
     // The badge shows the default delay (30 + 5 s) until the first response
     // sets the poll interval.
@@ -61,9 +66,11 @@ export async function mockLive(browser, url) {
       await page.getByRole("button", { name: "Exit chase" }).isVisible(),
     );
 
-    // The mock removes this aircraft at its fourth snapshot (8 s): the
-    // selection and the chase clear without errors.
-    await page.locator("h2").waitFor({ state: "detached", timeout: 20000 });
+    // Script step 4 removes this aircraft: the selection and the chase clear
+    // without errors.
+    assert.equal(await page.locator("h2").textContent(), "RYR12KP");
+    await setMockStep(page, 4);
+    await page.locator("h2").waitFor({ state: "detached" });
     assert.equal(
       await page.getByRole("button", { name: "Exit chase" }).count(),
       0,
@@ -97,7 +104,46 @@ export async function mockLive(browser, url) {
     await page.locator("input[placeholder]").fill("D-AIUA");
     await page.keyboard.press("Enter");
     assert.equal(await page.locator("h2").textContent(), "DLH4AB");
+
+    // Track this flight: flight mode loads the trace fixture and credits
+    // ADSB.lol with its ODbL license next to OpenSky.
+    await page.locator("#track").click();
+    await page.locator("#flight").waitFor();
+    assert.equal(await page.locator("#track").count(), 0);
+    await page.waitForFunction(
+      () =>
+        document.querySelector("#trace-state")?.textContent.trim() ===
+        "2 legs · 8 positions",
+    );
+    // The fixture is a fresh answer: no stale warning.
+    assert.equal(await page.locator("#trace-stale").count(), 0);
+    assert.match(
+      await text(page.locator("#trace-credit")),
+      /ADSB\.lol \(ODbL\)/,
+    );
+    assert.match(
+      await text(page.locator("#attribution")),
+      /OpenSky Network\s*·\s*ADSB\.lol\s*\(ODbL\)/,
+    );
+    assert.ok(await page.locator("#live").isVisible());
+    // Back to live: the panel and the trace credit go, the button returns.
+    await page.locator("#back-live").click();
+    await page.locator("#flight").waitFor({ state: "detached" });
+    assert.doesNotMatch(await text(page.locator("#attribution")), /ADSB/);
+    await page.locator("#track").waitFor();
+    // An aircraft without stored positions: "No history".
+    await page.locator("input[placeholder]").fill("a1b2c3");
+    await page.keyboard.press("Enter");
+    await page.locator("#track").click();
+    await page.waitForFunction(
+      () =>
+        document.querySelector("#trace-state")?.textContent.trim() ===
+        "No history for this aircraft",
+    );
+    await page.keyboard.press("Escape");
+    await page.locator("#flight").waitFor({ state: "detached" });
     assert.deepEqual(errors, []);
+    assert.deepEqual(blocked, [], "requests that left the preview server");
   } finally {
     await page.close();
   }
@@ -107,13 +153,14 @@ export async function mockLive(browser, url) {
 // and the camera returns to the globe when the aircraft leaves the feed.
 export async function mockLiveChase(browser, url) {
   // Full motion: the exit blends the chase camera into the globe view.
-  const page = await browser.newPage();
-  page.setDefaultTimeout(8000);
+  const { page, blocked } = await testPage(browser, url);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   try {
     // No draw delay and 1 s of dead reckoning: aircraft go predicted, then stale.
-    await page.goto(url + "?source=mock-live&mockPoll=2&delay=0&drMax=1");
+    await page.goto(
+      url + "?source=mock-live&mockPoll=2&mockStep=0&delay=0&drMax=1",
+    );
     await page.locator("canvas[data-engine]").waitFor();
     await page.locator("input[placeholder]").focus();
     const ryanair = page.locator("#results button", { hasText: "RYR12KP" });
@@ -128,16 +175,28 @@ export async function mockLiveChase(browser, url) {
     await page.waitForFunction(
       () => document.querySelector("#chase-hud")?.dataset.phase === "stale",
     );
-    // The mock removes the aircraft: chase ends, the HUD goes, the globe returns.
-    await page.locator("h2").waitFor({ state: "detached", timeout: 20000 });
+    // Script step 4 removes the aircraft: chase ends, the HUD goes, the globe
+    // returns once the exit blend ends.
+    await setMockStep(page, 4);
+    await page.locator("h2").waitFor({ state: "detached" });
     assert.equal(await hud.count(), 0);
-    await page.waitForTimeout(1200);
+    // The blend takes 900 ms of page time (EXIT_MS in src/rendering/scene.ts).
+    // Wait for 1.2 s of it to pass, then for two more drawn frames.
+    const gone = await page.evaluate(() => performance.now());
+    await page.waitForFunction((t) => performance.now() > t + 1200, gone);
+    await page.evaluate(
+      () =>
+        new Promise((done) =>
+          requestAnimationFrame(() => requestAnimationFrame(done)),
+        ),
+    );
     assert.equal(
       await page.locator("#detail-map").getAttribute("data-mode"),
       "hidden",
     );
     assert.ok(await page.locator("canvas[data-engine]").isVisible());
     assert.deepEqual(errors, []);
+    assert.deepEqual(blocked, [], "requests that left the preview server");
   } finally {
     await page.close();
   }

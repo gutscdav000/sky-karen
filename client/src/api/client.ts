@@ -3,6 +3,7 @@ import type {
   ErrorCode,
   LiveQuery,
   LiveResponse,
+  TraceResponse,
 } from "./types.ts";
 
 /** A fetch function; tests and the mock-live source pass their own. */
@@ -33,6 +34,11 @@ export type LiveResult =
 
 export type AircraftResult =
   | { kind: "data"; body: AircraftResponse }
+  | ApiError
+  | { kind: "network"; message: string };
+
+export type TraceApiResult =
+  | { kind: "data"; body: TraceResponse }
   | ApiError
   | { kind: "network"; message: string };
 
@@ -127,6 +133,95 @@ export class ApiClient {
       };
     return { kind: "data", body: body as AircraftResponse };
   }
+
+  /**
+   * GET /aircraft/{icao24}/trace: stored positions over about the last 24 h.
+   * A 404 is code `not_found`; a 503 carries `retryAfterS`.
+   */
+  async trace(icao24: string): Promise<TraceApiResult> {
+    let response: Response;
+    try {
+      response = await this.fetch(
+        `${this.base}/aircraft/${encodeURIComponent(icao24)}/trace`,
+        { headers: { Accept: "application/json" } },
+      );
+    } catch (e) {
+      return { kind: "network", message: String((e as Error)?.message ?? e) };
+    }
+    let body: unknown;
+    try {
+      body = await response.json();
+    } catch {
+      body = undefined;
+    }
+    if (!response.ok) return errorResult(response, body);
+    const problem = traceProblem(body);
+    if (problem)
+      return {
+        kind: "error",
+        status: 0,
+        code: "unknown",
+        message: `invalid /trace response: ${problem}`,
+      };
+    return { kind: "data", body: body as TraceResponse };
+  }
+}
+
+const isNumberOrNull = (v: unknown) => v === null || typeof v === "number";
+const isNames = (v: unknown) =>
+  Array.isArray(v) &&
+  v.length > 0 &&
+  v.every((s) => typeof s === "string" && s.length > 0);
+
+/** Column checks of one trace leg: every value must pass. */
+const LEG_COLUMNS: Record<string, (v: unknown) => boolean> = {
+  t: Number.isInteger,
+  lat: (v) => typeof v === "number",
+  lon: (v) => typeof v === "number",
+  alt: isNumberOrNull,
+  gs: isNumberOrNull,
+  trk: isNumberOrNull,
+  gnd: (v) => v === 0 || v === 1,
+};
+
+/**
+ * A short reason why a body is not a usable /trace response, or null. Checks
+ * version, the credit lists and that every leg has equal, non-empty columns.
+ */
+export function traceProblem(body: unknown): string | null {
+  if (!body || typeof body !== "object") return "not an object";
+  const b = body as Record<string, unknown>;
+  if (b.v !== 1) return `unsupported version ${String(b.v)}`;
+  if (typeof b.icao24 !== "string") return "icao24 is not a string";
+  if (typeof b.server_time !== "number") return "server_time is not a number";
+  if (typeof b.fetched_at !== "number") return "fetched_at is not a number";
+  if (b.fetched_at > b.server_time) return "fetched_at is after server_time";
+  if (
+    b.stale_reason !== null &&
+    b.stale_reason !== "budget_exhausted" &&
+    b.stale_reason !== "upstream_unavailable"
+  )
+    return `unknown stale_reason ${String(b.stale_reason)}`;
+  if (!isNames(b.sources)) return "sources is not a list of names";
+  if (!isNames(b.attribution)) return "attribution is not a list of names";
+  if (!Array.isArray(b.legs) || b.legs.length === 0)
+    return "legs is not a non-empty array";
+  for (const [i, raw] of b.legs.entries()) {
+    const leg = raw as Record<string, unknown> | null;
+    if (!leg || typeof leg !== "object") return `legs[${i}] is not an object`;
+    if (!Number.isInteger(leg.start) || !Number.isInteger(leg.end))
+      return `legs[${i}] start or end is not an integer`;
+    if (typeof leg.ongoing !== "boolean")
+      return `legs[${i}].ongoing is not a boolean`;
+    const n = (leg.t as unknown[] | undefined)?.length;
+    if (!n) return `legs[${i}].t is empty`;
+    for (const [column, ok] of Object.entries(LEG_COLUMNS)) {
+      const values = leg[column];
+      if (!Array.isArray(values) || values.length !== n || !values.every(ok))
+        return `legs[${i}].${column} does not match legs[${i}].t`;
+    }
+  }
+  return null;
 }
 
 const isText = (v: unknown) => v === null || typeof v === "string";

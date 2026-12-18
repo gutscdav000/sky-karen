@@ -125,6 +125,14 @@ section {
   top: 102px;
   width: 299px;
   pointer-events: none;
+  /* The column (search, details card, flight panel) stops above the playback
+     bar in every mode and scrolls when it is taller than the space left, so
+     nothing in it ever sits under the bar. */
+  bottom: 110px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #b1cee955 transparent;
 }
 section > * {
   position: relative !important;
@@ -576,6 +584,9 @@ button {
   section {
     top: 56px;
     width: calc(100% - 20px);
+  }
+  section {
+    bottom: 68px;
   }
   .search {
     width: calc(100% - 54px);

@@ -14,3 +14,5 @@ export type ApiErrorBody = Schemas["Error"] | Schemas["ErrorUnavailable"];
 export type LiveQuery = NonNullable<
   operations["getLive"]["parameters"]["query"]
 >;
+export type TraceResponse = Schemas["TraceResponse"];
+export type TraceLegColumns = Schemas["TraceLeg"];

@@ -32,6 +32,8 @@ import {
 } from "./poller.ts";
 import { LiveStore, toSample, type LiveRow } from "./store.ts";
 import { AircraftDetailsCache } from "./aircraft.ts";
+import { loadTrace } from "./trace.ts";
+import type { TraceResult } from "../../domain/trace.ts";
 
 const FEET_PER_M = 1 / 0.3048;
 const KNOTS_PER_MPS = 3600 / 1852;
@@ -96,6 +98,7 @@ export class LiveSource implements FlightSource {
   private readonly model: MotionModel;
   private readonly clock: ClockOffset;
   private readonly store = new LiveStore();
+  private readonly client: ApiClient;
   private readonly aircraft: AircraftDetailsCache;
   private readonly poller: LivePoller;
   private readonly byId = new Map<string, LiveFlight>();
@@ -118,6 +121,7 @@ export class LiveSource implements FlightSource {
     this.model = new MotionModel(options.motion);
     this.clock = new ClockOffset(this.model.config);
     this.fixedPollS = options.fixedPollS ?? false;
+    this.client = options.client;
     this.aircraft = new AircraftDetailsCache(options.client);
     this.poller = new LivePoller(
       options.client,
@@ -167,6 +171,10 @@ export class LiveSource implements FlightSource {
 
   details(icao24: string): Promise<DetailsResult> {
     return this.aircraft.get(icao24);
+  }
+
+  trace(icao24: string): Promise<TraceResult> {
+    return loadTrace(this.client, icao24);
   }
 
   loadedDetails(icao24: string): AircraftDetails | undefined {
