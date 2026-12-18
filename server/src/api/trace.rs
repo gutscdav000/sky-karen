@@ -7,7 +7,9 @@
 //! - A trace is reused for [`TraceCacheSettings::ttl`] (5 minutes, the
 //!   contract's `Cache-Control: max-age=300`). After that it is fetched
 //!   again, but the old copy stays in the cache: when the budget is spent or
-//!   ADSB.lol fails, it is served with `stale: true`.
+//!   ADSB.lol fails, it is served with `stale_reason` saying which. Every
+//!   copy keeps the time it was fetched, which the answer reports as
+//!   `fetched_at`.
 //! - "ADSB.lol has no trace" is reused for
 //!   [`TraceCacheSettings::not_found_ttl`] (1 minute), so repeated clicks on
 //!   an aircraft without a trace do not spend the budget. It is never served
@@ -86,18 +88,36 @@ pub(super) struct TraceLookup {
     in_flight: Mutex<HashMap<Icao24, Arc<OnceCell<Outcome>>>>,
 }
 
+/// A trace as ADSB.lol sent it, in contract form, with when it arrived.
+#[derive(Debug, Clone)]
+pub(super) struct Fetched {
+    pub(super) legs: Arc<[Leg]>,
+    pub(super) fetched_at: Timestamp,
+}
+
 /// What a request gets.
 #[derive(Debug, Clone)]
 pub(super) struct Served {
-    pub(super) legs: Arc<[Leg]>,
-    pub(super) stale: bool,
+    pub(super) trace: Fetched,
+    /// `None` for a fresh answer; else why an old copy is served.
+    pub(super) stale_reason: Option<StaleReason>,
+}
+
+/// The contract's `TraceStaleReason`: why an old cached copy is served.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum StaleReason {
+    /// The daily ADSB.lol request budget is spent.
+    BudgetExhausted,
+    /// ADSB.lol failed.
+    UpstreamUnavailable,
 }
 
 /// The result of one ADSB.lol request (or of a fresh cache entry found by a
 /// request that waited for the lock), shared by every waiting request.
 #[derive(Debug, Clone)]
 enum Outcome {
-    Found(Arc<[Leg]>),
+    Found(Fetched),
     NotFound,
     BudgetExhausted { resets_at: Timestamp },
     Unavailable { retry_after: Option<Duration> },
@@ -125,7 +145,7 @@ impl TraceLookup {
     }
 
     /// The trace of `icao24`: fresh from the cache, else from ADSB.lol,
-    /// else an expired cached copy marked stale.
+    /// else the newest cached copy with the reason it is stale.
     pub(super) async fn get(&self, icao24: Icao24) -> Result<Served, ApiError> {
         // Bound first, so the cache lock is not held across the fetch.
         let cached = self.cache().fresh(icao24, Instant::now());
@@ -134,10 +154,16 @@ impl TraceLookup {
             None => self.fetch_once(icao24).await,
         };
         match outcome {
-            Outcome::Found(legs) => Ok(Served { legs, stale: false }),
+            Outcome::Found(trace) => Ok(Served {
+                trace,
+                stale_reason: None,
+            }),
             Outcome::NotFound => Err(not_found(icao24)),
             failure => match self.cache().newest(icao24) {
-                Some(legs) => Ok(Served { legs, stale: true }),
+                Some(trace) => Ok(Served {
+                    trace,
+                    stale_reason: Some(stale_reason(&failure)),
+                }),
                 None => Err(failure_error(&failure)),
             },
         }
@@ -173,7 +199,10 @@ impl TraceLookup {
                 if legs.is_empty() {
                     Outcome::NotFound
                 } else {
-                    Outcome::Found(legs.into())
+                    Outcome::Found(Fetched {
+                        legs: legs.into(),
+                        fetched_at: Timestamp::now(),
+                    })
                 }
             }
             Ok(None) => Outcome::NotFound,
@@ -195,9 +224,9 @@ impl TraceLookup {
             }
         };
         match &outcome {
-            Outcome::Found(legs) => {
+            Outcome::Found(trace) => {
                 self.cache()
-                    .insert(icao24, Stored::Found(legs.clone()), Instant::now());
+                    .insert(icao24, Stored::Found(trace.clone()), Instant::now());
             }
             Outcome::NotFound => self
                 .cache()
@@ -220,6 +249,16 @@ impl TraceLookup {
 
 fn not_found(icao24: Icao24) -> ApiError {
     ApiError::NotFound(format!("ADSB.lol has no stored positions for {icao24}"))
+}
+
+/// Why a failed fetch makes the answer an old cached copy.
+fn stale_reason(failure: &Outcome) -> StaleReason {
+    match failure {
+        Outcome::BudgetExhausted { .. } => StaleReason::BudgetExhausted,
+        Outcome::Unavailable { .. } | Outcome::Found(_) | Outcome::NotFound => {
+            StaleReason::UpstreamUnavailable
+        }
+    }
 }
 
 fn failure_error(failure: &Outcome) -> ApiError {
@@ -369,7 +408,8 @@ struct TraceBody<'a> {
     v: u8,
     icao24: String,
     server_time: f64,
-    stale: bool,
+    fetched_at: f64,
+    stale_reason: Option<StaleReason>,
     sources: [&'static str; 1],
     attribution: [&'static str; 1],
     legs: Vec<LegBody<'a>>,
@@ -393,8 +433,12 @@ struct LegBody<'a> {
 impl<'a> TraceBody<'a> {
     fn new(icao24: Icao24, served: &'a Served, now: Timestamp) -> Self {
         let server_time = unix_seconds(now);
-        let count = served.legs.len();
+        // The contract promises `fetched_at <= server_time`, even if the
+        // wall clock stepped back since the fetch.
+        let fetched_at = unix_seconds(served.trace.fetched_at.min(now));
+        let count = served.trace.legs.len();
         let legs = served
+            .trace
             .legs
             .iter()
             .enumerate()
@@ -420,7 +464,8 @@ impl<'a> TraceBody<'a> {
             v: 1,
             icao24: icao24.to_string(),
             server_time,
-            stale: served.stale,
+            fetched_at,
+            stale_reason: served.stale_reason,
             sources: [ADSBLOL],
             attribution: [ADSBLOL],
             legs,
@@ -433,7 +478,7 @@ impl<'a> TraceBody<'a> {
 /// What the cache holds for one aircraft.
 #[derive(Debug, Clone)]
 enum Stored {
-    Found(Arc<[Leg]>),
+    Found(Fetched),
     NotFound,
 }
 
@@ -476,20 +521,20 @@ impl TraceCache {
         self.uses += 1;
         entry.last_used = self.uses;
         Some(match &entry.stored {
-            Stored::Found(legs) => Outcome::Found(legs.clone()),
+            Stored::Found(trace) => Outcome::Found(trace.clone()),
             Stored::NotFound => Outcome::NotFound,
         })
     }
 
     /// The stored trace for `icao24`, however old.
-    fn newest(&mut self, icao24: Icao24) -> Option<Arc<[Leg]>> {
+    fn newest(&mut self, icao24: Icao24) -> Option<Fetched> {
         let entry = self.entries.get_mut(&icao24)?;
-        let Stored::Found(legs) = &entry.stored else {
+        let Stored::Found(trace) = &entry.stored else {
             return None;
         };
         self.uses += 1;
         entry.last_used = self.uses;
-        Some(legs.clone())
+        Some(trace.clone())
     }
 
     /// Stores the answer for `icao24`, replacing any older one. When the
@@ -561,12 +606,15 @@ mod tests {
         }
     }
 
-    fn render(legs: Vec<Leg>, stale: bool, now_s: i64) -> Value {
-        let served = Served {
-            legs: legs.into(),
-            stale,
-        };
+    fn render(legs: Vec<Leg>, stale_reason: Option<StaleReason>, now_s: i64) -> Value {
         let now = Timestamp::from_second(now_s).unwrap();
+        let served = Served {
+            trace: Fetched {
+                legs: legs.into(),
+                fetched_at: now - SignedDuration::from_secs(5),
+            },
+            stale_reason,
+        };
         serde_json::to_value(TraceBody::new(icao("3c6444"), &served, now)).unwrap()
     }
 
@@ -581,7 +629,7 @@ mod tests {
         geometric.true_track = None;
         let body = render(
             legs(&trace(vec![point(0, false), ground, geometric])),
-            false,
+            None,
             0,
         );
         let leg = &body["legs"][0];
@@ -632,18 +680,55 @@ mod tests {
                 point(5_000_000, true),
             ]))
         };
-        let body = render(legs(), false, 5900);
+        let body = render(legs(), None, 5900);
         assert_eq!(body["legs"][0]["ongoing"], false);
         assert_eq!(body["legs"][1]["ongoing"], true);
         assert_eq!(body["legs"][1]["start"], 5000);
         assert_eq!(body["legs"][1]["end"], 5000);
-        let body = render(legs(), true, 5901);
+        let body = render(legs(), Some(StaleReason::BudgetExhausted), 5901);
         assert_eq!(body["legs"][1]["ongoing"], false);
-        assert_eq!(body["stale"], true);
+        assert_eq!(body["stale_reason"], "budget_exhausted");
         assert_eq!(body["sources"], json!(["ADSB.lol"]));
         assert_eq!(body["attribution"], json!(["ADSB.lol"]));
         assert_eq!(body["v"], 1);
         assert_eq!(body["server_time"], 5901.0);
+        assert_eq!(body["fetched_at"], 5896.0);
+    }
+
+    #[test]
+    fn stale_reason_renders_as_the_contract_enum_or_null() {
+        let one = || legs(&trace(vec![point(0, false)]));
+        assert_eq!(render(one(), None, 10)["stale_reason"], Value::Null);
+        assert_eq!(
+            render(one(), Some(StaleReason::UpstreamUnavailable), 10)["stale_reason"],
+            "upstream_unavailable"
+        );
+        assert_eq!(
+            stale_reason(&Outcome::BudgetExhausted {
+                resets_at: Timestamp::UNIX_EPOCH
+            }),
+            StaleReason::BudgetExhausted
+        );
+        assert_eq!(
+            stale_reason(&Outcome::Unavailable { retry_after: None }),
+            StaleReason::UpstreamUnavailable
+        );
+    }
+
+    #[test]
+    fn fetched_at_is_never_after_server_time() {
+        let now = Timestamp::from_second(1000).unwrap();
+        let served = Served {
+            trace: Fetched {
+                legs: legs(&trace(vec![point(0, false)])).into(),
+                // The wall clock stepped back after the fetch.
+                fetched_at: now + SignedDuration::from_secs(3),
+            },
+            stale_reason: None,
+        };
+        let body = serde_json::to_value(TraceBody::new(icao("3c6444"), &served, now)).unwrap();
+        assert_eq!(body["fetched_at"], 1000.0);
+        assert_eq!(body["server_time"], 1000.0);
     }
 
     fn settings(ttl_s: u64, not_found_s: u64, capacity: usize) -> TraceCacheSettings {
@@ -655,7 +740,10 @@ mod tests {
     }
 
     fn found() -> Stored {
-        Stored::Found(legs(&trace(vec![point(0, false)])).into())
+        Stored::Found(Fetched {
+            legs: legs(&trace(vec![point(0, false)])).into(),
+            fetched_at: Timestamp::from_second(42).unwrap(),
+        })
     }
 
     #[test]
@@ -668,7 +756,9 @@ mod tests {
         let at = |s| start + Duration::from_secs(s);
         assert!(matches!(cache.fresh(a, at(299)), Some(Outcome::Found(_))));
         assert!(cache.fresh(a, at(300)).is_none());
-        assert!(cache.newest(a).is_some());
+        // The old copy keeps the time it was fetched.
+        let newest = cache.newest(a).unwrap();
+        assert_eq!(newest.fetched_at, Timestamp::from_second(42).unwrap());
     }
 
     #[test]

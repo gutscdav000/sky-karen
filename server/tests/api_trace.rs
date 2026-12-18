@@ -1,6 +1,7 @@
 //! `GET /api/v1/aircraft/{icao24}/trace` against a mock ADSB.lol: the
 //! response shape (validated against `contracts/api-v1.openapi.yaml`), the
-//! cache, the stale and error paths, and the ADSB.lol entry in `/status`.
+//! cache, `fetched_at`, the stale paths with their `stale_reason`, the error
+//! paths, and the ADSB.lol entry in `/status`.
 //!
 //! The router is called in memory. The contract lives outside `server/`;
 //! the hermetic Nix test build only sees `server/`, so the schema checks
@@ -148,6 +149,12 @@ struct Reply {
 }
 
 impl Reply {
+    fn f64(&self, field: &str) -> f64 {
+        self.body[field]
+            .as_f64()
+            .unwrap_or_else(|| panic!("{field} is a number: {}", self.body))
+    }
+
     fn header(&self, name: header::HeaderName) -> Option<&str> {
         self.headers.get(name).map(|v| v.to_str().unwrap())
     }
@@ -164,6 +171,12 @@ async fn get(app: &axum::Router, uri: &str) -> Reply {
         headers,
         body: serde_json::from_slice(&bytes).expect("body is JSON"),
     }
+}
+
+fn now_s() -> f64 {
+    #[allow(clippy::cast_precision_loss)]
+    let millis = Timestamp::now().as_millisecond() as f64;
+    millis / 1000.0
 }
 
 fn assert_error(reply: &Reply, status: StatusCode, code: &str) {
@@ -185,7 +198,9 @@ async fn a_trace_is_split_into_legs_and_matches_the_contract() {
     mock(&server, ok_json(two_legs_ending(60)), 1).await;
     let app = app(client(&server, 10), TraceCacheSettings::default());
 
+    let before = now_s();
     let reply = get(&app, ENDPOINT).await;
+    let after = now_s();
 
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
     assert_eq!(reply.header(header::CACHE_CONTROL), Some("max-age=300"));
@@ -194,7 +209,11 @@ async fn a_trace_is_split_into_legs_and_matches_the_contract() {
     assert_leg_invariants(body);
     assert_eq!(body["v"], 1);
     assert_eq!(body["icao24"], "3c6444");
-    assert_eq!(body["stale"], false);
+    assert_eq!(body["stale_reason"], Value::Null);
+    // Fetched during this request, and no later than the response.
+    let fetched_at = reply.f64("fetched_at");
+    assert!(before <= fetched_at && fetched_at <= after, "{fetched_at}");
+    assert!(fetched_at <= reply.f64("server_time"));
     assert_eq!(body["sources"], json!(["ADSB.lol"]));
     assert_eq!(body["attribution"], json!(["ADSB.lol"]));
 
@@ -248,11 +267,16 @@ async fn a_cached_trace_spends_no_second_request() {
     let app = app(client.clone(), TraceCacheSettings::default());
 
     let first = get(&app, ENDPOINT).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
     let second = get(&app, ENDPOINT).await;
 
     assert_eq!(second.status, StatusCode::OK);
     assert_eq!(second.body["legs"], first.body["legs"]);
-    assert_eq!(second.body["stale"], false);
+    assert_eq!(second.body["stale_reason"], Value::Null);
+    // A cache hit reports when the trace was fetched, not when it was asked.
+    assert_eq!(second.body["fetched_at"], first.body["fetched_at"]);
+    assert!(second.f64("server_time") - second.f64("fetched_at") >= 0.05);
+    assert_valid("TraceResponse", &second.body);
     assert_eq!(client.remaining_requests(), 9);
 }
 
@@ -279,19 +303,23 @@ async fn concurrent_requests_share_one_upstream_request() {
 }
 
 #[tokio::test]
-async fn a_spent_budget_serves_the_cached_copy_as_stale() {
+async fn a_spent_budget_serves_the_cached_copy_with_its_reason() {
     let server = MockServer::start().await;
     mock(&server, ok_json(TWO_LEGS.to_owned()), 1).await;
     let app = app(client(&server, 1), expiring());
 
     let first = get(&app, ENDPOINT).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
     let stale = get(&app, ENDPOINT).await;
 
-    assert_eq!(first.body["stale"], false);
+    assert_eq!(first.body["stale_reason"], Value::Null);
     assert_eq!(stale.status, StatusCode::OK);
     assert_eq!(stale.header(header::CACHE_CONTROL), Some("max-age=300"));
-    assert_eq!(stale.body["stale"], true);
+    assert_eq!(stale.body["stale_reason"], "budget_exhausted");
     assert_eq!(stale.body["legs"], first.body["legs"]);
+    // The old copy keeps the time it was fetched.
+    assert_eq!(stale.body["fetched_at"], first.body["fetched_at"]);
+    assert!(stale.f64("server_time") > stale.f64("fetched_at"));
     assert_valid("TraceResponse", &stale.body);
 }
 
@@ -317,7 +345,7 @@ async fn a_spent_budget_without_a_cached_copy_is_503_until_the_window_ends() {
 }
 
 #[tokio::test]
-async fn an_upstream_failure_serves_the_cached_copy_or_503() {
+async fn an_upstream_failure_serves_the_cached_copy_with_its_reason_or_503() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path(UPSTREAM))
@@ -337,10 +365,14 @@ async fn an_upstream_failure_serves_the_cached_copy_or_503() {
         .await;
     let app = app(client(&server, 10), expiring());
 
-    assert_eq!(get(&app, ENDPOINT).await.body["stale"], false);
+    let first = get(&app, ENDPOINT).await;
+    assert_eq!(first.body["stale_reason"], Value::Null);
     let stale = get(&app, ENDPOINT).await;
     assert_eq!(stale.status, StatusCode::OK);
-    assert_eq!(stale.body["stale"], true);
+    assert_eq!(stale.body["stale_reason"], "upstream_unavailable");
+    assert_eq!(stale.body["fetched_at"], first.body["fetched_at"]);
+    assert_eq!(stale.body["legs"], first.body["legs"]);
+    assert_valid("TraceResponse", &stale.body);
 
     let reply = get(&app, "/api/v1/aircraft/a1b2c3/trace").await;
     assert_error(
