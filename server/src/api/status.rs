@@ -137,7 +137,10 @@ impl StatusSource for NotStarted {
 }
 
 pub(super) async fn get_status(State(state): State<AppState>) -> Response {
-    let status = state.status.status();
+    let mut status = state.status.status();
+    if let Some(trace) = &state.trace {
+        status.budgets.push(trace.budget());
+    }
     let body = StatusBody::new(Timestamp::now(), &status, &state.build);
     let mut response = Json(body).into_response();
     response

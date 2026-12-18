@@ -1,0 +1,8 @@
+{"icao":"3c6444","r":"D-AIUA","t":"A320","dbFlags":0,"desc":"AIRBUS A-320","ownOp":"Lufthansa","year":"2012","version":"readsb 3.16.15 05df27d","timestamp":1797391805,"trace":[
+[0.0,40.471934,-3.562641,"ground",0.0,null,0,null,null,"adsb_icao",null,null,null,null],
+[295.4,40.615218,-3.410772,5000,250.0,38.21,0,1500,null,"adsb_icao",null,null,null,null],
+[295.9,40.615901,-3.409914,5100,251.0,38.3,0,1500,null,"adsb_icao",null,null,null,null],
+[3600.0,46.521144,3.880123,37000,459.0,47.94,0,0,null,"adsb_icao",37100,null,null,null],
+[7200.0,50.033012,8.570123,"ground",14.0,250.3,2,null,null,"adsb_icao",null,null,null,null],
+[7500.0,50.028411,8.521071,2000,160.0,249.84,0,1200,null,"adsb_icao",null,null,null,null]
+]}

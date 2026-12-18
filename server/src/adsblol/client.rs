@@ -113,6 +113,12 @@ impl Client {
         self.budget().remaining(Timestamp::now())
     }
 
+    /// Requests the client may send per 24-hour quota window.
+    #[must_use]
+    pub fn daily_request_limit(&self) -> u32 {
+        self.budget().limit()
+    }
+
     fn budget(&self) -> MutexGuard<'_, Budget> {
         lock(&self.inner.budget)
     }
