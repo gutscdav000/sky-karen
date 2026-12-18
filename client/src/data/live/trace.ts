@@ -4,12 +4,19 @@ import type { ApiClient } from "../../api/client.ts";
 import type { TraceResponse } from "../../api/types.ts";
 import type { Trace, TraceResult } from "../../domain/trace.ts";
 
+const STALE_REASONS = {
+  fresh: null,
+  budget_exhausted: "budget",
+  upstream_unavailable: "upstream",
+} as const;
+
 /** Provider-neutral trace of a contract body. */
 export function toTrace(body: TraceResponse): Trace {
   return {
     icao24: body.icao24,
     serverTime: body.server_time,
-    stale: body.stale,
+    fetchedAt: body.fetched_at,
+    staleReason: STALE_REASONS[body.stale_reason ?? "fresh"],
     sources: body.sources,
     attribution: body.attribution,
     legs: body.legs.map((leg) => ({

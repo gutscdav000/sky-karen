@@ -194,7 +194,14 @@ export function traceProblem(body: unknown): string | null {
   if (b.v !== 1) return `unsupported version ${String(b.v)}`;
   if (typeof b.icao24 !== "string") return "icao24 is not a string";
   if (typeof b.server_time !== "number") return "server_time is not a number";
-  if (typeof b.stale !== "boolean") return "stale is not a boolean";
+  if (typeof b.fetched_at !== "number") return "fetched_at is not a number";
+  if (b.fetched_at > b.server_time) return "fetched_at is after server_time";
+  if (
+    b.stale_reason !== null &&
+    b.stale_reason !== "budget_exhausted" &&
+    b.stale_reason !== "upstream_unavailable"
+  )
+    return `unknown stale_reason ${String(b.stale_reason)}`;
   if (!isNames(b.sources)) return "sources is not a list of names";
   if (!isNames(b.attribution)) return "attribution is not a list of names";
   if (!Array.isArray(b.legs) || b.legs.length === 0)

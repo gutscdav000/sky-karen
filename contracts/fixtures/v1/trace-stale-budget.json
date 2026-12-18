@@ -2,7 +2,8 @@
   "v": 1,
   "icao24": "3c6444",
   "server_time": 1797437415.3,
-  "stale": true,
+  "fetched_at": 1797436210.2,
+  "stale_reason": "budget_exhausted",
   "sources": ["ADSB.lol"],
   "attribution": ["ADSB.lol"],
   "legs": [

@@ -60,7 +60,8 @@ function leg(
 const traceOf = (...legs: TraceLeg[]): Trace => ({
   icao24: "3c6444",
   serverTime: 0,
-  stale: false,
+  fetchedAt: 0,
+  staleReason: null,
   sources: ["ADSB.lol"],
   attribution: ["ADSB.lol"],
   legs,
@@ -410,7 +411,13 @@ describe("Explorer flight scrub", () => {
     expect(pending).toHaveLength(2);
     // While it loads, the old trace stays.
     expect(app.shownTrace).toBe(trace);
-    const newer = { ...trace, serverTime: trace.serverTime + 300 };
+    // The server could not refresh it: an old cached copy still replaces the
+    // shown trace, and the panel warns from its staleReason.
+    const newer = {
+      ...trace,
+      serverTime: trace.serverTime + 300,
+      staleReason: "upstream" as const,
+    };
     pending[1]({ kind: "found", trace: newer });
     await flush();
     expect(app.shownTrace).toBe(newer);

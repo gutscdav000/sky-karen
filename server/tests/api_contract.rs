@@ -249,7 +249,9 @@ fn the_validator_accepts_the_fixtures_and_rejects_a_broken_one() {
     assert_valid(&contract, "Error", &fixture("error-bad_request.json"));
     let trace = fixture("trace.json");
     assert_valid(&contract, "TraceResponse", &trace);
-    assert_valid(&contract, "TraceResponse", &fixture("trace-stale.json"));
+    for name in ["trace-stale-budget.json", "trace-stale-upstream.json"] {
+        assert_valid(&contract, "TraceResponse", &fixture(name));
+    }
     for name in [
         "error-upstream_unavailable.json",
         "error-budget_exhausted.json",
@@ -269,8 +271,17 @@ fn the_validator_accepts_the_fixtures_and_rejects_a_broken_one() {
     let mut broken = trace.clone();
     broken["legs"] = json!([]);
     assert_invalid(&contract, "TraceResponse", &broken);
-    let mut broken = trace;
+    let mut broken = trace.clone();
     broken["legs"][0]["trk"][1] = json!(360);
+    assert_invalid(&contract, "TraceResponse", &broken);
+    let mut broken = trace.clone();
+    broken["stale_reason"] = json!("stale");
+    assert_invalid(&contract, "TraceResponse", &broken);
+    let mut broken = trace;
+    broken
+        .as_object_mut()
+        .expect("trace is an object")
+        .remove("fetched_at");
     assert_invalid(&contract, "TraceResponse", &broken);
 }
 

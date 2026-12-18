@@ -11,7 +11,8 @@ import {
   waitText,
 } from "../src/features/flight-mode/view.ts";
 import trace from "../../contracts/fixtures/v1/trace.json";
-import traceStale from "../../contracts/fixtures/v1/trace-stale.json";
+import traceStaleBudget from "../../contracts/fixtures/v1/trace-stale-budget.json";
+import traceStaleUpstream from "../../contracts/fixtures/v1/trace-stale-upstream.json";
 import notFound from "../../contracts/fixtures/v1/error-not_found.json";
 import budget from "../../contracts/fixtures/v1/error-budget_exhausted.json";
 import upstream from "../../contracts/fixtures/v1/error-upstream_unavailable.json";
@@ -34,7 +35,7 @@ function fake(respond: (url: string) => Response | Promise<Response>) {
 
 describe("ApiClient.trace", () => {
   test("requests /aircraft/{icao24}/trace and returns the fixture bodies", async () => {
-    for (const body of [trace, traceStale]) {
+    for (const body of [trace, traceStaleBudget, traceStaleUpstream]) {
       const { calls, client } = fake(() => json(body));
       expect(await client.trace("3c6444")).toEqual({ kind: "data", body });
       expect(calls).toEqual(["/api/v1/aircraft/3c6444/trace"]);
@@ -75,7 +76,8 @@ describe("ApiClient.trace", () => {
 
   test("rejects bodies that break the contract", async () => {
     expect(traceProblem(trace)).toBeNull();
-    expect(traceProblem(traceStale)).toBeNull();
+    expect(traceProblem(traceStaleBudget)).toBeNull();
+    expect(traceProblem(traceStaleUpstream)).toBeNull();
     const broken: [string, (b: typeof trace) => void][] = [
       ["version", (b) => ((b as { v: number }).v = 2)],
       ["no legs", (b) => (b.legs = [])],
@@ -84,6 +86,22 @@ describe("ApiClient.trace", () => {
       ["gnd value", (b) => (b.legs[1].gnd[0] = 2)],
       ["null time", (b) => ((b.legs[0].t as unknown[])[0] = null)],
       ["empty leg", (b) => (b.legs[0].t = [])],
+      [
+        "no fetched_at",
+        (b) => delete (b as { fetched_at?: number }).fetched_at,
+      ],
+      [
+        "fetched_at after server_time",
+        (b) => (b.fetched_at = b.server_time + 1),
+      ],
+      [
+        "unknown stale_reason",
+        (b) => ((b as { stale_reason: unknown }).stale_reason = "late"),
+      ],
+      [
+        "no stale_reason",
+        (b) => delete (b as { stale_reason?: unknown }).stale_reason,
+      ],
     ];
     for (const [name, breakIt] of broken) {
       const body = structuredClone(trace);
@@ -99,7 +117,8 @@ describe("toTrace and loadTrace", () => {
   test("maps the fixture to the provider-neutral trace", () => {
     const t = toTrace(trace as never);
     expect(t.icao24).toBe("3c6444");
-    expect(t.stale).toBe(false);
+    expect(t.fetchedAt).toBe(1797436203.6);
+    expect(t.staleReason).toBeNull();
     expect(t.attribution).toEqual(["ADSB.lol"]);
     expect(t.legs).toHaveLength(2);
     expect(t.legs[0]).toMatchObject({
@@ -118,7 +137,14 @@ describe("toTrace and loadTrace", () => {
       end: 1797436202,
       ongoing: true,
     });
-    expect(toTrace(traceStale as never).stale).toBe(true);
+    expect(toTrace(traceStaleBudget as never)).toMatchObject({
+      fetchedAt: 1797436210.2,
+      staleReason: "budget",
+    });
+    expect(toTrace(traceStaleUpstream as never)).toMatchObject({
+      fetchedAt: 1797436210.2,
+      staleReason: "upstream",
+    });
   });
 
   test("maps every answer to a trace result", async () => {
@@ -220,7 +246,7 @@ describe("flight mode panel text", () => {
     });
   });
 
-  test("a loaded trace shows legs, points and span; a stale one warns", () => {
+  test("a loaded trace shows legs, points and span; a stale one says why and how old", () => {
     const fresh = traceView(found(trace));
     expect(fresh).toEqual({
       kind: "found",
@@ -228,10 +254,17 @@ describe("flight mode panel text", () => {
       span: "2026-12-16 03:30 – 2026-12-16 15:50 UTC",
       ongoing: "Last leg may still be in progress",
     });
-    const stale = traceView(found(traceStale));
-    expect(stale).toMatchObject({ kind: "found" });
-    expect(stale).not.toHaveProperty("ongoing");
-    expect(stale).toHaveProperty("stale");
+    const budgetSpent = traceView(found(traceStaleBudget));
+    expect(budgetSpent).toMatchObject({
+      kind: "found",
+      stale:
+        "History as of 2026-12-16 15:50 UTC – today's history budget is spent",
+    });
+    expect(budgetSpent).not.toHaveProperty("ongoing");
+    expect(traceView(found(traceStaleUpstream))).toMatchObject({
+      kind: "found",
+      stale: "History as of 2026-12-16 15:50 UTC – ADSB.lol unavailable",
+    });
   });
 
   test("formats waits and minutes", () => {
