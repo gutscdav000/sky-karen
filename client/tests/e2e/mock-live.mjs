@@ -128,10 +128,46 @@ export async function mockLive(browser, url) {
     assert.ok(await page.locator("#live").isVisible());
     // The globe draws both legs of the trace.
     await page.locator('#map[data-trace-legs="2"]').waitFor();
+    // The bar scrubs the trace. It starts at the live end, and a dashed join
+    // runs from the last trace position to the live aircraft.
+    const timeline = page.locator("#timeline");
+    await page.locator('#timeline[data-at="live"]').waitFor();
+    await page.locator('#map[data-trace-join="1"]').waitFor();
+    assert.match(await text(page.locator("#ticks")), /Live$/);
+    const liveLat = Number(await timeline.getAttribute("data-lat"));
+    // Scrub into the second leg, between its 2nd and 3rd reports
+    // (50.028, 8.521 at 14:31 and 48.912, 6.712 at 14:49).
+    const slider = page.getByLabel("Flight history time in UTC");
+    await slider.fill("1797432000");
+    await page.locator('#timeline[data-at="1797432000"]').waitFor();
+    assert.equal(await timeline.getAttribute("data-phase"), "leg");
+    const lat = Number(await timeline.getAttribute("data-lat"));
+    const lon = Number(await timeline.getAttribute("data-lon"));
+    assert.ok(lat < 50.028 && lat > 48.912, `lat ${lat}`);
+    assert.ok(lon < 8.521 && lon > 6.712, `lon ${lon}`);
+    assert.notEqual(lat, liveLat);
+    assert.equal(await text(page.locator("#scrub-time")), "14:40:00 UTC");
+    assert.match(await text(page.locator("#scrub-readout")), /^FL\d{3} · /);
+    assert.ok(await page.locator("#to-live").isVisible());
+    assert.equal(await page.locator("#live").count(), 0);
+    // Between the two legs, the aircraft waits at the end of the first leg.
+    await slider.fill("1797420000");
+    await page.locator('#timeline[data-phase="gap"]').waitFor();
+    assert.equal(await timeline.getAttribute("data-lat"), "50.0410");
+    assert.equal(await timeline.getAttribute("data-lon"), "8.5873");
+    assert.match(await text(page.locator("#scrub-readout")), /^Between/);
+    // Go live returns to the live end and the LIVE badge.
+    await page.locator("#to-live").click();
+    await page.locator('#timeline[data-at="live"]').waitFor();
+    assert.equal(await timeline.getAttribute("data-phase"), "live");
+    assert.ok(await page.locator("#live").isVisible());
     // Back to live: the panel, the path and the trace credit go, the button returns.
     await page.locator("#back-live").click();
     await page.locator("#flight").waitFor({ state: "detached" });
     await page.locator("#map:not([data-trace-legs])").waitFor();
+    // The join and the scrub bar go with it.
+    await page.locator("#map:not([data-trace-join])").waitFor();
+    assert.equal(await page.locator("#timeline").count(), 0);
     assert.doesNotMatch(await text(page.locator("#attribution")), /ADSB/);
     await page.locator("#track").waitFor();
     // An aircraft without stored positions: "No history".

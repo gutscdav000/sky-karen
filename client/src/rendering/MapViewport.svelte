@@ -19,7 +19,7 @@
   let failed = $state(false);
   // Live data only: tell the user when the chased aircraft's reports stop.
   const chasePhase = $derived(
-    app.chasing ? app.selected?.position(app.second).phase : undefined,
+    app.chasing ? app.drawnSelected?.position(app.second).phase : undefined,
   );
   function bounds() {
     if (!app.compact || !controls || !searchPanel) return;
@@ -52,7 +52,7 @@
           bounds,
           container,
           (value) => (status = value),
-          () => app.flights,
+          () => app.drawnFlights,
           () => app.source.chaseDamping?.(),
         );
         app.scene = scene;
@@ -87,7 +87,11 @@
           handle = requestAnimationFrame(frame);
           if (now - last < 30) return;
           const draw = () =>
-            scene.render(app.tick((now - last) / 1000), app.selected);
+            scene.render(
+              app.tick((now - last) / 1000),
+              app.drawnSelected,
+              app.join,
+            );
           const angle = measure ? measure(draw) : draw();
           app.syncFocus();
           app.local = !app.chasing && scene.orbit.local;

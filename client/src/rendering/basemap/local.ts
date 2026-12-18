@@ -164,6 +164,7 @@ export function createLocal(
     style: Style,
     glyph: HTMLCanvasElement,
     trace: readonly (readonly PathPoint[])[] = [],
+    join: readonly (readonly PathPoint[])[] = [],
   ) {
     const camera = view();
 
@@ -194,6 +195,7 @@ export function createLocal(
     ctx.stroke();
     ctx.setLineDash([]);
     drawTrace(ctx, trace, 256 * 2 ** camera.zoom);
+    drawJoin(ctx, join);
     hits.length = 0;
     ctx.font = 'bold 12px "IBM Plex Mono",monospace';
     ctx.lineJoin = "round";
@@ -237,6 +239,32 @@ export function createLocal(
       ctx.strokeText(text, tx, y + 4);
       ctx.fillStyle = flight === selected ? accent : "#fff";
       ctx.fillText(text, tx, y + 4);
+    }
+    ctx.restore();
+  }
+  /** Flight mode: the dashed join from the trace's end to the live aircraft. */
+  function drawJoin(
+    ctx: CanvasRenderingContext2D,
+    runs: readonly (readonly PathPoint[])[],
+  ) {
+    if (!runs.length) return;
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.setLineDash([6, 6]);
+    for (const [width, color] of [
+      [5, "#081424"],
+      [2, "#ffffff"],
+    ] as const) {
+      ctx.lineWidth = width;
+      ctx.strokeStyle = color;
+      ctx.beginPath();
+      for (const run of runs)
+        run.forEach((p, i) => {
+          const { x, y } = project([p.lon, p.lat]);
+          if (i) ctx.lineTo(x, y);
+          else ctx.moveTo(x, y);
+        });
+      ctx.stroke();
     }
     ctx.restore();
   }

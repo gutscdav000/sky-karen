@@ -86,8 +86,14 @@ test("flight mode is entered from live only and leaves back to live", () => {
   const sim = new SimSource().capabilities;
   const track: ModeAction = { type: "track", icao24: "3c6444" };
   const flight = reduceMode({ kind: "live" }, live, track);
-  assert.deepEqual(flight, { kind: "flight", icao24: "3c6444" });
-  assert.equal(scrubs(flight), false);
+  // It starts at the live end at 1×, and scrubs its trace.
+  assert.deepEqual(flight, {
+    kind: "flight",
+    icao24: "3c6444",
+    speed: 1,
+    at: null,
+  });
+  assert.equal(scrubs(flight), true);
   // Tracking another aircraft from flight mode is ignored: leave first.
   assert.equal(
     reduceMode(flight, live, { type: "track", icao24: "abcdef" }),
@@ -103,12 +109,41 @@ test("flight mode is entered from live only and leaves back to live", () => {
   assert.equal(reduceMode(simMode, sim, { type: "untrack" }), simMode);
   const liveMode: Mode = { kind: "live" };
   assert.equal(reduceMode(liveMode, live, { type: "untrack" }), liveMode);
-  // Speed and simulate do nothing in flight mode; "live" leaves it.
-  assert.equal(reduceMode(flight, live, { type: "speed" }), flight);
+  // "simulate" and "live" leave flight mode.
   assert.deepEqual(reduceMode(flight, live, { type: "simulate" }), {
     kind: "live",
   });
   assert.deepEqual(reduceMode(flight, live, { type: "live" }), {
     kind: "live",
   });
+});
+
+test("flight mode scrubs and cycles its speed; other modes ignore scrub", () => {
+  const live = new StubLiveSource().capabilities;
+  const sim = new SimSource().capabilities;
+  let flight = reduceMode({ kind: "live" }, live, {
+    type: "track",
+    icao24: "3c6444",
+  });
+  const speeds = [];
+  for (let i = 0; i < 4; i++) {
+    flight = reduceMode(flight, live, { type: "speed" });
+    speeds.push(flight.kind === "flight" && flight.speed);
+  }
+  assert.deepEqual(speeds, [10, 60, 600, 1]);
+  const back = reduceMode(flight, live, { type: "scrub", at: 1797400000 });
+  assert.deepEqual(back, {
+    kind: "flight",
+    icao24: "3c6444",
+    speed: 1,
+    at: 1797400000,
+  });
+  // The same position returns the same mode object (no re-render).
+  assert.equal(reduceMode(back, live, { type: "scrub", at: 1797400000 }), back);
+  assert.deepEqual(reduceMode(back, live, { type: "scrub", at: null }), flight);
+  // Live and the simulator never scrub a trace.
+  const liveMode: Mode = { kind: "live" };
+  assert.equal(reduceMode(liveMode, live, { type: "scrub", at: 1 }), liveMode);
+  const simMode = modeFor(sim);
+  assert.equal(reduceMode(simMode, sim, { type: "scrub", at: 1 }), simMode);
 });

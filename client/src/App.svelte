@@ -8,7 +8,7 @@
   import CameraControls from "./features/map-controls/CameraControls.svelte";
   import StylePicker from "./features/map-controls/StylePicker.svelte";
   import PlaybackBar from "./features/playback/PlaybackBar.svelte";
-  import { scrubs, sourceFor } from "./data.ts";
+  import { sourceFor } from "./data.ts";
   const app = new Explorer(sourceFor(location.search));
   // ?probe: a read-only hook for the end-to-end check (tests/e2e/live-e2e.mjs).
   // It reads each flight's drawn position at the current playback time.
@@ -64,7 +64,7 @@
     };
     if (e.key === " " && e.target === document.body) {
       e.preventDefault();
-      app.playing = !app.playing;
+      app.togglePlay();
     }
     if (Object.hasOwn(actions, e.key)) {
       e.preventDefault();
@@ -81,7 +81,7 @@
       <path d="M1 14 39 1 16 34 15 21 32 7 11 18Z" />
     </svg>SkyKaren
   </strong>
-  {#if scrubs(app.mode)}
+  {#if app.mode.kind === "sim"}
     <button
       id="airport"
       title="Preview Tampa International Airport traffic at 14:32 UTC"

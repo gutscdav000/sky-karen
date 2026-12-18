@@ -52,7 +52,7 @@ export function arcDeg(a: Point, b: Point): number {
 }
 
 /** The point a fraction f along the great circle from a to b. */
-function slerp(a: Point, b: Point, f: number): Point {
+export function slerp(a: Point, b: Point, f: number): Point {
   const u = unit(a[0], a[1]),
     v = unit(b[0], b[1]);
   const omega = arcDeg(a, b) * rad;
@@ -96,6 +96,23 @@ export function densify(points: readonly PathPoint[], maxStepDeg = 0.5) {
     out.push(b);
   }
   return out;
+}
+
+/**
+ * `n + 1` points along the great circle from a to b, both ends included, with
+ * a linear altitude: the join from the last trace position to the live one.
+ */
+export function joinPoints(a: AirPoint, b: AirPoint, n = 48): PathPoint[] {
+  return Array.from({ length: n + 1 }, (_, k) => {
+    const f = k / n;
+    const [lon, lat] = slerp([a.lon, a.lat], [b.lon, b.lat], f);
+    return {
+      lon,
+      lat,
+      altitude: a.altitude + (b.altitude - a.altitude) * f,
+      ground: false,
+    };
+  });
 }
 
 /** Longitude in [-180, 180). */
