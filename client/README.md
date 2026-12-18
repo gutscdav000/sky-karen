@@ -70,15 +70,15 @@ Run `npm run lab` to open the smoothing lab at `/lab/`. The lab is a development
 - `npm test` checks route endpoints, time wrapping, altitude, playback modes, the motion model, trace scrubbing, the chase smoothing, the API client, delta merging, flight mode and the trace client, and that the generated API types are current. `tests/chase.test.ts` replays mock-live tracks at 60 fps: in steady flight the drawn speed changes by at most 2 m/s between frames, and a steady climb never moves down.
 - `npm run build` checks TypeScript and writes the production app to `dist/`.
 - `npm run test:browser` builds the app and runs Playwright against a temporary local preview, including `?source=mock-live`. This requires Google Chrome. To use another Chromium build, such as Playwright's, set `E2E_BROWSER_PATH` to its executable. The checks never reach the network: the basemap style is served locally, and any other request to another origin fails the run. They wait on page state, not fixed times, so a slow machine passes too. In `mock-live` they add `&mockStep=0`, which holds the mock's script (which aircraft are present, and the feed status) at that step. Positions still advance. The check moves the script with `window.skyKarenMock.setStep(n)`.
-- `npm run test:e2e` (or `just e2e` from the repository root) runs the whole live chain without OpenSky credits. See below.
+- `npm run test:e2e` (or `just e2e` from the repository root) runs the whole live chain, FLIGHT mode included, without OpenSky credits or ADSB.lol quota. See below.
 
 ## End-to-end run
 
 `npm run test:e2e` builds the client and then runs `tests/e2e/live-e2e.mjs`. The script does these steps:
 
-1. It starts `tests/e2e/opensky-stub.mjs`, a local OpenSky stand-in. The stub answers the OAuth token request and `/api/states/all` with four fictional aircraft. One aircraft circles, two fly straight, and one is parked. Their positions follow the wall clock. The stub records every request.
-2. It builds the server with `cargo build` and starts it on a free port. The server gets dummy credentials, the stub URLs (`OPENSKY_API_BASE_URL`, `OPENSKY_TOKEN_URL`, `ADSB_LOL_API_BASE_URL`), 5 s poll intervals, a 6 s idle timeout, and the enrichment fixtures in `server/tests/fixtures/enrichment`.
-3. It starts a Vite preview that proxies `/api` to that server, and it opens `?source=live&delay=8&probe` in Chrome.
+1. It starts `tests/e2e/opensky-stub.mjs`, a local OpenSky stand-in. The stub answers the OAuth token request and `/api/states/all` with four fictional aircraft. One aircraft circles, two fly straight, and one is parked. Their positions follow the wall clock. The stub records every request. It also starts `tests/e2e/adsblol-stub.mjs`, a local ADSB.lol stand-in. That stub answers the free route lookup (`POST /api/0/routeset`, no routes) and `GET /1/trace/full/{hex}` for AAL100 (`a4d849`) only. The trace is built at request time: an earlier finished leg, then a current leg along the OpenSky stub's path for the same aircraft, ending about 20 s ago, so the server reports it as ongoing. Other aircraft get a 404.
+2. It builds the server with `cargo build` and starts it on a free port. The server gets dummy credentials, the stub URLs (`OPENSKY_API_BASE_URL` and `OPENSKY_TOKEN_URL` for the OpenSky stub, `ADSB_LOL_API_BASE_URL` for the ADSB.lol stub), 5 s poll intervals, a 6 s idle timeout, and the enrichment fixtures in `server/tests/fixtures/enrichment`.
+3. It starts a Vite preview that proxies `/api` to that server, and it opens `?source=live&delay=8&probe` in Chrome. The page comes from the shared test harness: fixed viewport, stubbed map style, and every request to another origin blocked.
 4. It runs these checks:
    - The server does not poll before the page opens.
    - The badge shows the 8 s delay from the URL.
@@ -86,14 +86,17 @@ Run `npm run lab` to open the smoothing lab at `/lab/`. The lab is a development
    - Three aircraft move on every frame at their true speed, with no jump. The circling aircraft turns.
    - The feed is not offline.
    - Searching for and selecting AAL100 fills the card from `/api/v1/aircraft` (registration N401AN, JFK → LHR).
+   - Track this flight: the trace has 2 legs and the last one is ongoing, the globe draws both legs, and ADSB.lol is credited in the panel and in the bar.
+   - Scrubbing the paused bar into the current leg changes the shown time and position. The position is on the stub's path.
+   - Back to live removes the path and the bar, and the LIVE badge returns.
    - `/api/v1/status` shows a recent successful fetch.
    - The stub sees no polls after the page closes and the idle timeout ends.
-   - No request goes to ADSB.lol.
+   - Neither stub gets an unexpected request, and the ADSB.lol stub gets exactly one trace request, for `a4d849`. The page sends no request to another origin.
 5. It stops every process, also after a failure.
 
 The run takes about 45 s after the first build, and it needs Google Chrome and the Rust toolchain. Run it in the Nix dev shell (`nix develop -c just e2e`). CI does not run it.
 
-The `?probe` URL parameter adds a read-only `skyKarenProbe` object to the page. The check reads the drawn position of each aircraft from it. To run the stub alone, use `node tests/e2e/opensky-stub.mjs 8090` and point the server at `http://127.0.0.1:8090/api/` and `http://127.0.0.1:8090/token`.
+The `?probe` URL parameter adds a read-only `skyKarenProbe` object to the page. The check reads the drawn position of each aircraft from it. To run the stubs alone, use `node tests/e2e/opensky-stub.mjs 8090` and `node tests/e2e/adsblol-stub.mjs 8091`, and point the server at `http://127.0.0.1:8090/api/`, `http://127.0.0.1:8090/token` and `http://127.0.0.1:8091/`.
 
 ## Data and imagery
 
