@@ -115,6 +115,8 @@ export async function mockLive(browser, url) {
         document.querySelector("#trace-state")?.textContent.trim() ===
         "2 legs · 8 positions",
     );
+    // The fixture is a fresh answer: no stale warning.
+    assert.equal(await page.locator("#trace-stale").count(), 0);
     assert.match(
       await text(page.locator("#trace-credit")),
       /ADSB\.lol \(ODbL\)/,

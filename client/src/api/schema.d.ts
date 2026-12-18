@@ -93,10 +93,14 @@ export interface paths {
          *     daily budget that `/api/v1/status` shows as provider `adsblol`,
          *     bucket `trace`.
          *
-         *     **Budget spent.** When the budget is spent the server answers with
-         *     its last cached copy of this trace, even if that copy is older than
-         *     5 minutes, and sets `stale: true`. Only when it has no cached copy
-         *     does it answer `503 budget_exhausted`.
+         *     **Cannot refresh.** When the server cannot refresh the trace, because
+         *     the budget is spent or ADSB.lol failed, it answers 200 with its
+         *     newest cached copy of this trace, however old, and sets
+         *     `stale_reason` to say why (`budget_exhausted` or
+         *     `upstream_unavailable`). `fetched_at` tells when the server received
+         *     that copy, so the client can show its age, for example "History as
+         *     of 14:05 UTC – ADSB.lol unavailable". Only when the server has no
+         *     cached copy does it answer 503.
          *
          *     **Attribution.** ADSB.lol data is licensed under the Open Database
          *     License (ODbL 1.0). The client must show every name in
@@ -368,15 +372,23 @@ export interface components {
             icao24: components["schemas"]["Icao24"];
             /**
              * @description Server clock when it made this response, UTC seconds with a
-             *     fraction. Not the time the trace was fetched.
+             *     fraction. Not the time the trace was fetched: see `fetched_at`.
              */
             server_time: components["schemas"]["UnixTime"];
             /**
-             * @description True if the daily ADSB.lol budget is spent and the server serves
-             *     a cached copy that is older than its usual cache time (about 5
-             *     minutes). The positions can then be far behind. False otherwise.
+             * @description When the server received this trace from ADSB.lol, UTC seconds
+             *     with a fraction. Always less than or equal to `server_time`. The
+             *     client shows the age of a stale copy from this time.
              */
-            stale: boolean;
+            fetched_at: components["schemas"]["UnixTime"];
+            /**
+             * @description `null` if this is a fresh answer: the server fetched the trace
+             *     now or within its cache time (5 minutes), so
+             *     `server_time - fetched_at <= 300`. Otherwise the server could not
+             *     refresh the trace and serves its newest cached copy, however
+             *     old; the value says why. The positions can then be far behind.
+             */
+            stale_reason: null | components["schemas"]["TraceStaleReason"];
             /**
              * @description Names of the data sources of this response, for attribution,
              *     like `sources` in `/api/v1/aircraft/{icao24}`. Always includes
@@ -397,6 +409,13 @@ export interface components {
              */
             legs: components["schemas"]["TraceLeg"][];
         };
+        /**
+         * @description Why the server serves an old cached copy of a trace:
+         *     - `budget_exhausted`: the daily ADSB.lol request budget is spent.
+         *     - `upstream_unavailable`: ADSB.lol failed.
+         * @enum {string}
+         */
+        TraceStaleReason: "budget_exhausted" | "upstream_unavailable";
         /**
          * @description One leg (flight) in columnar form, like `LiveColumns`. All arrays
          *     have the same length N >= 1. Index i of every array describes the
@@ -707,12 +726,12 @@ export interface operations {
                 };
             };
             /**
-             * @description The server cannot answer now. Two codes:
-             *     - `upstream_unavailable`: ADSB.lol failed and the server has no
-             *       cached copy of this trace.
-             *     - `budget_exhausted`: the daily ADSB.lol request budget is spent
-             *       and the server has no cached copy of this trace. With a cached
-             *       copy the server answers 200 with `stale: true` instead.
+             * @description The server cannot refresh the trace and has no cached copy of
+             *     it. Two codes:
+             *     - `upstream_unavailable`: ADSB.lol failed.
+             *     - `budget_exhausted`: the daily ADSB.lol request budget is spent.
+             *     With a cached copy, however old, the server answers 200 instead
+             *     and sets `stale_reason` to the same code.
              *     The `Retry-After` header and `error.retry_after_s` are always
              *     present.
              */

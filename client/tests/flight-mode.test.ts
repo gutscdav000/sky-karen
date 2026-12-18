@@ -92,7 +92,8 @@ describe("Explorer flight mode", () => {
     const trace = {
       icao24: "3c6444",
       serverTime: 0,
-      stale: false,
+      fetchedAt: 0,
+      staleReason: null,
       sources: [],
       attribution: [],
       legs: [],

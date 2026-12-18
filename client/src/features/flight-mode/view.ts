@@ -1,5 +1,9 @@
 // Pure text for the flight mode panel and the trace credits. No DOM.
-import { traceSummary, type TraceResult } from "../../domain/trace.ts";
+import {
+  traceSummary,
+  type TraceResult,
+  type TraceStaleReason,
+} from "../../domain/trace.ts";
 
 /** The trace request of the tracked aircraft; no result while it loads. */
 export interface TraceState {
@@ -20,7 +24,10 @@ export type TraceView =
       span: string;
       /** Set when the last leg may still be in progress. */
       ongoing?: string;
-      /** Set when the server served an old cached copy. */
+      /**
+       * Set when the server served an old cached copy: its age and why,
+       * `History as of 2026-12-16 15:50 UTC – ADSB.lol unavailable`.
+       */
       stale?: string;
     };
 
@@ -38,6 +45,12 @@ export function waitText(seconds: number): string {
 }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** Why the copy is old, after `History as of … UTC – `. */
+const STALE_TEXT: Record<TraceStaleReason, string> = {
+  budget: "today's history budget is spent",
+  upstream: "ADSB.lol unavailable",
+};
 
 export function traceView(state: TraceState): TraceView {
   const r = state.result;
@@ -63,10 +76,9 @@ export function traceView(state: TraceState): TraceView {
     text: `${plural(s.legs, "leg")} · ${plural(s.points, "position")}`,
     span: `${utcMinute(s.start)} – ${utcMinute(s.end)} UTC`,
     ...(s.ongoing ? { ongoing: "Last leg may still be in progress" } : {}),
-    ...(r.trace.stale
+    ...(r.trace.staleReason
       ? {
-          stale:
-            "Cached copy: today's history budget is spent, so positions can be far behind.",
+          stale: `History as of ${utcMinute(r.trace.fetchedAt)} UTC – ${STALE_TEXT[r.trace.staleReason]}`,
         }
       : {}),
   };
