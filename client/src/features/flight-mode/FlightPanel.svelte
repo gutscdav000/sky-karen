@@ -3,7 +3,14 @@
   import { History, X } from "@lucide/svelte";
   import type { Explorer } from "../../state/explorer.svelte";
   import { credits, traceView } from "./view.ts";
-  let { app }: { app: Explorer } = $props();
+  let {
+    app,
+    shown = true,
+  }: {
+    app: Explorer;
+    /** False hides the panel (the compact flight mode toggle). */
+    shown?: boolean;
+  } = $props();
   const mode = $derived(app.mode.kind === "flight" ? app.mode : undefined);
   const trace = $derived(
     app.trace && app.trace.icao24 === mode?.icao24 ? app.trace : undefined,
@@ -20,6 +27,7 @@
     class="panel"
     role="region"
     aria-label="Flight history"
+    hidden={!shown}
     {@attach (el) => el.scrollIntoView({ block: "nearest" })}
   >
     <div class="head">

@@ -4,6 +4,8 @@
   import MapViewport from "./rendering/MapViewport.svelte";
   import FlightCard from "./features/flight-details/FlightCard.svelte";
   import FlightPanel from "./features/flight-mode/FlightPanel.svelte";
+  import PanelToggle from "./features/flight-mode/PanelToggle.svelte";
+  import { FlightPanels } from "./features/flight-mode/panels.svelte.ts";
   import FlightSearch from "./features/flight-search/FlightSearch.svelte";
   import CameraControls from "./features/map-controls/CameraControls.svelte";
   import StylePicker from "./features/map-controls/StylePicker.svelte";
@@ -35,6 +37,16 @@
     };
     media.addEventListener("change", change);
     return () => media.removeEventListener("change", change);
+  });
+  // Small screens in flight mode: the header toggle shows the details card or
+  // the flight history, one at a time (styles/global.css lays them out).
+  const panels = new FlightPanels();
+  const togglePanels = $derived(app.compact && app.mode.kind === "flight");
+  $effect.pre(() => panels.sync(togglePanels));
+  $effect(() => {
+    if (panels.active)
+      document.body.dataset.flightPanels = panels.shown ?? "none";
+    else delete document.body.dataset.flightPanels;
   });
   $effect(() => {
     document.body.dataset.style = app.style;
@@ -92,11 +104,16 @@
     </button>
   {/if}
   <aside><i></i>{app.source.label}</aside>
+  {#if panels.active}<PanelToggle {app} {panels} />{/if}
 </header>
 <section>
   <FlightSearch {app} bind:search bind:searchPanel />
-  <FlightCard {app} />
-  <FlightPanel {app} />
+  <FlightCard
+    {app}
+    shown={panels.shows("info")}
+    onclose={panels.active ? () => panels.hide("info") : undefined}
+  />
+  <FlightPanel {app} shown={panels.shows("history")} />
 </section>
 <CameraControls {app} bind:controls />
 <StylePicker {app} />

@@ -13,7 +13,17 @@
     text,
     verticalRate,
   } from "./format.ts";
-  let { app }: { app: Explorer } = $props();
+  let {
+    app,
+    shown = true,
+    onclose,
+  }: {
+    app: Explorer;
+    /** False hides the card (the compact flight mode toggle). */
+    shown?: boolean;
+    /** Replaces closing the details, for example to hide it in the toggle. */
+    onclose?: () => void;
+  } = $props();
   const f = $derived(app.selected);
   const live = $derived(!!f?.telemetry);
   const now = $derived(f?.position(app.second));
@@ -47,7 +57,11 @@
 </script>
 
 {#if f && now}
-  <article class="panel" class:collapsed={app.collapsed} hidden={!app.open}>
+  <article
+    class="panel"
+    class:collapsed={app.collapsed}
+    hidden={!app.open || !shown}
+  >
     <div class="identity">
       <div class="badge"><Plane /></div>
       <div>
@@ -66,7 +80,10 @@
             size={18}
           />{/if}
       </button>
-      <button title="Close details" onclick={() => (app.open = false)}>
+      <button
+        title="Close details"
+        onclick={() => (onclose ? onclose() : (app.open = false))}
+      >
         <X size={18} />
       </button>
     </div>
