@@ -88,6 +88,14 @@ export async function mockLive(browser, url) {
     assert.equal(await text(page.locator("#type")), "Airbus A320-214");
     assert.equal(await text(page.locator("#reg")), "D-AIUA");
     assert.match(await text(page.locator("#sources")), /ADSB\.lol/);
+    // Its route is known, so the selection loads its trace once: the flown
+    // (ongoing) leg, the line ahead to MAD, and both airports are drawn.
+    await page.locator('#map[data-route-line="flown"]').waitFor();
+    assert.equal(
+      await page.locator("#map").getAttribute("data-route-airports"),
+      "FRA MAD",
+    );
+    assert.equal(await traceRequests(page), 1);
     // The parked aircraft has no callsign, altitude or route.
     await page.locator("input[placeholder]").fill("a1b2c3");
     await page.keyboard.press("Enter");
@@ -100,10 +108,16 @@ export async function mockLive(browser, url) {
     assert.equal(await text(page.locator("#type")), "—");
     assert.equal(await text(page.locator("#fl")), "—");
     assert.equal(await text(page.locator("#alt")), "Ground");
+    // No route: no route line, and no trace request.
+    await page.locator("#map:not([data-route-line])").waitFor();
+    assert.equal(await traceRequests(page), 1);
     // A loaded registration is searchable.
     await page.locator("input[placeholder]").fill("D-AIUA");
     await page.keyboard.press("Enter");
     assert.equal(await page.locator("h2").textContent(), "DLH4AB");
+    // Selected again within the server's cache time: the trace is reused.
+    await page.locator('#map[data-route-line="flown"]').waitFor();
+    assert.equal(await traceRequests(page), 1);
 
     // Track this flight: flight mode loads the trace fixture and credits
     // ADSB.lol with its ODbL license next to OpenSky.
@@ -126,8 +140,11 @@ export async function mockLive(browser, url) {
       /OpenSky Network\s*·\s*ADSB\.lol\s*\(ODbL\)/,
     );
     assert.ok(await page.locator("#live").isVisible());
-    // The globe draws both legs of the trace.
+    // The globe draws both legs of the trace. Flight mode reused the
+    // selection's trace, and adds only the line ahead and the airports.
     await page.locator('#map[data-trace-legs="2"]').waitFor();
+    await page.locator('#map[data-route-line="tracked"]').waitFor();
+    assert.equal(await traceRequests(page), 1);
     // The bar scrubs the trace. It starts at the live end, and a dashed join
     // runs from the last trace position to the live aircraft.
     const timeline = page.locator("#timeline");
@@ -170,6 +187,11 @@ export async function mockLive(browser, url) {
     assert.equal(await page.locator("#timeline").count(), 0);
     assert.doesNotMatch(await text(page.locator("#attribution")), /ADSB/);
     await page.locator("#track").waitFor();
+    // Back in live mode, the flown leg returns; closing the card removes it.
+    await page.locator('#map[data-route-line="flown"]').waitFor();
+    await page.getByTitle("Close details").click();
+    await page.locator("#map:not([data-route-line])").waitFor();
+    assert.equal(await traceRequests(page), 1);
     // An aircraft without stored positions: "No history".
     await page.locator("input[placeholder]").fill("a1b2c3");
     await page.keyboard.press("Enter");
@@ -182,6 +204,44 @@ export async function mockLive(browser, url) {
     assert.equal(await page.locator("#map[data-trace-legs]").count(), 0);
     await page.keyboard.press("Escape");
     await page.locator("#flight").waitFor({ state: "detached" });
+    assert.deepEqual(errors, []);
+    assert.deepEqual(blocked, [], "requests that left the preview server");
+  } finally {
+    await page.close();
+  }
+}
+
+/** Trace requests the in-page mock has answered. */
+const traceRequests = (page) =>
+  page.evaluate(() => window.skyKarenMock.traceRequests);
+
+// Without history (the mock answers every trace with 503), the selected
+// flight still gets a route line: an estimate from the origin, the line
+// ahead and both airports, and no error beyond the card's own details.
+export async function mockLiveRouteFallback(browser, url) {
+  const { page, blocked } = await testPage(browser, url, {
+    reducedMotion: "reduce",
+  });
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  try {
+    await page.goto(
+      url + "?source=mock-live&mockPoll=2&mockStep=0&mockTrace=down",
+    );
+    await page.locator("canvas[data-engine]").waitFor();
+    await page.locator("input[placeholder]").focus();
+    const lufthansa = page.locator("#results button", { hasText: "DLH4AB" });
+    await lufthansa.click();
+    await page.locator('#map[data-route-line="estimate"]').waitFor();
+    assert.equal(
+      await page.locator("#map").getAttribute("data-route-airports"),
+      "FRA MAD",
+    );
+    assert.equal(await traceRequests(page), 1);
+    assert.equal(await page.locator("[role=alert]").count(), 0);
+    assert.equal(await text(page.locator("#reg")), "D-AIUA");
+    await page.getByTitle("Close details").click();
+    await page.locator("#map:not([data-route-line])").waitFor();
     assert.deepEqual(errors, []);
     assert.deepEqual(blocked, [], "requests that left the preview server");
   } finally {

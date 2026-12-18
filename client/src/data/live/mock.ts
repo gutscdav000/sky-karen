@@ -18,6 +18,7 @@ import degraded from "../../../../contracts/fixtures/v1/live-degraded.json";
 import stale from "../../../../contracts/fixtures/v1/live-stale.json";
 import badRequest from "../../../../contracts/fixtures/v1/error-bad_request.json";
 import notFound from "../../../../contracts/fixtures/v1/error-not_found.json";
+import upstream from "../../../../contracts/fixtures/v1/error-upstream_unavailable.json";
 import aircraft from "../../../../contracts/fixtures/v1/aircraft.json";
 import aircraftNoRoute from "../../../../contracts/fixtures/v1/aircraft-no-route.json";
 import trace from "../../../../contracts/fixtures/v1/trace.json";
@@ -158,8 +159,9 @@ function aircraftResponse(icao24: string): Response {
 /** Traces the mock knows; every other address is a 404. */
 const TRACES: Record<string, unknown> = { [trace.icao24]: trace };
 
-/** GET .../aircraft/{icao24}/trace from the trace fixture. */
-function traceResponse(icao24: string): Response {
+/** GET .../aircraft/{icao24}/trace from the trace fixture, or a 503 when `down`. */
+function traceResponse(icao24: string, down: boolean): Response {
+  if (down) return json(upstream, 503, { "Retry-After": "60" });
   const body = TRACES[icao24];
   if (body) return json(body, 200, { "Cache-Control": "max-age=300" });
   return json(
@@ -186,7 +188,15 @@ function traceResponse(icao24: string): Response {
  * advance the script explicitly (?mockStep=N, see select.ts).
  */
 export function mockLiveFetch(
-  options: { pollS?: number; now?: () => number; script?: () => number } = {},
+  options: {
+    pollS?: number;
+    now?: () => number;
+    script?: () => number;
+    /** Answer every trace request with 503 upstream_unavailable. */
+    traceDown?: boolean;
+    /** Called on every trace request. */
+    onTrace?: () => void;
+  } = {},
 ): Fetch {
   const pollS = options.pollS ?? full.next_poll_s;
   const now = options.now ?? (() => Date.now() / 1000);
@@ -196,7 +206,10 @@ export function mockLiveFetch(
   return async (url, init) => {
     const u = new URL(url, "http://mock.invalid");
     const history = /\/aircraft\/([^/]+)\/trace$/.exec(u.pathname);
-    if (history) return traceResponse(decodeURIComponent(history[1]));
+    if (history) {
+      options.onTrace?.();
+      return traceResponse(decodeURIComponent(history[1]), !!options.traceDown);
+    }
     const lookup = /\/aircraft\/([^/]+)$/.exec(u.pathname);
     if (lookup) return aircraftResponse(decodeURIComponent(lookup[1]));
     const unknown = [...u.searchParams.keys()].find(

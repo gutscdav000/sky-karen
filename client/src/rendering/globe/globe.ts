@@ -7,7 +7,7 @@ import {
   type PerspectiveCamera,
 } from "three";
 import { drawGeography, pixels } from "./map.ts";
-import type { Airport, Flight } from "../../data.ts";
+import type { Airport, Flight, Route } from "../../data.ts";
 import { airPoint, earthPoint } from "../camera/orbit.ts";
 
 import type { Style } from "../themes/styles.ts";
@@ -102,6 +102,8 @@ export function annotate(
   flights: readonly Flight[],
   t: number,
   regionBlend: number,
+  /** The route of a flight without one of its own (live data). */
+  extraRoute?: Route,
 ) {
   ctx.clearRect(0, 0, innerWidth, innerHeight);
   const amber = style === "altitude";
@@ -125,7 +127,7 @@ export function annotate(
   ctx.font = 'bold 12px "IBM Plex Mono"';
   ctx.textAlign = "center";
   const labels: { x: number; y: number }[] = [];
-  const route = f?.route;
+  const route = f?.route ?? extraRoute;
   for (const { code, point } of route ? [route.from, route.to] : []) {
     const xy = project(earthPoint(point), camera);
     if (!xy) continue;

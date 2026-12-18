@@ -26,6 +26,11 @@ import {
   type ScrubRange,
 } from "../features/playback/scrub.ts";
 import type { Style } from "../rendering/themes/styles.ts";
+import {
+  RouteSelection,
+  type RouteSelectionState,
+} from "../features/route-line/selection.ts";
+import { routePlan, type RoutePlan } from "../features/route-line/route.ts";
 import type { Scene } from "../rendering/scene.ts";
 /** Seconds between trace refreshes while flight mode stays open (the server caches 5 min). */
 export const TRACE_REFRESH_S = 300;
@@ -92,8 +97,36 @@ export class Explorer {
   chasing = $state(false);
   tilt = $state(0);
   scene = $state.raw<Scene>();
+  /** The route and trace of the explicitly selected aircraft (live sources). */
+  private routeState = $state.raw<RouteSelectionState | undefined>();
+  private readonly routes: RouteSelection;
+  /** The selected address: the same through feed updates that replace the Flight. */
+  private readonly selectedId = $derived(this.selected?.icao24);
+  /**
+   * The route line of the selected aircraft, while its card is open; none in
+   * the simulator (its flights draw their plan) or when the route is unknown.
+   */
+  readonly routeLine: RoutePlan | undefined = $derived.by(() => {
+    const state = this.routeState;
+    const mode = this.mode;
+    if (!state || !this.open || state.icao24 !== this.selectedId)
+      return undefined;
+    return routePlan({
+      icao24: state.icao24,
+      route: state.route,
+      trace: state.trace,
+      tracked: mode.kind === "flight" && mode.icao24 === state.icao24,
+    });
+  });
   constructor(source: FlightSource) {
     this.source = source;
+    this.routes = new RouteSelection(
+      {
+        details: source.details && ((id) => source.details!(id)),
+        trace: source.trace && ((id) => source.trace!(id)),
+      },
+      (state) => (this.routeState = state),
+    );
     this.mode = modeFor(source.capabilities);
     if (this.mode.kind === "live") this.second = this.time = this.liveTime();
     this.flights = source.flights();
@@ -120,6 +153,7 @@ export class Explorer {
   deselect() {
     const chasing = this.chasing;
     this.selected = undefined;
+    this.routes.select(undefined);
     // Without a selection, the scene frames where the chased aircraft was last drawn.
     if (chasing) this.chase(false);
   }
@@ -173,7 +207,7 @@ export class Explorer {
   track(icao24: string) {
     if (!this.canTrack) return;
     this.dispatch({ type: "track", icao24 });
-    this.loadTrace();
+    this.loadTrace(false, true);
   }
   /** Leave flight mode, back to live. */
   untrack() {
@@ -183,9 +217,10 @@ export class Explorer {
    * Flight mode only: request the trace of the tracked aircraft (again). A
    * refresh keeps the shown trace, the camera and the scrub position, and a
    * failed refresh keeps the old trace. While a trace is shown, it refreshes
-   * every TRACE_REFRESH_S.
+   * every TRACE_REFRESH_S. With `reuse`, a fresh answer that the selection
+   * already loaded (or is loading) takes the place of a new request.
    */
-  loadTrace(refresh = false) {
+  loadTrace(refresh = false, reuse = false) {
     const mode = this.mode;
     const load = this.source.trace;
     clearTimeout(this.refreshTimer);
@@ -195,7 +230,11 @@ export class Explorer {
     const request = ++this.traceRequest;
     const keep = refresh && !!this.shownTrace;
     if (!keep) this.trace = { icao24 };
-    load.call(this.source, icao24).then((result) => {
+    // A trace the selection loaded moments ago is not requested again.
+    const reused = reuse ? this.routes.reuse(icao24) : undefined;
+    const answer = reused ?? load.call(this.source, icao24);
+    if (!reused) this.routes.share(icao24, answer);
+    answer.then((result) => {
       if (request !== this.traceRequest || this.mode.kind !== "flight") return;
       if (!keep || result.kind === "found") this.trace = { icao24, result };
       if (result.kind === "found" && !keep) this.frameTrace();
@@ -382,6 +421,8 @@ export class Explorer {
     if (!f) return;
     this.collapsed = this.compact;
     this.selected = f;
+    // Only the trace of a live-mode selection: flight mode loads its own.
+    this.routes.select(f.icao24, this.mode.kind === "live");
     if (this.chasing) this.scene?.orbit.frame(flightTrack(f, this.time), false);
     else if (!keepView) this.frameRoute();
   }

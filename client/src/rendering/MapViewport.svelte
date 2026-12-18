@@ -91,6 +91,7 @@
               app.tick((now - last) / 1000),
               app.drawnSelected,
               app.join,
+              app.routeLine,
             );
           const angle = measure ? measure(draw) : draw();
           app.syncFocus();

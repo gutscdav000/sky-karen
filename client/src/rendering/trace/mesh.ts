@@ -74,30 +74,43 @@ export function traceLines(
 /** Points along the join line; one more than its segments. */
 const JOIN_POINTS = 49;
 
-/**
- * The dashed line from the last trace position to the live position. Its
- * ends move every frame, so it reuses one buffer: `update` rewrites it.
- */
+/** The dashed line from the last trace position to the live position. */
 export function joinLine() {
+  return arcLine({ name: "trace-join", color: 0xffffff, opacity: 0.85 });
+}
+
+/**
+ * A thin great-circle line whose ends move every frame, so it reuses one
+ * buffer: `update` rewrites it. Dashed (about 24 dashes whatever the length)
+ * unless `dashed` is false.
+ */
+export function arcLine(options: {
+  name: string;
+  color: number;
+  opacity: number;
+  dashed?: boolean;
+}) {
+  const dashed = options.dashed ?? true;
   const positions = new Float32Array(JOIN_POINTS * 3);
   const distances = new Float32Array(JOIN_POINTS);
   const geometry = new BufferGeometry();
   geometry.setAttribute("position", new BufferAttribute(positions, 3));
   geometry.setAttribute("lineDistance", new BufferAttribute(distances, 1));
   const material = new LineDashedMaterial({
-    color: 0xffffff,
+    color: options.color,
     transparent: true,
-    opacity: 0.85,
+    opacity: options.opacity,
     dashSize: 1,
-    gapSize: 1,
+    gapSize: dashed ? 1 : 0,
   });
   const line = new Line(geometry, material);
-  line.name = "trace-join";
+  line.name = options.name;
   line.frustumCulled = false;
   line.visible = false;
   return {
     line,
-    /** Draw the join from a to b, raised like the trace; hide it without ends. */
+    material,
+    /** Draw the line from a to b, raised like the trace; hide it without ends. */
     update(
       ends: { from: AirPoint; to: AirPoint } | undefined,
       heightScale: number,
@@ -120,8 +133,8 @@ export function joinLine() {
         positions.set([v.x, v.y, v.z], i * 3);
         distances[i] = total;
       }
-      // About 24 dashes whatever the length.
-      material.dashSize = material.gapSize = Math.max(total, 1e-9) / 48;
+      material.dashSize = Math.max(total, 1e-9) / 48;
+      material.gapSize = dashed ? material.dashSize : 0;
       geometry.attributes.position.needsUpdate = true;
       geometry.attributes.lineDistance.needsUpdate = true;
     },
