@@ -24,12 +24,22 @@ export interface TraceLeg {
   gnd: readonly boolean[];
 }
 
+/** Why a trace is an old cached copy. */
+export type TraceStaleReason = "budget" | "upstream";
+
 export interface Trace {
   icao24: string;
   /** Server time of the response, Unix seconds. */
   serverTime: number;
-  /** True if the positions come from an old cached copy and can be far behind. */
-  stale: boolean;
+  /** When the server received the trace from its provider, Unix seconds. */
+  fetchedAt: number;
+  /**
+   * Set when the server could not refresh the trace and serves an old cached
+   * copy, whose positions can be far behind: `budget` when the daily history
+   * budget is spent, `upstream` when the history provider failed. Null when
+   * the trace is fresh.
+   */
+  staleReason: TraceStaleReason | null;
   /** Data sources of the trace. */
   sources: readonly string[];
   /** Data sources the app must credit while it shows the trace. */
