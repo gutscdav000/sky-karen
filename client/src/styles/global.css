@@ -461,22 +461,11 @@ input[type="range"]::-webkit-slider-thumb {
   margin: 0;
   --p: 0%;
 }
-@media (max-width: 759px) {
-  #frame-route {
-    font-size: 11px;
-    padding: 0;
-    gap: 3px;
-  }
-  #orbit-controls small {
-    font-size: 10px;
-    padding-left: 6px;
-  }
+#tilt-toggle {
+  display: none;
 }
-@media (max-width: 365px) {
-  #orbit-controls > span,
-  #frame-route svg {
-    display: none;
-  }
+#tilt-pop {
+  display: contents;
 }
 #style-picker {
   display: none;
@@ -560,7 +549,8 @@ body {
 button {
   touch-action: manipulation;
 }
-.summary {
+.peek,
+.grip {
   display: none;
 }
 @media (max-width: 759px), (max-height: 550px) {
@@ -649,78 +639,11 @@ button {
   kbd {
     display: none;
   }
-  article {
-    position: fixed !important;
-    bottom: 68px;
-    left: 10px;
-    right: 10px;
-    padding: 7px 12px;
-  }
-  article.collapsed {
-    padding: 4px 6px 4px 12px;
-  }
-  .identity {
-    gap: 6px;
-  }
-  .identity button {
-    height: 44px;
-    width: 44px;
-  }
-  .collapsed .identity small {
-    display: none;
-  }
-  .collapsed .summary {
-    display: block;
-    font: 12px var(--mono);
-    color: var(--muted);
-  }
-  .collapsed .badge {
-    width: 30px;
-    height: 30px;
-    margin-right: 3px;
-  }
-  .collapsed .badge svg {
-    width: 18px;
-  }
-  #orbit-controls {
-    left: 50%;
-    bottom: 130px;
-    width: min(360px, calc(100% - 20px));
-    justify-content: space-between;
-    gap: 4px;
-    padding: 2px 6px;
-    font-size: 11px;
-  }
-  #orbit-controls button,
-  #orbit-controls #tilt {
-    height: 44px;
-  }
-  #orbit-controls #tilt {
-    flex: 1;
-    min-width: 40px;
-    max-width: 100px;
-  }
-  #frame-route {
-    padding: 0;
-    font-size: 11px;
-  }
-  #orbit-controls small {
-    font-size: 10px;
-    padding-left: 4px;
-  }
-  body:not([data-flight-panels]):has(article:not(.collapsed):not([hidden]))
-    #orbit-controls {
-    bottom: 266px;
-  }
-  body:not([data-flight-panels]):has(article[hidden]) #orbit-controls {
-    bottom: 68px;
-  }
   section:focus-within {
     z-index: 4;
   }
 }
 @media (max-width: 365px) {
-  .collapsed .badge,
   #lens {
     display: none;
   }
@@ -735,9 +658,6 @@ button {
   }
   #speed {
     width: 36px;
-  }
-  #orbit-controls #frame-route svg {
-    display: none;
   }
 }
 @media (max-height: 550px) and (min-width: 560px) {
@@ -769,53 +689,6 @@ button {
   #tools {
     top: 58px;
   }
-  article,
-  article.collapsed {
-    position: relative !important;
-    inset: auto;
-    margin-top: 6px;
-    padding: 5px 6px;
-  }
-  .identity .badge,
-  .identity .summary,
-  .identity small {
-    display: none;
-  }
-  h2 {
-    font-size: 15px;
-  }
-  .identity {
-    gap: 2px;
-  }
-  .detail {
-    display: block;
-  }
-  .route {
-    padding: 0;
-    margin: 0;
-    border: 0;
-  }
-  .route b {
-    font-size: 16px;
-  }
-  .route small,
-  .stats,
-  .model {
-    display: none;
-  }
-  #orbit-controls #frame-route svg {
-    display: none;
-  }
-
-  #orbit-controls {
-    bottom: 68px;
-    left: 50%;
-  }
-}
-@media (max-height: 550px) and (min-width: 560px) {
-  body:has(article:not(.collapsed):not([hidden])) #orbit-controls {
-    bottom: 68px;
-  }
 }
 
 #chase {
@@ -829,7 +702,7 @@ button {
 #chase:hover {
   filter: brightness(1.12);
 }
-#orbit-controls.chasing :is(#north, #tilt, output, span) {
+#orbit-controls.chasing :is(#north, #tilt-toggle, #tilt-pop) {
   display: none;
 }
 #orbit-controls.chasing {
@@ -841,47 +714,6 @@ body[data-style="altitude"] #map {
 }
 body[data-style="orbit"] {
   --accent: #ffdf9b;
-}
-@media (max-width: 759px), (max-height: 550px) {
-  #orbit-controls {
-    width: min(420px, calc(100% - 20px));
-  }
-  #orbit-controls #chase {
-    font-size: 12px;
-    padding: 0 9px;
-    gap: 4px;
-  }
-  #orbit-controls #tilt {
-    min-width: 36px;
-  }
-  #orbit-controls #frame-route svg,
-  #orbit-controls > span {
-    display: none;
-  }
-  #orbit-controls:not(.chasing) small {
-    font-size: 0;
-    padding: 0;
-    border: 0;
-  }
-  #orbit-controls small[hidden] {
-    display: none;
-  }
-  #orbit-controls:not(.chasing) small:after {
-    content: "×60";
-    font: 10px var(--mono);
-  }
-  #orbit-controls.chasing {
-    width: auto;
-    gap: 8px;
-  }
-}
-@media (max-width: 365px) {
-  #chase svg {
-    display: none;
-  }
-  #orbit-controls #chase {
-    padding: 0 6px;
-  }
 }
 
 /* Compact flight mode (body[data-flight-panels], set by App.svelte on the
@@ -920,17 +752,8 @@ body[data-style="orbit"] {
     text-align: right;
     white-space: normal;
   }
-  body[data-flight-panels] #orbit-controls {
-    bottom: var(--bar);
-  }
   body[data-flight-panels] section {
     bottom: calc(var(--bar) + 58px);
-  }
-  body[data-flight-panels] article,
-  body[data-flight-panels] article.collapsed {
-    position: relative !important;
-    inset: auto;
-    margin: 10px 54px 0 0;
   }
   body[data-flight-panels] #flight {
     margin-right: 54px;
@@ -969,16 +792,241 @@ body[data-style="orbit"] {
   body[data-flight-panels] section {
     bottom: var(--bar);
   }
-  /* Centred in the space right of the column, so the column never covers them. */
-  body[data-flight-panels] #orbit-controls {
-    left: calc(212px + (100% - 222px) / 2);
-    width: min(420px, calc(100% - 232px));
-  }
-  body[data-flight-panels] article,
-  body[data-flight-panels] article.collapsed {
-    margin: 6px 0 0;
-  }
   body[data-flight-panels] #flight {
     margin-right: 0;
+  }
+}
+
+/* Compact screens: the details card is a bottom sheet docked on the playback
+   bar. It peeks (callsign, route, altitude, speed) and expands to the full
+   details, scrolling inside a height that keeps the zoom buttons clear. The
+   camera toolbar rides on the sheet's top edge (--sheet, the sheet's height,
+   comes from FlightCard.svelte), so the two never overlap. Landscape phones
+   keep the card in the left column; see below. */
+@media (max-width: 759px), (max-height: 550px) {
+  body {
+    /* From the bottom of the screen to the top of the playback bar. */
+    --dock: 68px;
+    /* From the top of the screen to below the zoom buttons. */
+    --tools-end: 206px;
+  }
+  body[data-flight-panels] {
+    --dock: var(--bar);
+  }
+  article,
+  body[data-flight-panels] article {
+    position: fixed !important;
+    left: 10px;
+    right: 10px;
+    bottom: var(--dock);
+    margin: 0;
+    /* Room for the toolbar (50px) and its gaps above the sheet. */
+    max-height: calc(100dvh - var(--dock) - var(--tools-end) - 64px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 14px 12px 12px;
+    border-radius: 18px;
+    transition: translate 0.2s ease-out;
+  }
+  article.dragging {
+    transition: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    article {
+      transition: none;
+    }
+  }
+  article.collapsed {
+    padding: 12px 6px 4px 12px;
+  }
+  .grip {
+    display: block;
+    position: absolute;
+    top: 5px;
+    left: 50%;
+    width: 36px;
+    height: 4px;
+    margin-left: -18px;
+    border-radius: 2px;
+    background: #b1cee955;
+  }
+  .identity {
+    gap: 8px;
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+  }
+  .identity .title {
+    flex: 1;
+    min-width: 0;
+  }
+  .identity h2,
+  .identity small {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .identity button {
+    flex: none;
+  }
+  .collapsed .operator {
+    display: none;
+  }
+  /* Flex drops the whitespace between the parts. */
+  .collapsed .peek {
+    display: flex;
+    margin-top: 2px;
+    font: 12px var(--mono);
+    color: var(--muted);
+  }
+  .peek span {
+    flex: none;
+  }
+  .peek span:last-child {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .peek span + span::before {
+    content: "·";
+    margin: 0 6px;
+  }
+  .collapsed .badge {
+    width: 30px;
+    height: 30px;
+    margin-right: 2px;
+  }
+  .collapsed .badge svg {
+    width: 18px;
+  }
+
+  #orbit-controls {
+    left: auto;
+    right: 10px;
+    width: auto;
+    transform: none;
+    bottom: calc(var(--dock) + var(--sheet, 0px) + 6px);
+    gap: 2px;
+    padding: 2px;
+    border-radius: 14px;
+    font-size: 12px;
+  }
+  #orbit-controls.chasing {
+    gap: 2px;
+  }
+  /* No sheet: the toolbar sits on the playback bar. */
+  body:has(article[hidden]) #orbit-controls {
+    bottom: calc(var(--dock) + 6px);
+  }
+  #orbit-controls button {
+    min-width: 44px;
+    height: 44px;
+  }
+  #north svg {
+    width: 30px;
+    height: 30px;
+  }
+  #tilt-toggle {
+    display: flex;
+    color: var(--accent);
+  }
+  #tilt-toggle[aria-expanded="true"] {
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+  }
+  #tilt-pop {
+    display: none;
+  }
+  #tilt-pop.open {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 8px);
+    width: min(250px, calc(100vw - 20px));
+    height: 48px;
+    padding: 0 14px;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    box-shadow: 0 8px 32px #0002;
+  }
+  #orbit-controls #tilt-pop #tilt {
+    flex: 1;
+    width: auto;
+    height: 44px;
+  }
+  #frame-route {
+    width: 44px;
+    padding: 0;
+  }
+  #frame-route span {
+    display: none;
+  }
+  #orbit-controls #chase {
+    padding: 0 12px;
+    gap: 5px;
+    font-size: 13px;
+  }
+  #orbit-controls small {
+    padding: 0 6px 0 8px;
+    font: 11px var(--mono);
+  }
+  #orbit-controls small span,
+  #orbit-controls small[hidden] {
+    display: none;
+  }
+}
+/* Landscape phones: the screen is too short for a bottom sheet, so the card
+   is a side sheet at the top of the left column (which scrolls), and the
+   toolbar sits on the playback bar, right of the column. */
+@media (max-height: 550px) and (min-width: 560px) {
+  article,
+  article.collapsed,
+  body[data-flight-panels] article,
+  body[data-flight-panels] article.collapsed {
+    position: relative !important;
+    inset: auto;
+    max-height: none;
+    overflow: visible;
+    margin-top: 6px;
+    padding: 6px 8px 10px;
+    translate: none;
+  }
+  .grip,
+  .identity .badge,
+  .route small,
+  .model {
+    display: none;
+  }
+  .identity {
+    gap: 2px;
+    touch-action: auto;
+  }
+  h2 {
+    font-size: 15px;
+  }
+  .route {
+    padding: 0;
+    margin: 2px 0 8px;
+    border: 0;
+  }
+  .route b {
+    font-size: 16px;
+  }
+  .stats {
+    row-gap: 6px;
+    font-size: 11px;
+  }
+  .stats strong {
+    font-size: 12px;
+  }
+  .facts {
+    margin-top: 10px;
+    padding-top: 8px;
+  }
+  #orbit-controls {
+    bottom: calc(var(--dock) + 6px);
   }
 }

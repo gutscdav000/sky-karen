@@ -2,8 +2,14 @@
 // the flight history, at most one at a time. The playback bar, the camera
 // controls and the way back to live stay visible and uncovered in every state.
 // On a desktop screen, both panels show as before and there is no toggle.
+// Outside flight mode the card is a bottom sheet (F-15): it peeks above the
+// playback bar, expands to the details, and the camera toolbar rides on its
+// top edge without ever covering it.
 import assert from "node:assert/strict";
 import { testPage } from "./harness.mjs";
+
+/** Set E2E_SHOTS to a directory to save screenshots of the sheet states. */
+const SHOTS = process.env.E2E_SHOTS;
 
 /** True if two boxes share any area. */
 const overlap = (a, b) =>
@@ -29,9 +35,210 @@ export async function flightPanels(browser, url) {
   for (const [width, height] of [
     [390, 844],
     [844, 390],
-  ])
+  ]) {
+    await sheet(browser, url, width, height);
     await phone(browser, url, width, height);
+  }
   await desktop(browser, url);
+}
+
+/** True if the point lies inside the box. */
+const inside = (b, x, y) =>
+  x >= b.x && x <= b.x + b.width && y >= b.y && y <= b.y + b.height;
+
+async function sheet(browser, url, width, height) {
+  const at = ` at ${width}×${height}`;
+  const portrait = height > width;
+  const { page, blocked } = await testPage(browser, url, {
+    viewport: { width, height },
+    hasTouch: true,
+    isMobile: true,
+    reducedMotion: "reduce",
+  });
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const shot = (name) =>
+    SHOTS &&
+    page.screenshot({ path: `${SHOTS}/sheet-${width}x${height}-${name}.png` });
+  try {
+    await page.goto(url + "?source=mock-live&mockPoll=2&mockStep=0");
+    await page.locator("canvas[data-engine]").waitFor();
+    await page.locator("input[placeholder]").fill("dlh4ab");
+    await page.keyboard.press("Enter");
+    await page.locator("h2", { hasText: "DLH4AB" }).waitFor();
+    await page.locator("input[placeholder]").blur();
+    const card = page.locator("article.panel");
+    const toggle = page.getByTitle("Toggle details");
+    const chase = page.locator("#chase");
+
+    /** The card, toolbar, zoom buttons and bar: on screen, apart, tappable. */
+    async function layout(state) {
+      const where = `${at} (${state})`;
+      // The toolbar follows the sheet's height a frame later.
+      await page.waitForFunction(() => {
+        const a = document.querySelector("article.panel");
+        const c = document.querySelector("#orbit-controls");
+        if (!a || !c) return false;
+        const x = a.getBoundingClientRect();
+        const y = c.getBoundingClientRect();
+        return y.bottom <= x.top + 0.5 || y.left >= x.right - 0.5;
+      });
+      const boxes = {};
+      for (const [name, selector] of [
+        ["card", "article.panel"],
+        ["controls", "#orbit-controls"],
+        ["tools", "#tools"],
+        ["bar", "footer"],
+        ["search", ".search"],
+      ]) {
+        let b = await page.locator(selector).boundingBox();
+        assert.ok(b, `${selector} visible${where}`);
+        // Landscape: the card is in the left column, which scrolls; its
+        // visible part is the card clipped to the column.
+        if (name === "card" && !portrait) {
+          const column = await page.locator("section").boundingBox();
+          const top = Math.max(b.y, column.y);
+          const bottom = Math.min(b.y + b.height, column.y + column.height);
+          b = { ...b, y: top, height: bottom - top };
+        }
+        assert.ok(
+          b.x >= -0.5 &&
+            b.y >= -0.5 &&
+            b.x + b.width <= width + 0.5 &&
+            b.y + b.height <= height + 0.5,
+          `${selector} on screen${where}`,
+        );
+        boxes[name] = b;
+      }
+      for (const [a, b] of [
+        ["controls", "card"],
+        ["controls", "tools"],
+        ["controls", "bar"],
+        ["card", "bar"],
+        ["card", "tools"],
+      ])
+        assert.ok(
+          !overlap(boxes[a], boxes[b]),
+          `${a} and ${b} overlap${where}: ${JSON.stringify([boxes[a], boxes[b]])}`,
+        );
+      for (const button of await page.locator("#orbit-controls button").all())
+        if (await button.isVisible()) {
+          const b = await button.boundingBox();
+          assert.ok(b.width >= 44 && b.height >= 44, `touch target${where}`);
+        }
+      return boxes;
+    }
+
+    // The peek: one row above the playback bar, the map centre clear.
+    assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+    let boxes = await layout("peek");
+    if (portrait) {
+      assert.ok(boxes.card.height <= 80, `the peek is one row${at}`);
+      assert.ok(
+        Math.abs(boxes.card.y + boxes.card.height - boxes.bar.y) <= 12,
+        `the peek docks on the bar${at}`,
+      );
+      // Route, flight level and speed, once the details have loaded.
+      await page.locator(".peek .summary", { hasText: "FRA → MAD" }).waitFor();
+      await page
+        .locator(".peek span", { hasText: /^FL\d{3} · \d+ kt$/ })
+        .waitFor();
+    }
+    for (const b of [boxes.card, boxes.controls])
+      assert.ok(
+        !inside(b, width / 2, height / 2),
+        `the map centre stays visible${at}`,
+      );
+    await shot("peek");
+
+    // Expand from the handle; the details scroll inside the sheet, and the
+    // toolbar moves up with it.
+    await toggle.tap();
+    assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+    await page.locator("#reg").waitFor();
+    const peekControls = boxes.controls;
+    boxes = await layout("expanded");
+    if (portrait) {
+      assert.ok(
+        boxes.controls.y < peekControls.y - 100,
+        `the toolbar rides on the sheet${at}`,
+      );
+      assert.ok(boxes.card.height <= height * 0.7, `the sheet height${at}`);
+      // The last row scrolls into view inside the sheet.
+      await page.locator("#track").scrollIntoViewIfNeeded();
+      const track = await page.locator("#track").boundingBox();
+      assert.ok(
+        inside(boxes.card, track.x + 1, track.y + track.height - 1),
+        `Track this flight reachable${at}`,
+      );
+    }
+    await shot("expanded");
+
+    if (portrait) {
+      // Drag the handle down: the sheet goes back to the peek.
+      const grip = await page.locator(".identity h2").boundingBox();
+      const x = grip.x + grip.width / 2;
+      const y = grip.y + grip.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      for (let i = 1; i <= 6; i++) await page.mouse.move(x, y + i * 25);
+      await page.mouse.up();
+      await page.locator("article.panel.collapsed").waitFor();
+      // A tap on the peek row opens it again; the chevron closes it.
+      await page.locator(".identity h2").tap();
+      await page.locator("article.panel:not(.collapsed)").waitFor();
+      await toggle.tap();
+      await page.locator("article.panel.collapsed").waitFor();
+      await layout("peek again");
+    }
+
+    // Tilt opens above the toolbar and works; a tap elsewhere closes it.
+    const tilt = page.locator("#tilt-toggle");
+    await tilt.tap();
+    assert.equal(await tilt.getAttribute("aria-expanded"), "true");
+    const pop = await page.locator("#tilt-pop").boundingBox();
+    assert.ok(pop, `the tilt slider shows${at}`);
+    assert.ok(!overlap(pop, await card.boundingBox()), `tilt and card${at}`);
+    assert.ok(!overlap(pop, boxes.tools), `tilt and zoom buttons${at}`);
+    await page.getByLabel("Camera tilt").fill("40");
+    assert.equal(await page.locator("#tilt-pop output").innerText(), "40°");
+    assert.equal(await tilt.getAttribute("aria-label"), "Tilt 40°");
+    await page.locator("header strong").tap();
+    assert.equal(await tilt.getAttribute("aria-expanded"), "false");
+    assert.equal(await page.locator("#tilt-pop").isVisible(), false);
+    await page.getByTitle("Return to overhead view").tap();
+    assert.equal(await tilt.getAttribute("aria-label"), "Tilt 0°");
+
+    // Chase from the toolbar, with the sheet open, and back.
+    await toggle.tap();
+    await page.getByRole("button", { name: "Chase", exact: true }).tap();
+    await page.getByRole("button", { name: "Exit chase" }).waitFor();
+    assert.equal(await tilt.isVisible(), false, "no tilt while chasing");
+    await layout("chase");
+    await shot("chase");
+    await chase.tap();
+    await page.getByRole("button", { name: "Chase", exact: true }).waitFor();
+    await layout("after chase");
+    // Frame route stays reachable by its name.
+    assert.ok(
+      await page.getByRole("button", { name: "Frame route" }).isEnabled(),
+    );
+
+    // Closing the card drops the toolbar onto the bar.
+    await page.getByTitle("Close details").tap();
+    await card.waitFor({ state: "hidden" });
+    await page.waitForFunction(() => {
+      const c = document
+        .querySelector("#orbit-controls")
+        .getBoundingClientRect();
+      const bar = document.querySelector("footer").getBoundingClientRect();
+      return bar.top - c.bottom >= 0 && bar.top - c.bottom <= 20;
+    });
+    assert.deepEqual(errors, []);
+    assert.deepEqual(blocked, [], "requests that left the preview server");
+  } finally {
+    await page.close();
+  }
 }
 
 async function phone(browser, url, width, height) {
@@ -102,14 +309,22 @@ async function phone(browser, url, width, height) {
       // panel clipped to the column.
       const column = await box("section");
       const panel = shown && (await shown.boundingBox());
-      const visible = panel && {
-        x: panel.x,
-        y: Math.max(panel.y, column.y),
-        width: panel.width,
-        height:
-          Math.min(panel.y + panel.height, column.y + column.height) -
-          Math.max(panel.y, column.y),
-      };
+      // The details card is a bottom sheet outside the column on portrait
+      // phones; its whole box shows.
+      const fixed =
+        shown &&
+        (await shown.evaluate((el) => getComputedStyle(el).position)) ===
+          "fixed";
+      const visible = fixed
+        ? panel
+        : panel && {
+            x: panel.x,
+            y: Math.max(panel.y, column.y),
+            width: panel.width,
+            height:
+              Math.min(panel.y + panel.height, column.y + column.height) -
+              Math.max(panel.y, column.y),
+          };
       const named = { bar, controls, tools, toggle, panel: visible };
       for (const [a, b] of [
         ["bar", "toggle"],

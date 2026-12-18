@@ -54,6 +54,9 @@ export async function airport(page) {
     .locator("#style-choices")
     .getByText("Blue Hour", { exact: true })
     .click();
+  // Phones keep the tilt slider behind the toolbar's tilt button.
+  const tiltButton = page.locator("#tilt-toggle");
+  if (await tiltButton.isVisible()) await tiltButton.click();
   await page.getByRole("slider", { name: "Camera tilt" }).press("End");
   await page.getByRole("button", { name: "Chase", exact: true }).click();
   await globe.waitFor();
