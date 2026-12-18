@@ -70,6 +70,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/aircraft/{icao24}/trace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Stored positions of one aircraft over about the last 24 hours, split into legs.
+         * @description Returns the positions that ADSB.lol stored for one aircraft over
+         *     about the last 24 hours (ADSB.lol does not document the exact
+         *     window), split into legs (flights). ADSB.lol marks the first point
+         *     of each leg; the server keeps that split.
+         *
+         *     This endpoint takes no query parameters. The server rejects every
+         *     query parameter with `400 bad_request`.
+         *
+         *     **Upstream cost.** Each fetch is one ADSB.lol request. The server
+         *     caches each aircraft's trace for about 5 minutes, so repeated calls
+         *     within that time cost nothing. ADSB.lol requests count against a
+         *     daily budget that `/api/v1/status` shows as provider `adsblol`,
+         *     bucket `trace`.
+         *
+         *     **Cannot refresh.** When the server cannot refresh the trace, because
+         *     the budget is spent or ADSB.lol failed, it answers 200 with its
+         *     newest cached copy of this trace, however old, and sets
+         *     `stale_reason` to say why (`budget_exhausted` or
+         *     `upstream_unavailable`). `fetched_at` tells when the server received
+         *     that copy, so the client can show its age, for example "History as
+         *     of 14:05 UTC – ADSB.lol unavailable". Only when the server has no
+         *     cached copy does it answer 503.
+         *
+         *     **Attribution.** ADSB.lol data is licensed under the Open Database
+         *     License (ODbL 1.0). The client must show every name in
+         *     `attribution` wherever it shows the trace.
+         */
+        get: operations["getAircraftTrace"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/status": {
         parameters: {
             query?: never;
@@ -280,7 +325,18 @@ export interface components {
              */
             sources: string[];
         };
-        /** @description Credit budget of one upstream bucket for the current day. */
+        /**
+         * @description Credit budget of one upstream bucket for the current day.
+         *
+         *     Known entries:
+         *     - provider `opensky`, buckets such as `states` and `tracks`: OpenSky
+         *       API credits.
+         *     - provider `adsblol`, bucket `trace`: ADSB.lol requests for
+         *       `/api/v1/aircraft/{icao24}/trace`. One request is one credit.
+         *       ADSB.lol reports no remaining count, so `remaining` is always null;
+         *       the `ledger_*` fields are the server's own count over its daily
+         *       window.
+         */
         Budget: {
             /** @description Upstream provider, for example `opensky`. */
             provider: string;
@@ -292,7 +348,8 @@ export interface components {
             /**
              * @description Credits left as the provider reported them in its last response
              *     (OpenSky `X-Rate-Limit-Remaining`). Null if the server has not
-             *     called this bucket yet.
+             *     called this bucket yet, or if the provider reports no count
+             *     (always null for `adsblol`).
              */
             remaining: number | null;
             /** @description Credits spent today by the server's own ledger. */
@@ -301,6 +358,93 @@ export interface components {
             ledger_limit: number;
             /** @description ledger_limit - ledger_spent, never below 0. */
             ledger_remaining: number;
+        };
+        /**
+         * @description Stored positions of one aircraft from ADSB.lol, split into legs
+         *     (flights). Legs are in time order and do not overlap.
+         */
+        TraceResponse: {
+            /**
+             * @description Contract major version. Always 1 for `/api/v1`.
+             * @constant
+             */
+            v: 1;
+            icao24: components["schemas"]["Icao24"];
+            /**
+             * @description Server clock when it made this response, UTC seconds with a
+             *     fraction. Not the time the trace was fetched: see `fetched_at`.
+             */
+            server_time: components["schemas"]["UnixTime"];
+            /**
+             * @description When the server received this trace from ADSB.lol, UTC seconds
+             *     with a fraction. Always less than or equal to `server_time`. The
+             *     client shows the age of a stale copy from this time.
+             */
+            fetched_at: components["schemas"]["UnixTime"];
+            /**
+             * @description `null` if this is a fresh answer: the server fetched the trace
+             *     now or within its cache time (5 minutes), so
+             *     `server_time - fetched_at <= 300`. Otherwise the server could not
+             *     refresh the trace and serves its newest cached copy, however
+             *     old; the value says why. The positions can then be far behind.
+             */
+            stale_reason: null | components["schemas"]["TraceStaleReason"];
+            /**
+             * @description Names of the data sources of this response, for attribution,
+             *     like `sources` in `/api/v1/aircraft/{icao24}`. Always includes
+             *     `ADSB.lol`.
+             */
+            sources: string[];
+            /**
+             * @description Names of the data sources that the client must show with the
+             *     trace. Always includes `ADSB.lol`, whose data is licensed under
+             *     the Open Database License (ODbL 1.0).
+             */
+            attribution: string[];
+            /**
+             * @description Legs (flights) in time order, oldest first. Never empty: a trace
+             *     without positions is `404 not_found`. A new leg starts where
+             *     ADSB.lol marks one; points before the first mark form the first
+             *     leg.
+             */
+            legs: components["schemas"]["TraceLeg"][];
+        };
+        /**
+         * @description Why the server serves an old cached copy of a trace:
+         *     - `budget_exhausted`: the daily ADSB.lol request budget is spent.
+         *     - `upstream_unavailable`: ADSB.lol failed.
+         * @enum {string}
+         */
+        TraceStaleReason: "budget_exhausted" | "upstream_unavailable";
+        /**
+         * @description One leg (flight) in columnar form, like `LiveColumns`. All arrays
+         *     have the same length N >= 1. Index i of every array describes the
+         *     same point. Points are in time order: `t` strictly increases (when
+         *     two stored points fall in the same whole second, the server keeps
+         *     the first).
+         */
+        TraceLeg: {
+            /** @description Time of the first point, equal to `t[0]`. */
+            start: components["schemas"]["UnixTimeInt"];
+            /** @description Time of the last point, equal to `t[N-1]`. */
+            end: components["schemas"]["UnixTimeInt"];
+            /**
+             * @description True if the leg may still be in progress: it is the last leg and
+             *     its last point is at most 900 seconds older than `server_time`
+             *     (`server_time - end <= 900`). False for every other leg.
+             */
+            ongoing: boolean;
+            /**
+             * @description Position time: UTC whole seconds when the aircraft was at this
+             *     point. Integer, never null, strictly increasing.
+             */
+            t: components["schemas"]["UnixTimeInt"][];
+            lat: components["schemas"]["LiveColumns"]["lat"];
+            lon: components["schemas"]["LiveColumns"]["lon"];
+            alt: components["schemas"]["LiveColumns"]["alt"];
+            gs: components["schemas"]["LiveColumns"]["gs"];
+            trk: components["schemas"]["LiveColumns"]["trk"];
+            gnd: components["schemas"]["LiveColumns"]["gnd"];
         };
         /** @description Server status. */
         StatusResponse: {
@@ -536,6 +680,70 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             404: components["responses"]["NotFound"];
             503: components["responses"]["Unavailable"];
+        };
+    };
+    getAircraftTrace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description ICAO 24-bit address, 6 lowercase hexadecimal digits.
+                 * @example 3c6444
+                 */
+                icao24: components["schemas"]["Icao24"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The trace, with at least one leg. */
+            200: {
+                headers: {
+                    /**
+                     * @description Always `max-age=300`, the same time the server caches the
+                     *     trace.
+                     */
+                    "Cache-Control"?: "max-age=300";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TraceResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            /**
+             * @description `not_found`: ADSB.lol has no stored positions for this address
+             *     (or none in its window). An empty trace is always a 404, never a
+             *     200 with no legs.
+             */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /**
+             * @description The server cannot refresh the trace and has no cached copy of
+             *     it. Two codes:
+             *     - `upstream_unavailable`: ADSB.lol failed.
+             *     - `budget_exhausted`: the daily ADSB.lol request budget is spent.
+             *     With a cached copy, however old, the server answers 200 instead
+             *     and sets `stale_reason` to the same code.
+             *     The `Retry-After` header and `error.retry_after_s` are always
+             *     present.
+             */
+            503: {
+                headers: {
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorUnavailable"];
+                };
+            };
         };
     };
     getStatus: {

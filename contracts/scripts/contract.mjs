@@ -4,7 +4,7 @@
 // `externalValue` in a response example names a fixture file. Each fixture is
 // checked against that response's JSON Schema (draft 2020-12, as in OpenAPI
 // 3.1) and against the rules that JSON Schema cannot express, such as equal
-// column lengths in /live.
+// column lengths in /live and in each /trace leg.
 //
 // Fixtures are checked more strictly than the spec: an object may not have a
 // property that its schema does not list. This catches typos in fixtures. The
@@ -22,6 +22,8 @@ export const FIXTURE_DIR = 'fixtures/v1';
 const ROOT_ID = 'https://sky-karen.invalid/contracts/api-v1';
 const COMPONENT_PREFIX = '#/components/schemas/';
 const STALE_AFTER_S = 60;
+const ONGOING_WITHIN_S = 900;
+const TRACE_CACHE_S = 300;
 const MAX_DECIMALS = 5;
 const CODES_BY_STATUS = {
   400: ['bad_request'],
@@ -143,6 +145,40 @@ function checkAircraft(data) {
   return errors;
 }
 
+function checkTrace(data) {
+  const errors = [];
+  const age = data.server_time - data.fetched_at;
+  if (age < 0) errors.push(`fetched_at ${data.fetched_at} is after server_time ${data.server_time}`);
+  if (data.stale_reason === null && age > TRACE_CACHE_S) {
+    errors.push(`stale_reason is null but fetched_at is ${age.toFixed(1)} s old (more than ${TRACE_CACHE_S})`);
+  }
+  let previousEnd = -Infinity;
+  data.legs.forEach((leg, n) => {
+    const where = `legs[${n}]`;
+    const columns = ['t', 'lat', 'lon', 'alt', 'gs', 'trk', 'gnd'].map((name) => [name, leg[name]]);
+    const lengths = new Set(columns.map(([, values]) => values.length));
+    if (lengths.size > 1) {
+      const detail = columns.map(([name, values]) => `${name}=${values.length}`).join(', ');
+      errors.push(`${where} columns must have equal length (${detail})`);
+    }
+    checkCoordinates(errors, `${where}.lat`, leg.lat);
+    checkCoordinates(errors, `${where}.lon`, leg.lon);
+    leg.t.forEach((t, i) => {
+      if (i > 0 && t <= leg.t[i - 1]) errors.push(`${where}.t[${i}] = ${t} does not increase`);
+    });
+    if (leg.start !== leg.t[0]) errors.push(`${where}.start ${leg.start} is not t[0] ${leg.t[0]}`);
+    if (leg.end !== leg.t.at(-1)) errors.push(`${where}.end ${leg.end} is not the last t ${leg.t.at(-1)}`);
+    if (leg.start <= previousEnd) errors.push(`${where} starts before the previous leg ends`);
+    previousEnd = leg.end;
+    const last = n === data.legs.length - 1;
+    const expected = last && data.server_time - leg.end <= ONGOING_WITHIN_S;
+    if (leg.ongoing !== expected) {
+      errors.push(`${where}.ongoing is ${leg.ongoing} but expected ${expected} (last leg: ${last}, last point ${(data.server_time - leg.end).toFixed(1)} s old)`);
+    }
+  });
+  return errors;
+}
+
 function checkError(kase, data) {
   const allowed = CODES_BY_STATUS[kase.status] ?? [];
   if (!allowed.includes(data.error.code)) {
@@ -158,6 +194,7 @@ export function checkFixture(_contract, kase, data) {
   }
   if (kase.path === '/api/v1/live' && kase.status === 200) return checkLive(data);
   if (kase.path === '/api/v1/aircraft/{icao24}' && kase.status === 200) return checkAircraft(data);
+  if (kase.path === '/api/v1/aircraft/{icao24}/trace' && kase.status === 200) return checkTrace(data);
   if (kase.status >= 400) return checkError(kase, data);
   return [];
 }

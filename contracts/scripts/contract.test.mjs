@@ -38,7 +38,7 @@ test('the spec references one fixture per required case', () => {
   const files = contract.cases.map((c) => c.file).sort();
   for (const name of [
     'live-full', 'live-delta', 'live-stale', 'live-degraded', 'aircraft', 'aircraft-no-route',
-    'status', 'error-bad_request', 'error-not_found', 'error-upstream_unavailable',
+    'status', 'trace', 'trace-stale-budget', 'trace-stale-upstream', 'error-bad_request', 'error-not_found', 'error-upstream_unavailable',
     'error-budget_exhausted',
   ]) {
     assert.ok(files.includes(`fixtures/v1/${name}.json`), `missing ${name}`);
@@ -124,6 +124,77 @@ test('error: rejects an unknown code', () => {
 
 test('status: rejects a budget without its own ledger', () => {
   assertRejected('fixtures/v1/status.json', (d) => delete d.budgets[0].ledger_remaining, /ledger_remaining/);
+});
+
+const TRACE = 'fixtures/v1/trace.json';
+
+test('trace: rejects columns of unequal length', () => {
+  assertRejected(TRACE, (d) => d.legs[0].gs.pop(), /equal length/);
+});
+
+test('trace: rejects an empty legs array', () => {
+  assertRejected(TRACE, (d) => { d.legs = []; }, /legs/);
+});
+
+test('trace: rejects a leg without points', () => {
+  assertRejected(TRACE, (d) => {
+    for (const k of ['t', 'lat', 'lon', 'alt', 'gs', 'trk', 'gnd']) d.legs[0][k] = [];
+  }, /\/legs\/0\/t/);
+});
+
+test('trace: rejects times that do not increase', () => {
+  assertRejected(TRACE, (d) => { d.legs[0].t[1] = d.legs[0].t[0]; }, /does not increase/);
+});
+
+test('trace: rejects a start or end that does not match the points', () => {
+  assertRejected(TRACE, (d) => { d.legs[1].start += 1; }, /start/);
+  assertRejected(TRACE, (d) => { d.legs[1].end -= 1; }, /end/);
+});
+
+test('trace: rejects overlapping legs', () => {
+  assertRejected(TRACE, (d) => {
+    const leg = d.legs[1];
+    leg.t[0] = d.legs[0].end - 1;
+    leg.start = leg.t[0];
+  }, /previous leg/);
+});
+
+test('trace: rejects an ongoing flag that disagrees with the rule', () => {
+  assertRejected(TRACE, (d) => { d.legs[0].ongoing = true; }, /ongoing/);
+  assertRejected(TRACE, (d) => { d.legs[1].ongoing = false; }, /ongoing/);
+  assertRejected(TRACE, (d) => { d.server_time = d.legs[1].end + 901; }, /ongoing/);
+});
+
+test('trace: rejects a fetched_at after server_time', () => {
+  assertRejected(TRACE, (d) => { d.fetched_at = d.server_time + 0.1; }, /fetched_at .* is after server_time/);
+});
+
+test('trace: rejects a fresh answer whose copy is older than the cache time', () => {
+  assertRejected(TRACE, (d) => { d.fetched_at = d.server_time - 300.1; }, /stale_reason is null/);
+  assert.deepEqual(errorsFor(TRACE, (d) => { d.fetched_at = d.server_time - 300; }), []);
+  assert.deepEqual(errorsFor(TRACE, (d) => {
+    d.fetched_at = d.server_time - 3600;
+    d.stale_reason = 'upstream_unavailable';
+  }), []);
+});
+
+test('trace: rejects an unknown stale_reason or a missing fetched_at', () => {
+  assertRejected(TRACE, (d) => { d.stale_reason = 'stale'; }, /stale_reason/);
+  assertRejected(TRACE, (d) => delete d.stale_reason, /stale_reason/);
+  assertRejected(TRACE, (d) => delete d.fetched_at, /fetched_at/);
+});
+
+test('trace: rejects a missing ADSB.lol attribution or source', () => {
+  assertRejected(TRACE, (d) => { d.attribution = ['OpenSky Network']; }, /attribution/);
+  assertRejected(TRACE, (d) => { d.sources = ['OpenSky Network']; }, /sources/);
+});
+
+test('trace: rejects more than 5 decimal places in lat or lon', () => {
+  assertRejected(TRACE, (d) => { d.legs[1].lat[0] = 50.033011; }, /5 decimal places/);
+});
+
+test('trace: rejects a track of 360 degrees', () => {
+  assertRejected(TRACE, (d) => { d.legs[1].trk[0] = 360; }, /\/legs\/1\/trk\/0/);
 });
 
 test('coverage: reports fixtures that the spec does not reference, and missing files', () => {
