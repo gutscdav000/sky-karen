@@ -24,6 +24,7 @@ import {
 import type { Style } from "./themes/styles.ts";
 
 import { aircraft } from "./aircraft/model.ts";
+import { fleetView } from "./aircraft/views.ts";
 import { createFleet } from "./aircraft/fleet.ts";
 import type { Trace } from "../domain/trace.ts";
 import {
@@ -147,14 +148,21 @@ export function createScene(
   // Instance i draws the i-th flight of the last frame's list; the selected
   // flight uses the detailed model. The fleet grows when the list does.
   let markerColor: T.ColorRepresentation = 0xffffff;
-  let fleet = createFleet(64, texture);
+  const view = fleetView(window.location.pathname);
+  const cells = new Set<number>();
+  const projected = new T.Vector3();
+  const visibleJets: Flight[] = [];
+  const low = new T.Color(0xffac50),
+    high = new T.Color(0x55e4ff),
+    tint = new T.Color();
+  let fleet = createFleet(64, texture, view);
   scene.add(fleet.mesh);
   function syncFleet(count: number) {
     if (count <= fleet.capacity) return;
     scene.remove(fleet.mesh);
     fleet.dispose();
-    fleet = createFleet(Math.max(count, fleet.capacity * 2), texture);
-    fleet.material.color.set(markerColor);
+    fleet = createFleet(Math.max(count, fleet.capacity * 2), texture, view);
+    fleet.material.color.set(view === "classic" ? markerColor : 0xffffff);
     scene.add(fleet.mesh);
   }
   // The flights that the fleet showed in the last frame, in instance order.
@@ -231,7 +239,7 @@ export function createScene(
     ribPaint.color.set(palette.ribs);
     chasePaint.color.set(palette.route);
     markerColor = palette.marker;
-    fleet.material.color.set(markerColor);
+    fleet.material.color.set(view === "classic" ? markerColor : 0xffffff);
     trim.color.set(palette.trim);
     sun.color.set(palette.sun);
     earth.material = night;
@@ -678,25 +686,63 @@ export function createScene(
   ) {
     camera.updateMatrixWorld();
     syncFleet(list.length);
-    shown = list;
+    const jets = view === "jets";
+    cells.clear();
+    visibleJets.length = 0;
+    shown = jets ? visibleJets : list;
+    const pixels =
+      (2 * Math.tan(T.MathUtils.degToRad(camera.fov / 2))) / innerHeight;
+    const size = T.MathUtils.clamp(innerHeight * 0.025, 18, 30);
     fleet.mesh.visible = !chase;
     fleet.mesh.count = list.length;
     if (!chase) {
       for (let i = 0; i < list.length; i++) {
         const other = list[i];
         if (other === f) {
-          fleet.hide(i);
+          if (!jets) fleet.hide(i);
           continue;
         }
         const there = other.position(t);
         // Live aircraft fade in when they appear and out when their data is stale.
         const opacity = there.opacity ?? 1;
         if (opacity <= 0) {
-          fleet.hide(i);
+          if (!jets) fleet.hide(i);
           continue;
         }
-        fleet.fade(i, opacity);
+
         airPoint(there, 60, position);
+        const distance = camera.position.distanceTo(position);
+        let index = i;
+        if (jets) {
+          // Keep one representative per screen cell, in stable source order.
+          projected.copy(position).project(camera);
+          if (
+            Math.abs(projected.x) > 1.05 ||
+            Math.abs(projected.y) > 1.05 ||
+            Math.abs(projected.z) > 1
+          )
+            continue;
+          if (position.dot(camera.position) < 1) continue;
+          const cell =
+            Math.floor((projected.x * innerWidth) / (size * 2.6)) +
+            65536 * Math.floor((projected.y * innerHeight) / (size * 2.6));
+          if (cells.has(cell)) continue;
+          cells.add(cell);
+          index = visibleJets.push(other) - 1;
+        }
+        fleet.fade(index, opacity);
+        if (view === "lights" || view === "flow") {
+          fleet.tint(
+            index,
+            tint
+              .copy(low)
+              .lerp(high, T.MathUtils.smoothstep(there.altitude, 5000, 35000)),
+          );
+          if (view === "lights") {
+            fleet.billboard(index, position, camera, distance * pixels * 11);
+            continue;
+          }
+        }
         // A point just ahead along the heading, on the local tangent plane.
         const lon = there.lon * (Math.PI / 180),
           heading = there.heading * (Math.PI / 180);
@@ -707,14 +753,16 @@ export function createScene(
           .copy(position)
           .addScaledVector(north, 0.0001 * Math.cos(heading))
           .addScaledVector(east, 0.0001 * Math.sin(heading));
-        // Match the old screen-sized sprites: about 1.4% of the view depth.
+
         fleet.place(
-          i,
+          index,
           position,
           ahead,
-          0.014 * camera.position.distanceTo(position),
+          distance *
+            (jets ? pixels * size : view === "flow" ? pixels * 14 : 0.014),
         );
       }
+      if (jets) fleet.mesh.count = visibleJets.length;
       fleet.commit();
     }
   }
