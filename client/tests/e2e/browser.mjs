@@ -3,23 +3,20 @@ import { airport } from "./airport.mjs";
 import { mobile } from "./mobile.mjs";
 import { pick } from "./pick.mjs";
 import { live } from "./live.mjs";
-import {
-  mockLive,
-  mockLiveChase,
-  mockLiveRouteFallback,
-} from "./mock-live.mjs";
+import { mockLive, mockLiveChase } from "./mock-live.mjs";
 import { launchBrowser, testPage } from "./harness.mjs";
 import assert from "node:assert/strict";
 import { preview } from "vite";
+import { mockLiveRouteFallback } from "./mock-live.mjs";
 const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
 let browser;
 try {
   browser = await launchBrowser();
   await mobile(browser, server.resolvedUrls.local[0]);
   await live(browser, server.resolvedUrls.local[0]);
+  await mockLiveRouteFallback(browser, server.resolvedUrls.local[0]);
   await mockLive(browser, server.resolvedUrls.local[0]);
   await mockLiveChase(browser, server.resolvedUrls.local[0]);
-  await mockLiveRouteFallback(browser, server.resolvedUrls.local[0]);
   const { page: p, blocked } = await testPage(
     browser,
     server.resolvedUrls.local[0],
@@ -83,7 +80,7 @@ try {
   assert.deepEqual(errors, []);
   assert.deepEqual(blocked, [], "requests that left the preview server");
   console.log(
-    "Fusion, Chase, styles, mobile layout, pinch, picking, selection, playback, live mode, mock-live, mock-live chase and the route line fallback passed",
+    "Fusion, Chase, styles, mobile layout, pinch, picking, selection, playback, live mode, mock-live and mock-live chase passed",
   );
 } finally {
   await browser?.close();
