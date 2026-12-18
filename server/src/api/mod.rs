@@ -9,6 +9,7 @@ mod live;
 mod meta;
 mod routeset;
 mod status;
+mod trace;
 
 use std::future::Future;
 use std::sync::Arc;
@@ -32,6 +33,7 @@ pub use status::{
     BudgetStatus, BuildInfo, LastFetch, LiveHealth, NotStarted, PollIntervals, ServerStatus,
     StatusSource,
 };
+pub use trace::TraceCacheSettings;
 
 /// What the handlers share.
 #[derive(Clone)]
@@ -41,6 +43,7 @@ pub struct AppState {
     aircraft: Arc<aircraft::AircraftSources>,
     live: Option<Arc<live::LiveEndpoint>>,
     routeset: Option<Arc<routeset::RoutesetLookup>>,
+    trace: Option<Arc<trace::TraceLookup>>,
 }
 
 impl AppState {
@@ -56,6 +59,7 @@ impl AppState {
             aircraft: Arc::default(),
             live: None,
             routeset: None,
+            trace: None,
         }
     }
 
@@ -96,6 +100,16 @@ impl AppState {
         self.routeset = Some(Arc::new(routeset::RoutesetLookup::new(client, cache)));
         self
     }
+
+    /// Answers `/aircraft/{icao24}/trace` from ADSB.lol's trace endpoint,
+    /// through a cache set up by `cache`, and adds the client's daily
+    /// budget to `/status` as provider `adsblol`, bucket `trace`. Without
+    /// this call, the trace endpoint answers `503 upstream_unavailable`.
+    #[must_use]
+    pub fn with_trace(mut self, client: adsblol::Client, cache: TraceCacheSettings) -> Self {
+        self.trace = Some(Arc::new(trace::TraceLookup::new(client, cache)));
+        self
+    }
 }
 
 impl std::fmt::Debug for AppState {
@@ -115,6 +129,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/live", get(live::get_live))
         .route("/api/v1/status", get(status::get_status))
         .route("/api/v1/aircraft/{icao24}", get(aircraft::get_aircraft))
+        .route("/api/v1/aircraft/{icao24}/trace", get(trace::get_trace))
         .fallback(unknown_route)
         .with_state(state)
         .layer(CompressionLayer::new().gzip(true))

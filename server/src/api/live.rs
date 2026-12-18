@@ -178,7 +178,7 @@ const fn status_name(status: Status) -> &'static str {
 }
 
 /// `duration` in whole seconds, rounded up, at least 1.
-fn whole_seconds_up(duration: jiff::SignedDuration) -> NonZeroU32 {
+pub(super) fn whole_seconds_up(duration: jiff::SignedDuration) -> NonZeroU32 {
     let secs = duration.as_secs() + i64::from(duration.subsec_nanos() > 0);
     NonZeroU32::new(u32::try_from(secs.max(1)).unwrap_or(u32::MAX)).unwrap_or(NonZeroU32::MIN)
 }
