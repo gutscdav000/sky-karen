@@ -84,6 +84,19 @@ export interface paths {
          *     window), split into legs (flights). ADSB.lol marks the first point
          *     of each leg; the server keeps that split.
          *
+         *     **Live tail.** ADSB.lol's stored trace can be about an hour behind
+         *     real time. On every request the server therefore appends the
+         *     positions of this aircraft from its own live feed (OpenSky Network)
+         *     that are newer than ADSB.lol's last point. The server keeps these
+         *     positions for about the last 90 minutes, thinned to about one per
+         *     minute or per change of track or altitude, and only while it polls
+         *     OpenSky Network (while a client watches `/api/v1/live`). It appends
+         *     them to the last leg if that leg is still airborne and the time gap
+         *     is short; otherwise they form a new last leg (a landed leg means a
+         *     new flight). When it appends any, `sources` and `attribution` also
+         *     contain `OpenSky Network`. The live tail never creates a trace on
+         *     its own: without ADSB.lol positions the answer is still 404.
+         *
          *     This endpoint takes no query parameters. The server rejects every
          *     query parameter with `400 bad_request`.
          *
@@ -95,8 +108,8 @@ export interface paths {
          *
          *     **Cannot refresh.** When the server cannot refresh the trace, because
          *     the budget is spent or ADSB.lol failed, it answers 200 with its
-         *     newest cached copy of this trace, however old, and sets
-         *     `stale_reason` to say why (`budget_exhausted` or
+         *     newest cached copy of this trace, however old (with the live tail
+         *     appended as usual), and sets `stale_reason` to say why (`budget_exhausted` or
          *     `upstream_unavailable`). `fetched_at` tells when the server received
          *     that copy, so the client can show its age, for example "History as
          *     of 14:05 UTC – ADSB.lol unavailable". Only when the server has no
@@ -104,7 +117,8 @@ export interface paths {
          *
          *     **Attribution.** ADSB.lol data is licensed under the Open Database
          *     License (ODbL 1.0). The client must show every name in
-         *     `attribution` wherever it shows the trace.
+         *     `attribution` wherever it shows the trace, including
+         *     `OpenSky Network` when the live tail is present.
          */
         get: operations["getAircraftTrace"];
         put?: never;
@@ -361,7 +375,9 @@ export interface components {
         };
         /**
          * @description Stored positions of one aircraft from ADSB.lol, split into legs
-         *     (flights). Legs are in time order and do not overlap.
+         *     (flights), followed by the newer positions from the server's own
+         *     live feed (OpenSky Network), if any. Legs are in time order and do
+         *     not overlap.
          */
         TraceResponse: {
             /**
@@ -378,7 +394,9 @@ export interface components {
             /**
              * @description When the server received this trace from ADSB.lol, UTC seconds
              *     with a fraction. Always less than or equal to `server_time`. The
-             *     client shows the age of a stale copy from this time.
+             *     client shows the age of a stale copy from this time. The live
+             *     tail does not change it: it stays the time of the ADSB.lol copy
+             *     even when newer live positions are appended.
              */
             fetched_at: components["schemas"]["UnixTime"];
             /**
@@ -386,26 +404,34 @@ export interface components {
              *     now or within its cache time (5 minutes), so
              *     `server_time - fetched_at <= 300`. Otherwise the server could not
              *     refresh the trace and serves its newest cached copy, however
-             *     old; the value says why. The positions can then be far behind.
+             *     old; the value says why. The ADSB.lol positions can then be far
+             *     behind. It is about the ADSB.lol copy only: the live tail is
+             *     appended to stale answers too and does not change this value.
              */
             stale_reason: null | components["schemas"]["TraceStaleReason"];
             /**
              * @description Names of the data sources of this response, for attribution,
              *     like `sources` in `/api/v1/aircraft/{icao24}`. Always includes
-             *     `ADSB.lol`.
+             *     `ADSB.lol`. Also includes `OpenSky Network` when the server
+             *     appended positions from its live feed.
              */
             sources: string[];
             /**
              * @description Names of the data sources that the client must show with the
              *     trace. Always includes `ADSB.lol`, whose data is licensed under
-             *     the Open Database License (ODbL 1.0).
+             *     the Open Database License (ODbL 1.0). Also includes
+             *     `OpenSky Network` when the server appended positions from its
+             *     live feed.
              */
             attribution: string[];
             /**
              * @description Legs (flights) in time order, oldest first. Never empty: a trace
              *     without positions is `404 not_found`. A new leg starts where
              *     ADSB.lol marks one; points before the first mark form the first
-             *     leg.
+             *     leg. Positions from the server's live feed (all newer than
+             *     ADSB.lol's last point) extend the last leg when its last point
+             *     is airborne and the gap is at most 2 hours; otherwise they form
+             *     a new last leg.
              */
             legs: components["schemas"]["TraceLeg"][];
         };
@@ -421,7 +447,8 @@ export interface components {
          *     have the same length N >= 1. Index i of every array describes the
          *     same point. Points are in time order: `t` strictly increases (when
          *     two stored points fall in the same whole second, the server keeps
-         *     the first).
+         *     the first). Points from the server's live feed use the same units
+         *     and rounding as ADSB.lol points.
          */
         TraceLeg: {
             /** @description Time of the first point, equal to `t[0]`. */
@@ -431,7 +458,8 @@ export interface components {
             /**
              * @description True if the leg may still be in progress: it is the last leg and
              *     its last point is at most 900 seconds older than `server_time`
-             *     (`server_time - end <= 900`). False for every other leg.
+             *     (`server_time - end <= 900`). False for every other leg. Computed
+             *     after the live tail is appended, from the merged last point.
              */
             ongoing: boolean;
             /**
@@ -715,7 +743,9 @@ export interface operations {
             /**
              * @description `not_found`: ADSB.lol has no stored positions for this address
              *     (or none in its window). An empty trace is always a 404, never a
-             *     200 with no legs.
+             *     200 with no legs. The server's live tail alone never makes a
+             *     200: without ADSB.lol positions the answer is 404 even if the
+             *     aircraft is in the live feed.
              */
             404: {
                 headers: {
