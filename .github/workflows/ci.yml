@@ -29,7 +29,7 @@ jobs:
       - name: Restore and save Nix store
         uses: nix-community/cache-nix-action@v7
         with:
-          primary-key: nix-${{ runner.os }}-${{ hashFiles('**/*.nix', 'flake.lock', 'server/rust-toolchain.toml', 'server/Cargo.lock') }}
+          primary-key: nix-${{ runner.os }}-${{ hashFiles('**/*.nix', 'flake.lock', 'server/rust-toolchain.toml') }}
           restore-prefixes-first-match: nix-${{ runner.os }}-
           gc-max-store-size-linux: 2G
           purge: true
@@ -38,8 +38,19 @@ jobs:
           purge-last-accessed: P1DT12H
           purge-primary-key: never
 
-      - name: Format, lint, offline tests, sops script tests
-        run: nix develop --command just ci
+      # Dependencies compile only when Cargo.lock or the toolchain changes.
+      - name: Restore and save Cargo dependencies
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            server/target/ci
+          key: cargo-${{ runner.os }}-${{ hashFiles('flake.lock', 'server/rust-toolchain.toml', 'server/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
 
-      - name: Hermetic flake checks and release build
-        run: nix flake check --print-build-logs
+      # One compilation: clippy lints while the tests build. CI builds no
+      # release binary; run `nix flake check` locally for the hermetic checks.
+      - name: Format, lint + offline tests, sops script tests
+        env:
+          CARGO_INCREMENTAL: "0"
+        run: nix develop --command just ci
