@@ -708,10 +708,11 @@ button {
     font-size: 10px;
     padding-left: 4px;
   }
-  body:has(article:not(.collapsed):not([hidden])) #orbit-controls {
+  body:not([data-flight-panels]):has(article:not(.collapsed):not([hidden]))
+    #orbit-controls {
     bottom: 266px;
   }
-  body:has(article[hidden]) #orbit-controls {
+  body:not([data-flight-panels]):has(article[hidden]) #orbit-controls {
     bottom: 68px;
   }
   section:focus-within {
@@ -880,5 +881,104 @@ body[data-style="orbit"] {
   }
   #orbit-controls #chase {
     padding: 0 6px;
+  }
+}
+
+/* Compact flight mode (body[data-flight-panels], set by App.svelte on the
+   compact breakpoint above): the header toggle shows the details card or the
+   flight history, at most one at a time. The shown panel sits at the top of
+   the left column, clear of the map buttons on the right; the camera controls
+   sit just above the playback bar, and the column stops above them. */
+@media (max-width: 759px), (max-height: 550px) {
+  body[data-flight-panels] {
+    /* From the bottom of the screen to the top of the playback bar, plus a gap. */
+    --bar: 126px;
+  }
+  body[data-flight-panels] header {
+    align-items: center;
+    padding-top: 0;
+  }
+  body[data-flight-panels] header aside {
+    display: none;
+  }
+  /* The playback bar in three rows: buttons and time, the timeline at full
+     width, then the data credits. */
+  body[data-flight-panels] footer {
+    height: 110px;
+    flex-wrap: wrap;
+    align-content: center;
+    row-gap: 2px;
+  }
+  body[data-flight-panels] footer #timeline {
+    order: 1;
+    flex-basis: 100%;
+  }
+  body[data-flight-panels] footer #attribution {
+    order: 2;
+    flex-basis: 100%;
+    margin: 0;
+    text-align: right;
+    white-space: normal;
+  }
+  body[data-flight-panels] #orbit-controls {
+    bottom: var(--bar);
+  }
+  body[data-flight-panels] section {
+    bottom: calc(var(--bar) + 58px);
+  }
+  body[data-flight-panels] article,
+  body[data-flight-panels] article.collapsed {
+    position: relative !important;
+    inset: auto;
+    margin: 10px 54px 0 0;
+  }
+  body[data-flight-panels] #flight {
+    margin-right: 54px;
+  }
+}
+@media (max-width: 365px) {
+  body[data-flight-panels] footer {
+    column-gap: 4px;
+  }
+  body[data-flight-panels] footer #live {
+    padding: 4px 6px;
+    letter-spacing: 0;
+  }
+}
+/* Landscape phones: the left column is narrow and the playback bar keeps one
+   row; the timeline never shrinks away. */
+@media (max-height: 550px) and (min-width: 560px) {
+  body[data-flight-panels] {
+    --bar: 68px;
+  }
+  body[data-flight-panels] footer {
+    height: 52px;
+    flex-wrap: nowrap;
+  }
+  body[data-flight-panels] footer #timeline {
+    order: 0;
+    flex-basis: auto;
+    min-width: 120px;
+  }
+  body[data-flight-panels] footer #attribution {
+    order: 0;
+    flex: 0 1 auto;
+    min-width: 0;
+    margin-left: auto;
+  }
+  body[data-flight-panels] section {
+    bottom: var(--bar);
+  }
+  /* Centred in the space right of the column, so the column never covers them. */
+  body[data-flight-panels] #orbit-controls {
+    left: calc(212px + (100% - 222px) / 2);
+    width: min(420px, calc(100% - 232px));
+  }
+  body[data-flight-panels] article,
+  body[data-flight-panels] article.collapsed {
+    margin: 6px 0 0;
+  }
+  body[data-flight-panels] #flight {
+    margin-right: 0;
   }
 }
