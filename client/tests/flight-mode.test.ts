@@ -1,6 +1,6 @@
 // The Explorer's flight mode state: "Track this flight" and the trace request.
 import { beforeAll, describe, expect, test } from "vitest";
-import type { Flight, FlightSource, TraceResult } from "../src/data.ts";
+import type { Flight, FlightSource, Route, TraceResult } from "../src/data.ts";
 import { StubLiveSource, SimSource } from "../src/data.ts";
 
 let Explorer: typeof import("../src/state/explorer.svelte.ts").Explorer;
@@ -15,7 +15,7 @@ beforeAll(async () => {
 });
 
 /** A live source whose trace requests the test answers by hand. */
-function tracingSource() {
+function tracingSource(route?: Route) {
   const pending: { icao24: string; answer: (r: TraceResult) => void }[] = [];
   const base = new StubLiveSource();
   const source: FlightSource = {
@@ -25,6 +25,14 @@ function tracingSource() {
     subscribe: (l) => base.subscribe(l),
     trace: (icao24) =>
       new Promise<TraceResult>((answer) => pending.push({ icao24, answer })),
+    ...(route
+      ? {
+          details: async () => ({
+            kind: "found" as const,
+            details: { route, sources: [] },
+          }),
+        }
+      : {}),
   };
   return { source, pending };
 }
@@ -121,5 +129,35 @@ describe("Explorer flight mode", () => {
     await flush();
     expect(app.shownTrace).toBeUndefined();
     expect(calls.filter((c) => c === "frame")).toHaveLength(2);
+  });
+
+  test("a live selection requests the trace once; Track this flight reuses it", async () => {
+    const route: Route = {
+      from: { code: "TPA", city: "Tampa", point: [-82.53, 27.98] },
+      to: { code: "LHR", city: "London", point: [-0.46, 51.47] },
+    };
+    const { source, pending } = tracingSource(route);
+    const app = new Explorer(source);
+    const flight = app.flights[0];
+    app.select(flight, true);
+    expect(app.routeLine).toBeUndefined(); // details still loading
+    await flush();
+    expect(app.routeLine?.kind).toBe("pending");
+    expect(pending.map((p) => p.icao24)).toEqual([flight.icao24]);
+    pending[0].answer({ kind: "none" });
+    await flush();
+    expect(app.routeLine).toMatchObject({ kind: "estimate", route });
+    // Closing the card hides the line.
+    app.open = false;
+    expect(app.routeLine).toBeUndefined();
+    app.open = true;
+    app.track(flight.icao24);
+    await flush();
+    expect(pending).toHaveLength(1);
+    expect(app.trace?.result).toEqual({ kind: "none" });
+    expect(app.routeLine?.kind).toBe("tracked");
+    // Deselecting removes the line.
+    app.deselect();
+    expect(app.routeLine).toBeUndefined();
   });
 });

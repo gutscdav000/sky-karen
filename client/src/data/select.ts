@@ -13,6 +13,7 @@ const APP_PARAMS = [
   "region",
   "mockPoll",
   "mockStep",
+  "mockTrace",
   "probe",
 ];
 
@@ -48,6 +49,8 @@ export interface MockControl {
   readonly step: number;
   /** Hold the script at step n from the next request on. */
   setStep(n: number): void;
+  /** Trace requests the mock has answered. */
+  readonly traceRequests: number;
 }
 
 declare global {
@@ -69,6 +72,7 @@ function mockScript(q: URLSearchParams): (() => number) | undefined {
     get step() {
       return step;
     },
+    traceRequests: 0,
     setStep(n: number) {
       if (!Number.isInteger(n) || n < 0)
         throw new RangeError("mock step must be a whole number ≥ 0");
@@ -82,11 +86,17 @@ function mockScript(q: URLSearchParams): (() => number) | undefined {
 function lazyMockFetch(
   pollS: number | undefined,
   script: (() => number) | undefined,
+  traceDown: boolean,
 ): Fetch {
   let mock: Promise<Fetch> | undefined;
+  const onTrace = () => {
+    const control = window.skyKarenMock as
+      { traceRequests: number } | undefined;
+    if (control) control.traceRequests++;
+  };
   return async (url, init) => {
     mock ??= import("./live/mock.ts").then((m) =>
-      m.mockLiveFetch({ pollS, script }),
+      m.mockLiveFetch({ pollS, script, traceDown, onTrace }),
     );
     return (await mock)(url, init);
   };
@@ -98,7 +108,7 @@ function lazyMockFetch(
  * - `?source=live`: the server's /api/v1 on the same origin;
  * - `?source=mock-live`: the contract fixtures in a loop, no server
  *   (`&mockPoll=10` sets its poll interval in seconds, `&mockStep=0` holds
- *   its script for tests);
+ *   its script for tests, `&mockTrace=down` answers every trace with 503);
  * - `?source=stub-live`: the dev-only stub with three parked aircraft.
  */
 export function sourceFor(search: string): FlightSource {
@@ -115,7 +125,11 @@ export function sourceFor(search: string): FlightSource {
         "Mock live · fixtures",
         new ApiClient(
           "/api/v1",
-          lazyMockFetch(poll >= 1 ? poll : undefined, mockScript(q)),
+          lazyMockFetch(
+            poll >= 1 ? poll : undefined,
+            mockScript(q),
+            q.get("mockTrace") === "down",
+          ),
         ),
       );
     }

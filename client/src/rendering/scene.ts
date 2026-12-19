@@ -33,7 +33,12 @@ import {
   tracePaths,
   type PathPoint,
 } from "./trace/path.ts";
-import { joinLine, traceLines } from "./trace/mesh.ts";
+import { arcLine, joinLine, traceLines } from "./trace/mesh.ts";
+import {
+  routeSegments,
+  type RoutePlan,
+  type RouteSegments,
+} from "../features/route-line/route.ts";
 
 /** Flight mode: the join from the last trace position to the live position. */
 export interface JoinEnds {
@@ -184,6 +189,61 @@ export function createScene(
     else if (host.dataset.traceJoin) delete host.dataset.traceJoin;
     return shown;
   }
+  // The selected live flight's route line: the flown leg (static), the dim
+  // line behind the aircraft and the dashed line ahead (both every frame).
+  let plan: RoutePlan | undefined,
+    flownPaths: PathPoint[][] = [],
+    flownFlat: PathPoint[][] = [],
+    flown: ReturnType<typeof traceLines> | undefined,
+    flownForChase = false;
+  const behindArc = arcLine({
+    name: "route-behind",
+    color: 0x56e4ff,
+    opacity: 0.45,
+    dashed: false,
+  });
+  const aheadArc = arcLine({
+    name: "route-ahead",
+    color: 0x56e4ff,
+    opacity: 0.9,
+  });
+  scene.add(behindArc.line, aheadArc.line);
+  /** The segments of the route line for this frame, or none; marks the host for tests. */
+  function syncRoute(
+    next: RoutePlan | undefined,
+    f: Flight | undefined,
+    t: number,
+  ): RouteSegments | undefined {
+    if (next !== plan) {
+      plan = next;
+      flown?.dispose();
+      flown = undefined;
+      flownPaths = next?.flown ? [[...next.flown]] : [];
+      flownFlat = flownPaths.flatMap(splitAntimeridian);
+    }
+    const at = plan && f?.icao24 === plan.icao24 ? f.position(t) : undefined;
+    const segments =
+      plan && at && (at.opacity ?? 1) > 0 ? routeSegments(plan, at) : undefined;
+    const scale = chase ? 1 : 60,
+      lift = chase ? 0.0000015 : 0.0002;
+    if (flownPaths.length && segments && (!flown || flownForChase !== chase)) {
+      flown?.dispose();
+      flownForChase = chase;
+      flown = traceLines(flownPaths, scale, lift);
+      scene.add(flown.group);
+    }
+    if (flown) flown.group.visible = !!segments;
+    behindArc.update(segments?.behind, scale, lift);
+    aheadArc.update(segments?.ahead, scale, lift);
+    if (segments && plan) {
+      host.dataset.routeLine = plan.kind;
+      host.dataset.routeAirports = `${plan.route.from.code} ${plan.route.to.code}`;
+    } else {
+      delete host.dataset.routeLine;
+      delete host.dataset.routeAirports;
+    }
+    return segments;
+  }
   /** Show this trace's path, or none. Frees the previous path's GPU resources. */
   function setTrace(next: Trace | undefined) {
     if (next === trace) return;
@@ -230,6 +290,8 @@ export function createScene(
     routePaint.color.set(palette.route);
     ribPaint.color.set(palette.ribs);
     chasePaint.color.set(palette.route);
+    behindArc.material.color.set(palette.route);
+    aheadArc.material.color.set(palette.route);
     markerColor = palette.marker;
     fleet.material.color.set(markerColor);
     trim.color.set(palette.trim);
@@ -447,10 +509,17 @@ export function createScene(
       T.MathUtils.radToDeg(visibleHalfAngle(range, Math.min(1.5, half + tilt))),
     );
   }
-  function render(t: number, f: Flight | undefined, ends?: JoinEnds) {
+  function render(
+    t: number,
+    f: Flight | undefined,
+    ends?: JoinEnds,
+    routeLine?: RoutePlan,
+  ) {
     const list = flights();
     syncTrace();
     const joined = syncJoin(ends);
+    const segments = syncRoute(routeLine, f, t);
+    const routeEnds = segments ? plan?.route : undefined;
     const tilt = chase
       ? 0
       : orbit.apply(camera, performance.now(), !local?.loaded);
@@ -473,6 +542,20 @@ export function createScene(
         glyph,
         flatPaths,
         joined ? splitAntimeridian(joinPoints(joined.from, joined.to)) : [],
+        segments && routeEnds
+          ? {
+              flown: flownFlat,
+              behind: segments.behind
+                ? splitAntimeridian(
+                    joinPoints(segments.behind.from, segments.behind.to),
+                  )
+                : [],
+              ahead: splitAntimeridian(
+                joinPoints(segments.ahead.from, segments.ahead.to),
+              ),
+              airports: [routeEnds.from, routeEnds.to],
+            }
+          : undefined,
       );
       return tilt;
     }
@@ -594,7 +677,17 @@ export function createScene(
       style === "blue-hour" && f.plan ? f.plan.progress(t) : 1;
     if (style !== "orbit") earth.material = globeMaterial(style) ?? night;
     regionalSurface(chase ? 0 : orbit.regionBlend);
-    if (!chase) annotate(context, camera, style, f, list, t, orbit.regionBlend);
+    if (!chase)
+      annotate(
+        context,
+        camera,
+        style,
+        f,
+        list,
+        t,
+        orbit.regionBlend,
+        routeEnds,
+      );
     renderer.render(scene, camera);
     return tilt;
   }
@@ -722,7 +815,10 @@ export function createScene(
   function dispose() {
     disposed = true;
     lines?.dispose();
+    flown?.dispose();
     join.dispose();
+    behindArc.dispose();
+    aheadArc.dispose();
     local?.dispose();
     region?.dispose();
     scene.traverse((object) => {

@@ -1,10 +1,27 @@
 import { Map as VectorMap, setWorkerUrl } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { samplePlan, type Flight, type Point } from "../../data.ts";
+import {
+  samplePlan,
+  type Airport,
+  type Flight,
+  type Point,
+} from "../../data.ts";
 import type { Style } from "../themes/styles.ts";
 import type { OrbitCamera } from "../camera/orbit.ts";
 import { altitudeColor, cssColor, type PathPoint } from "../trace/path.ts";
+
+/** The selected live flight's route line, its runs split at the antimeridian. */
+export interface MapRouteLine {
+  /** The flown leg, coloured by altitude like a trace. */
+  flown: readonly (readonly PathPoint[])[];
+  /** Dim: from the flown leg's end, or the origin, to the aircraft. */
+  behind: readonly (readonly PathPoint[])[];
+  /** Dashed: from the aircraft to the destination. */
+  ahead: readonly (readonly PathPoint[])[];
+  /** Origin and destination, labelled. */
+  airports: readonly Airport[];
+}
 
 // Include the worker in both the Vite dev server and static builds.
 setWorkerUrl(workerUrl);
@@ -165,6 +182,7 @@ export function createLocal(
     glyph: HTMLCanvasElement,
     trace: readonly (readonly PathPoint[])[] = [],
     join: readonly (readonly PathPoint[])[] = [],
+    routeLine?: MapRouteLine,
   ) {
     const camera = view();
 
@@ -196,6 +214,8 @@ export function createLocal(
     ctx.setLineDash([]);
     drawTrace(ctx, trace, 256 * 2 ** camera.zoom);
     drawJoin(ctx, join);
+    if (routeLine)
+      drawRouteLine(ctx, routeLine, accent, 256 * 2 ** camera.zoom);
     hits.length = 0;
     ctx.font = 'bold 12px "IBM Plex Mono",monospace';
     ctx.lineJoin = "round";
@@ -239,6 +259,64 @@ export function createLocal(
       ctx.strokeText(text, tx, y + 4);
       ctx.fillStyle = flight === selected ? accent : "#fff";
       ctx.fillText(text, tx, y + 4);
+    }
+    ctx.restore();
+  }
+  /** One stroke along runs of points. */
+  function strokeRuns(
+    ctx: CanvasRenderingContext2D,
+    runs: readonly (readonly PathPoint[])[],
+  ) {
+    ctx.beginPath();
+    for (const run of runs)
+      run.forEach((p, i) => {
+        const { x, y } = project([p.lon, p.lat]);
+        if (i) ctx.lineTo(x, y);
+        else ctx.moveTo(x, y);
+      });
+    ctx.stroke();
+  }
+  /**
+   * The selected live flight's route line: the flown leg, a dim line behind
+   * the aircraft, the dashed line ahead, and both airports with their codes.
+   */
+  function drawRouteLine(
+    ctx: CanvasRenderingContext2D,
+    line: MapRouteLine,
+    accent: string,
+    halfWorld: number,
+  ) {
+    drawTrace(ctx, line.flown, halfWorld);
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 2;
+    ctx.globalAlpha = 0.5;
+    strokeRuns(ctx, line.behind);
+    ctx.globalAlpha = 1;
+    ctx.setLineDash([6, 5]);
+    strokeRuns(ctx, line.ahead);
+    ctx.setLineDash([]);
+    ctx.font = 'bold 12px "IBM Plex Mono",monospace';
+    ctx.textAlign = "center";
+    for (const { code, point } of line.airports) {
+      const { x, y } = project(point);
+      if (x < -40 || y < -40 || x > innerWidth + 40 || y > innerHeight + 40)
+        continue;
+      ctx.lineWidth = 1.5;
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.arc(x, y, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(x, y, 8, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = "#061320ed";
+      ctx.beginPath();
+      ctx.roundRect(x - 22, y + 12, 44, 24, 6);
+      ctx.fill();
+      ctx.fillStyle = accent;
+      ctx.fillText(code, x, y + 28);
     }
     ctx.restore();
   }

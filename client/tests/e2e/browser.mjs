@@ -7,12 +7,14 @@ import { mockLive, mockLiveChase } from "./mock-live.mjs";
 import { launchBrowser, testPage } from "./harness.mjs";
 import assert from "node:assert/strict";
 import { preview } from "vite";
+import { mockLiveRouteFallback } from "./mock-live.mjs";
 const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
 let browser;
 try {
   browser = await launchBrowser();
   await mobile(browser, server.resolvedUrls.local[0]);
   await live(browser, server.resolvedUrls.local[0]);
+  await mockLiveRouteFallback(browser, server.resolvedUrls.local[0]);
   await mockLive(browser, server.resolvedUrls.local[0]);
   await mockLiveChase(browser, server.resolvedUrls.local[0]);
   const { page: p, blocked } = await testPage(
