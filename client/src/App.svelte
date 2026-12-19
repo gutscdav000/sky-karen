@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { PlaneLanding } from "@lucide/svelte";
   import { onMount } from "svelte";
   import { Explorer } from "./state/explorer.svelte";
   import MapViewport from "./rendering/MapViewport.svelte";
@@ -26,6 +27,15 @@
           })),
       },
     });
+  let picker: FlightSearch;
+  $effect(() => {
+    const code = app.activeAirport?.code;
+    if (!code) return;
+    const url = new URL(location.href);
+    if (url.searchParams.get("airport") === code) return;
+    url.searchParams.set("airport", code);
+    history.replaceState(history.state, "", url);
+  });
   let search = $state<HTMLInputElement>();
   let searchPanel = $state<HTMLDivElement>();
   let controls = $state<HTMLDivElement>();
@@ -93,7 +103,7 @@
       <path d="M1 14 39 1 16 34 15 21 32 7 11 18Z" />
     </svg>SkyKaren
   </strong>
-  {#if app.mode.kind === "sim"}
+  {#if app.mode.kind === "sim" && (!app.activeAirport || app.activeAirport.code === "TPA")}
     <button
       id="airport"
       title="Preview Tampa International Airport traffic at 14:32 UTC"
@@ -102,12 +112,21 @@
     >
       TPA
     </button>
+  {:else if !panels.active}
+    <button
+      id="airport-picker"
+      title={app.activeAirport ? `${app.activeAirport.city} · Change airport` : "Find an airport"}
+      onclick={() => picker.openAirports()}
+    >
+      <PlaneLanding size={17} aria-hidden="true" />
+      {app.activeAirport?.code ?? "Airports"}
+    </button>
   {/if}
   <aside><i></i>{app.source.label}</aside>
   {#if panels.active}<PanelToggle {app} {panels} />{/if}
 </header>
 <section>
-  <FlightSearch {app} bind:search bind:searchPanel />
+  <FlightSearch bind:this={picker} {app} bind:search bind:searchPanel />
   <FlightCard
     {app}
     shown={panels.shows("info")}
@@ -126,15 +145,43 @@
 <PlaybackBar {app} />
 
 <style>
+  #airport-picker {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 0 10px;
+  }
   #airport {
-    margin-left: auto;
     width: 54px;
+  }
+  #airport, #airport-picker {
+    margin-left: auto;
     min-height: 34px;
     color: var(--accent);
     border: 1px solid var(--line);
     font-weight: 800;
     letter-spacing: 1px;
     background: color-mix(in srgb, var(--accent) 8%, transparent);
+  }
+  @media (max-width: 430px) {
+    header:has(#airport-picker) {
+      gap: 8px;
+    }
+    #airport-picker {
+      padding: 0 6px;
+      letter-spacing: normal;
+    }
+    #airport-picker :global(svg) {
+      display: none;
+    }
+    header:has(#airport-picker) aside {
+      font-size: 10px;
+    }
+  }
+  @media (max-width: 350px) {
+    header:has(#airport-picker) strong svg {
+      display: none;
+    }
   }
   @media (max-width: 370px) {
     header {

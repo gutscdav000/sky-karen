@@ -14,6 +14,13 @@
     searchPanel?: HTMLDivElement;
   } = $props();
   let query = $state("");
+  let airportsOnly = $state(false);
+  export function openAirports() {
+    airportsOnly = true;
+    query = app.activeAirport?.code ?? "";
+    search?.focus();
+    search?.select();
+  }
   let focused = $state(false);
   // Rebuilt only when the flight list or the loaded details change, and only
   // while the search is in use: a live feed holds thousands of flights.
@@ -21,7 +28,7 @@
     app.detailsLoaded;
     return buildIndex(app.flights, (id) => app.source.loadedDetails?.(id));
   });
-  const matches = $derived(focused ? findFlights(index, query) : []);
+  const matches = $derived(focused && !airportsOnly ? findFlights(index, query) : []);
   const airports = $derived(focused ? findAirports(query) : []);
   function pick(f: Flight | Airport) {
     query = "";
@@ -36,16 +43,21 @@
   bind:this={searchPanel}
   class="search panel"
   onfocusin={() => (focused = true)}
-  onfocusout={(e) =>
-    (focused = !!searchPanel?.contains(e.relatedTarget as Node | null))}
+  onfocusout={(e) => {
+    focused = !!searchPanel?.contains(e.relatedTarget as Node | null);
+    if (!focused && airportsOnly) {
+      airportsOnly = false;
+      query = "";
+    }
+  }}
 >
   <label>
     <span id="lens"><Search size={18} /></span>
     <input
       bind:this={search}
       bind:value={query}
-      placeholder={app.compact ? "Search" : "Search flights or airports"}
-      aria-label="Search flights or airports"
+      placeholder={airportsOnly ? "Airport name or code" : app.compact ? "Search" : "Search flights or airports"}
+      aria-label={airportsOnly ? "Search airports" : "Search flights or airports"}
       onkeydown={(e) => {
         const first = airports[0]?.port ?? matches[0];
         if (e.key === "Enter" && first && app.scene) pick(first);
@@ -76,7 +88,7 @@
       </button>
     {/each}
     {#if !matches.length && !airports.length}<p>
-        No flights or airports found
+        {airportsOnly ? (query.trim().length < 2 ? "Enter a city, airport name or code" : "No airports found") : "No flights or airports found"}
       </p>{/if}
   </div>
 </div>

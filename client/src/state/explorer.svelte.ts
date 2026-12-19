@@ -436,7 +436,9 @@ export class Explorer {
     this.airport(port);
     this.open = false;
   }
+  activeAirport = $state.raw<Airport>();
   airport(port: Airport) {
+    this.activeAirport = port;
     if (this.chasing) this.chase(false);
     this.collapsed = this.compact;
     const route = this.selected?.route;
