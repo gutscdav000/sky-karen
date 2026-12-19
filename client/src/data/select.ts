@@ -11,6 +11,7 @@ const APP_PARAMS = [
   "source",
   "style",
   "region",
+  "airport",
   "mockPoll",
   "mockStep",
   "mockTrace",

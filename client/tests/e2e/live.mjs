@@ -34,6 +34,16 @@ export async function live(browser, url) {
       (t) => document.querySelector("time").textContent !== t,
       first,
     );
+    const search = page.getByRole("textbox");
+    await search.fill("TPA");
+    await page
+      .getByRole("button", { name: /TPA Tampa International Airport/ })
+      .click();
+    await page.locator('#detail-map[data-mode="map"]').waitFor();
+    assert.ok(await badge.isVisible());
+    await search.fill("KJFK");
+    await search.press("Enter");
+    assert.equal(await search.inputValue(), "");
     assert.deepEqual(errors, []);
     assert.deepEqual(blocked, [], "requests that left the preview server");
   } finally {

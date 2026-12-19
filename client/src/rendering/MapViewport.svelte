@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { airportByCode } from "../features/flight-search/airports.ts";
   import { onMount } from "svelte";
   import type { Explorer } from "../state/explorer.svelte";
   import { gestures } from "./gestures.ts";
@@ -73,6 +74,8 @@
             app.style = style;
           scene.orbit.region(endpoint.point);
         }
+        const airport = airportByCode(params.get("airport") ?? "");
+        if (airport) app.visitAirport(airport);
         const detach = gestures(host, scene, (f) => app.select(f, app.local));
         const observer = new ResizeObserver(() => scene.resize());
         observer.observe(host);
