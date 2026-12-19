@@ -292,6 +292,16 @@ async function phone(browser, url, width, height) {
         );
         return b;
       };
+      // Visibility changes before ResizeObserver publishes the sheet height.
+      // Measure the controls and card only after they use the same layout.
+      await page.waitForFunction(() => {
+        const card = document.querySelector("article.panel");
+        return (
+          card &&
+          document.body.style.getPropertyValue("--sheet") ===
+            card.offsetHeight + "px"
+        );
+      });
       const bar = await box("footer");
       const timeline = await box("#timeline");
       const controls = await box("#orbit-controls");
