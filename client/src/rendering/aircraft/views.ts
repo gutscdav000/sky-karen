@@ -2,14 +2,14 @@ import * as T from "three";
 
 export function fleetView(path: string) {
   switch (path.replace(/\/$/, "")) {
-    case "/fleet/jets":
-      return "jets";
+    case "/fleet/classic":
+      return "classic";
     case "/fleet/lights":
       return "lights";
     case "/fleet/flow":
       return "flow";
     default:
-      return "classic";
+      return "jets";
   }
 }
 export type FleetView = ReturnType<typeof fleetView>;

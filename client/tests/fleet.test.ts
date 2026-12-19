@@ -10,6 +10,15 @@ import {
   Vector3,
 } from "three";
 import { createFleet, writePose } from "../src/rendering/aircraft/fleet.ts";
+import { fleetView } from "../src/rendering/aircraft/views.ts";
+
+test("the globe defaults to sculpted jets and keeps comparison links working", () => {
+  assert.equal(fleetView("/"), "jets");
+  assert.equal(fleetView("/fleet/jets"), "jets");
+  assert.equal(fleetView("/fleet/classic/"), "classic");
+  assert.equal(fleetView("/fleet/lights"), "lights");
+  assert.equal(fleetView("/fleet/flow"), "flow");
+});
 
 const near = (a: number, b: number, eps = 1e-6) =>
   assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
