@@ -1,6 +1,6 @@
 import * as T from "three";
 
-import { jetGeometry, lightTexture, type FleetView } from "./views.ts";
+import { jetGeometry } from "./jet.ts";
 
 const up = new T.Vector3(),
   nose = new T.Vector3(),
@@ -50,32 +50,14 @@ export function writePose(
  * All aircraft markers in one draw call. Instance `i` belongs to flight `i`
  * of the caller's list; picking returns that index as `instanceId`.
  */
-export function createFleet(
-  capacity: number,
-  glyph: T.Texture,
-  view: FleetView = "classic",
-  detailed = false,
-) {
-  const light =
-    view === "lights" || view === "flow" ? lightTexture(view === "flow") : null;
-  const geometry =
-    view === "jets" ? jetGeometry(detailed) : new T.PlaneGeometry(1, 1);
-  // Anchor the bright head of a streak at the reported position.
-  if (view === "flow") geometry.translate(0, -0.375, 0);
-  const facing = new T.Matrix4();
-  const material =
-    view === "jets"
-      ? new T.MeshPhongMaterial({
-          vertexColors: true,
-          side: T.DoubleSide,
-          transparent: true,
-          shininess: 24,
-        })
-      : new T.MeshBasicMaterial({
-          map: light ?? glyph,
-          transparent: true,
-          depthWrite: false,
-        });
+export function createFleet(capacity: number, detailed = false) {
+  const geometry = jetGeometry(detailed);
+  const material = new T.MeshPhongMaterial({
+    vertexColors: true,
+    side: T.DoubleSide,
+    transparent: true,
+    shininess: 24,
+  });
   const mesh = new T.InstancedMesh(geometry, material, capacity);
   mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
   // Instances move every frame, so skip culling and give raycasts a fixed bound
@@ -83,8 +65,6 @@ export function createFleet(
   mesh.frustumCulled = false;
   mesh.boundingSphere = new T.Sphere(new T.Vector3(), 2);
   const matrices = mesh.instanceMatrix.array as Float32Array;
-  const colors = new Float32Array(capacity * 3).fill(1);
-  mesh.instanceColor = new T.InstancedBufferAttribute(colors, 3);
   // Per-instance opacity, so live aircraft can fade in and out.
   const alphas = new Float32Array(capacity).fill(1);
   const alpha = new T.InstancedBufferAttribute(alphas, 1);
@@ -109,22 +89,13 @@ export function createFleet(
         "#include <color_fragment>\ndiffuseColor.a *= vInstanceOpacity;",
       );
   };
-  const paint = new T.Color();
-  let tinted = false,
-    faded = false;
+  let faded = false;
   return {
     capacity,
     mesh,
     material,
     place(i: number, position: T.Vector3, ahead: T.Vector3, scale: number) {
       writePose(matrices, i, position, ahead, scale);
-    },
-    billboard(i: number, position: T.Vector3, camera: T.Camera, scale: number) {
-      facing
-        .extractRotation(camera.matrixWorld)
-        .scale(up.setScalar(scale))
-        .setPosition(position);
-      facing.toArray(matrices, i * 16);
     },
     hide(i: number) {
       matrices.fill(0, i * 16, i * 16 + 16);
@@ -134,26 +105,38 @@ export function createFleet(
       alphas[i] = opacity;
       faded = true;
     },
-    tint(i: number, color: T.ColorRepresentation) {
-      paint.set(color);
-      colors[i * 3] = paint.r;
-      colors[i * 3 + 1] = paint.g;
-      colors[i * 3 + 2] = paint.b;
-      tinted = true;
-    },
     commit() {
       mesh.instanceMatrix.needsUpdate = true;
-      if (tinted) mesh.instanceColor!.needsUpdate = true;
-      tinted = false;
       if (faded) alpha.needsUpdate = true;
       faded = false;
     },
     dispose() {
       mesh.geometry.dispose();
-      light?.dispose();
       material.dispose();
       mesh.dispose();
     },
   };
 }
 export type Fleet = ReturnType<typeof createFleet>;
+
+// The globe and map share jet buffer management. Each camera supplies
+// its own pose because the globe uses world units and the map uses CSS pixels.
+export function sceneFleet(scene: T.Scene, detailed = false) {
+  let fleet = createFleet(64, detailed);
+  scene.add(fleet.mesh);
+  return {
+    reserve(count: number) {
+      if (count > fleet.capacity) {
+        scene.remove(fleet.mesh);
+        fleet.dispose();
+        fleet = createFleet(Math.max(count, fleet.capacity * 2), detailed);
+        scene.add(fleet.mesh);
+      }
+      return fleet;
+    },
+    dispose() {
+      scene.remove(fleet.mesh);
+      fleet.dispose();
+    },
+  };
+}

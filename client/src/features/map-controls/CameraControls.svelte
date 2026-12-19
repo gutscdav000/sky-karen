@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { globeHeight } from "../../rendering/height.ts";
   import {
     Plus,
     Minus,
@@ -25,7 +26,6 @@
   function outside(e: PointerEvent) {
     if (tiltOpen && !controls?.contains(e.target as Node)) tiltOpen = false;
   }
-  const flat = new URLSearchParams(location.search).get("depth") === "off";
 </script>
 
 <svelte:window onpointerdown={outside} />
@@ -110,14 +110,12 @@
   </button>
   <small
     hidden={app.local && app.compact}
-    title={app.local && flat
-      ? "Aircraft at ground positions"
-      : app.local
-        ? "Displayed height above terrain is compressed to keep high flights in view"
-        : "Height exaggeration"}
+    title={app.local
+      ? "Displayed height above terrain is compressed to keep high flights in view"
+      : "Height exaggeration"}
   >
-    {#if app.local}{flat ? "Ground track" : "Scaled height"}{:else}<span>
-        Height
-      </span>{app.chasing ? "×1" : "×60"}{/if}
+    {#if app.local}Scaled height{:else}<span> Height </span>{app.chasing
+        ? "×1"
+        : "×" + globeHeight}{/if}
   </small>
 </div>

@@ -81,9 +81,8 @@ export function createLocal(
     theme: Style | undefined,
     lastView = "";
   let depth: ReturnType<typeof installDepth> | undefined;
-  const enabled = new URLSearchParams(location.search).get("depth") !== "off";
   map.on("load", () => {
-    if (enabled) depth = installDepth(map, container);
+    depth = installDepth(map, container);
     loaded = true;
     available = true;
     report("ready");
@@ -234,8 +233,7 @@ export function createLocal(
     selected: Flight | undefined,
     flights: readonly Flight[],
     style: Style,
-    glyph: HTMLCanvasElement,
-    jets: ReturnType<typeof localJets> | undefined,
+    jets: ReturnType<typeof localJets>,
     trace: readonly (readonly PathPoint[])[] = [],
     join: readonly (readonly PathPoint[])[] = [],
     routeLine?: MapRouteLine,
@@ -273,11 +271,11 @@ export function createLocal(
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
     ctx.setLineDash([]);
-    const base = jets?.begin(flights.length, camera.zoom, camera.pitch) ?? 30;
+    const base = jets.begin(flights.length, camera.zoom, camera.pitch);
     // Skip expensive terrain and telemetry lookups beyond the maximum lift.
     const reach = heightLimit(innerWidth, innerHeight) + base;
     // Reserve the selected jet's cell before drawing dense traffic.
-    const first = jets && selected ? flights.indexOf(selected) : -1;
+    const first = selected ? flights.indexOf(selected) : -1;
     for (let i = first >= 0 ? -1 : 0; i < flights.length; i++) {
       if (i >= 0 && i === first) continue;
       const flight = flights[i < 0 ? first : i];
@@ -307,8 +305,7 @@ export function createLocal(
         y > innerHeight + margin
       )
         continue;
-      if (jets && !jets.add(x, y, heading, opacity, flight === selected))
-        continue;
+      if (!jets.add(x, y, heading, opacity, flight === selected)) continue;
       hits.push({ x, y, radius: Math.max(20, size / 2), flight });
       if (flight === selected && Math.hypot(x - ground.x, y - ground.y) > 4) {
         ctx.save();
@@ -325,30 +322,12 @@ export function createLocal(
         ctx.stroke();
         ctx.restore();
       }
-      if (jets && flight === selected) {
+      if (flight === selected) {
         ctx.strokeStyle = accent;
         ctx.lineWidth = 1.5;
         ctx.beginPath();
         ctx.arc(x, y, size * 0.57, 0, Math.PI * 2);
         ctx.stroke();
-      }
-      if (!jets) {
-        // A point slightly ahead gives the on-screen direction of travel.
-        const rad = Math.PI / 180,
-          step = 0.001;
-        const next = project([
-          lon + (step * Math.sin(heading * rad)) / Math.cos(lat * rad),
-          lat + step * Math.cos(heading * rad),
-        ]);
-
-        ctx.save();
-        ctx.globalAlpha = opacity;
-        ctx.translate(x, y);
-        ctx.rotate(Math.atan2(next.x - x, y - next.y));
-        ctx.shadowColor = flight === selected ? accent : "#020919";
-        ctx.shadowBlur = 7;
-        ctx.drawImage(glyph, -size / 2, -size / 2, size, size);
-        ctx.restore();
       }
       const gap = size * 0.6 + 4;
       if (camera.zoom < 8 && flight !== selected) continue;
@@ -363,7 +342,7 @@ export function createLocal(
       ctx.fillStyle = flight === selected ? accent : "#fff";
       ctx.fillText(text, tx, y + 4);
     }
-    jets?.render();
+    jets.render();
     ctx.restore();
   }
   /** One stroke along runs of points. */

@@ -1,4 +1,4 @@
-// The Explorer's flight mode state: "Track this flight" and the trace request.
+// The Explorer's flight mode state: "View flight history" and the trace request.
 import { beforeAll, describe, expect, test } from "vitest";
 import type { Flight, FlightSource, Route, TraceResult } from "../src/data.ts";
 import { StubLiveSource, SimSource } from "../src/data.ts";
@@ -131,7 +131,7 @@ describe("Explorer flight mode", () => {
     expect(calls.filter((c) => c === "frame")).toHaveLength(2);
   });
 
-  test("a live selection requests the trace once; Track this flight reuses it", async () => {
+  test("a live selection requests the trace once; View flight history reuses it", async () => {
     const route: Route = {
       from: { code: "TPA", city: "Tampa", point: [-82.53, 27.98] },
       to: { code: "LHR", city: "London", point: [-0.46, 51.47] },

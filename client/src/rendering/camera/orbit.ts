@@ -1,3 +1,4 @@
+import { globeHeight } from "../height.ts";
 import { MathUtils, PerspectiveCamera, Ray, Sphere, Vector3 } from "three";
 import type { AirPoint, Point } from "../../domain/flight.ts";
 
@@ -108,7 +109,7 @@ export class OrbitCamera {
     const { up, east, north } = basis(to);
     // Bound the elevated path and its ground track in the perspective frustum.
     for (const point of track) {
-      const v = airPoint(point, 60);
+      const v = airPoint(point, globeHeight);
       const depth = v.dot(up);
       to.range = Math.max(
         to.range,

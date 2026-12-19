@@ -203,7 +203,7 @@ export class Explorer {
       this.refreshTimer = undefined;
     }
   }
-  /** True if "Track this flight" can enter flight mode now. */
+  /** True if "View flight history" can enter flight mode now. */
   get canTrack() {
     return this.mode.kind === "live" && !!this.source.trace;
   }

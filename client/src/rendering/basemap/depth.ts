@@ -1,10 +1,11 @@
+import { localHeightFraction } from "../height.ts";
 import type { Map as VectorMap } from "maplibre-gl";
 
 export const terrainURL =
   "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png";
 
 export function heightLimit(width: number, height: number) {
-  return Math.min(width, height) * 0.24;
+  return Math.min(width, height) * localHeightFraction;
 }
 
 /** Project the vertical segment above a ground anchor through the map camera.

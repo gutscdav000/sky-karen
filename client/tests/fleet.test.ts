@@ -5,21 +5,12 @@ import {
   Matrix4,
   PerspectiveCamera,
   Raycaster,
-  Texture,
   Vector2,
   Vector3,
 } from "three";
 import { createFleet, writePose } from "../src/rendering/aircraft/fleet.ts";
 import { jetSize } from "../src/rendering/aircraft/local-jets.ts";
-import { fleetView, jetGeometry } from "../src/rendering/aircraft/views.ts";
-
-test("the globe defaults to sculpted jets and keeps comparison links working", () => {
-  assert.equal(fleetView("/"), "jets");
-  assert.equal(fleetView("/fleet/jets"), "jets");
-  assert.equal(fleetView("/fleet/classic/"), "classic");
-  assert.equal(fleetView("/fleet/lights"), "lights");
-  assert.equal(fleetView("/fleet/flow"), "flow");
-});
+import { jetGeometry } from "../src/rendering/aircraft/jet.ts";
 
 const near = (a: number, b: number, eps = 1e-6) =>
   assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
@@ -73,7 +64,7 @@ function overhead() {
 }
 
 test("the fleet picks an instance by ray and ignores hidden ones", () => {
-  const fleet = createFleet(3, new Texture());
+  const fleet = createFleet(3);
   const camera = overhead();
   const ray = new Raycaster();
   ray.setFromCamera(new Vector2(0, 0), camera);
@@ -90,20 +81,8 @@ test("the fleet picks an instance by ray and ignores hidden ones", () => {
   fleet.dispose();
 });
 
-test("the fleet keeps a per-instance color buffer", () => {
-  const fleet = createFleet(2, new Texture());
-  const colors = fleet.mesh.instanceColor!.array;
-  assert.deepEqual([...colors], [1, 1, 1, 1, 1, 1]);
-  const version = fleet.mesh.instanceColor!.version;
-  fleet.tint(1, 0xff0000);
-  fleet.commit();
-  assert.deepEqual([...colors.slice(3)], [1, 0, 0]);
-  assert.ok(fleet.mesh.instanceColor!.version > version);
-  fleet.dispose();
-});
-
 test("the fleet keeps a per-instance opacity buffer", () => {
-  const fleet = createFleet(2, new Texture());
+  const fleet = createFleet(2);
   const alpha = fleet.mesh.geometry.getAttribute(
     "instanceOpacity",
   ) as InstancedBufferAttribute;
@@ -117,7 +96,7 @@ test("the fleet keeps a per-instance opacity buffer", () => {
 });
 
 test("3D jets have depth and preserve the flight index when picked", () => {
-  const fleet = createFleet(2, new Texture(), "jets");
+  const fleet = createFleet(2);
   const shape = fleet.mesh.geometry;
   shape.computeBoundingBox();
   assert.ok(shape.boundingBox!.max.z > 0.15);
@@ -126,21 +105,6 @@ test("3D jets have depth and preserve the flight index when picked", () => {
   fleet.place(1, new Vector3(0, 0, 1), new Vector3(0, 1, 1), 0.1);
   const ray = new Raycaster(new Vector3(0.001, 0, 2), new Vector3(0, 0, -1));
   assert.equal(ray.intersectObject(fleet.mesh)[0]?.instanceId, 1);
-  fleet.dispose();
-});
-
-test("light markers face the camera even near the horizon", () => {
-  const fleet = createFleet(1, new Texture());
-  const camera = new PerspectiveCamera();
-  camera.position.set(3, 0, 0);
-  camera.lookAt(0, 0, 0);
-  camera.updateMatrixWorld();
-  const center = new Vector3(0, 0, 1);
-  fleet.billboard(0, center, camera, 0.1);
-  const matrix = new Matrix4();
-  fleet.mesh.getMatrixAt(0, matrix);
-  near(new Vector3(0, 0, 1).transformDirection(matrix).x, 1);
-  near(new Vector3().setFromMatrixPosition(matrix).distanceTo(center), 0);
   fleet.dispose();
 });
 

@@ -73,19 +73,6 @@
             app.style = style;
           scene.orbit.region(endpoint.point);
         }
-        const place = params.get("place");
-        if (place === "innsbruck" || place === "san-francisco") {
-          scene.orbit.focus(
-            place === "innsbruck" ? [11.36, 47.262] : [-122.402, 37.792],
-          );
-          if (place === "san-francisco") scene.orbit.zoom(9);
-          scene.orbit.tilt(58);
-          app.open = false;
-        }
-        if (place === "tampa" && app.mode.kind === "sim") {
-          app.previewTampa();
-          scene.orbit.tilt(58);
-        }
         const detach = gestures(host, scene, (f) => app.select(f, app.local));
         const observer = new ResizeObserver(() => scene.resize());
         observer.observe(host);

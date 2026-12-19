@@ -83,7 +83,8 @@ try {
   await p.route("https://s3.amazonaws.com/elevation-tiles-prod/**", (route) =>
     route.abort("failed"),
   );
-  await p.goto(server.resolvedUrls.local[0] + "?place=tampa");
+  await p.goto(server.resolvedUrls.local[0]);
+  await p.locator("#airport").click();
   await p
     .locator('#detail-map[data-terrain="unavailable"][data-status="ready"]')
     .waitFor();
