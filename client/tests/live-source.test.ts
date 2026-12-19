@@ -35,6 +35,7 @@ describe("LiveSource", () => {
     expect(s.feed()).toEqual({
       status: "connecting",
       attribution: ["OpenSky Network"],
+      ready: false,
     });
   });
 
@@ -159,6 +160,7 @@ describe("LiveSource", () => {
     expect(s.feed()).toEqual({
       status: "stale",
       attribution: ["OpenSky Network"],
+      ready: false,
     });
     expect(calls).toBe(4);
     stop();
@@ -286,5 +288,82 @@ describe("mock-live", () => {
     expect(a.opacity).toBeGreaterThan(0);
     expect(b.lon).not.toBe(a.lon);
     stop();
+  });
+});
+
+describe("LiveSource readiness (the loading overlay)", () => {
+  /** `body` moved `s` seconds later: server time and position times. */
+  function later(body: LiveResponse, s: number, status = body.status) {
+    return {
+      ...body,
+      status,
+      epoch: body.epoch + 1,
+      server_time: body.server_time + s,
+      upd: { ...body.upd, t: body.upd.t.map((t) => t + s) },
+    } as LiveResponse;
+  }
+
+  /** Draws two frames at the response's draw time, as the renderer would. */
+  function draw(s: LiveSource, body: LiveResponse) {
+    const t = body.server_time - s.renderDelayS();
+    for (const f of s.flights()) f.position(t);
+    for (const f of s.flights()) f.position(t + 1);
+  }
+
+  test("ready only once an up-to-date aircraft is drawn", () => {
+    const s = source();
+    expect(s.feed().ready).toBe(false);
+    data(s, full);
+    expect(s.feed().ready).toBe(false);
+    draw(s, full);
+    expect(s.feed().ready).toBe(true);
+  });
+
+  test("an old snapshot after idle time is not ready; the fresh one after it is", () => {
+    const s = source();
+    let changes = 0;
+    s.subscribe(() => changes++);
+    // The server's first answer after ten idle minutes: old rows, stale.
+    const old = {
+      ...full,
+      status: "stale",
+      server_time: full.server_time + 600,
+    };
+    data(s, old as LiveResponse);
+    draw(s, old as LiveResponse);
+    expect(s.flights()).toEqual([]);
+    expect(s.feed()).toMatchObject({ status: "stale", ready: false });
+    // The catch-up request a moment later brings current positions.
+    const fresh = { ...later(full, 602, "ok"), full: true };
+    data(s, fresh);
+    draw(s, fresh);
+    expect(s.flights().length).toBe(full.upd.id.length);
+    expect(s.feed()).toMatchObject({ status: "ok", ready: true });
+    expect(changes).toBeGreaterThan(0);
+  });
+
+  test("current data with no aircraft in view is ready", () => {
+    const s = source();
+    const empty = {
+      ...full,
+      upd: Object.fromEntries(Object.keys(full.upd).map((k) => [k, []])),
+      meta: {},
+    } as unknown as LiveResponse;
+    data(s, empty);
+    expect(s.feed().ready).toBe(true);
+    // The same with a stale status is not: the server is still waking.
+    const t = source();
+    data(t, { ...empty, status: "stale" });
+    expect(t.feed().ready).toBe(false);
+  });
+
+  test("a failure before any aircraft keeps the overlay, with the error", () => {
+    const s = source();
+    s.onPoll({
+      kind: "failure",
+      result: { kind: "network", message: "offline" },
+      retryInS: 4,
+    });
+    expect(s.feed()).toMatchObject({ status: "error", ready: false });
   });
 });

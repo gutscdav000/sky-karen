@@ -128,4 +128,70 @@ describe("LivePoller", () => {
       /^-?\d+(\.\d+)?,-?\d+(\.\d+)?,-?\d+(\.\d+)?,-?\d+(\.\d+)?$/,
     );
   });
+
+  describe("catching up after idle time (B-1)", () => {
+    /** `full` with its server time `ageS` after its newest position. */
+    const aged = (ageS: number, status = full.status) => ({
+      ...full,
+      status,
+      server_time: Math.max(...full.upd.t) + ageS,
+    });
+
+    test("data older than one poll interval: ask again in 2 s, then 4, 8 … up to next_poll_s", async () => {
+      const s = setup([
+        () => json(aged(600)),
+        () => new Response(null, { status: 304 }),
+        () => json(aged(600)),
+        () => json(aged(600)),
+        () => json(aged(600)),
+        () => json(aged(5)),
+      ]);
+      const waits = [];
+      for (let i = 0; i < 6; i++) waits.push(await s.poller.pollOnce());
+      expect(waits).toEqual([2, 4, 8, 16, 30, 30]);
+    });
+
+    test("a stale status asks again soon even with recent positions", async () => {
+      const s = setup([() => json(aged(5, "stale")), () => json(aged(5))]);
+      expect(await s.poller.pollOnce()).toBe(2);
+      expect(await s.poller.pollOnce()).toBe(full.next_poll_s);
+    });
+
+    test("data within one poll interval waits the whole interval", async () => {
+      const s = setup([() => json(aged(full.next_poll_s))]);
+      expect(await s.poller.pollOnce()).toBe(full.next_poll_s);
+    });
+
+    test("a delta without rows keeps the age of the data it extends", async () => {
+      const empty = Object.fromEntries(
+        Object.keys(delta.upd).map((k) => [k, []]),
+      );
+      const quietDelta = (ageS: number) => ({
+        ...delta,
+        upd: empty,
+        meta: {},
+        rm: [],
+        server_time: Math.max(...full.upd.t) + ageS,
+      });
+      const s = setup([() => json(aged(5)), () => json(quietDelta(400))]);
+      expect(await s.poller.pollOnce()).toBe(full.next_poll_s);
+      expect(await s.poller.pollOnce()).toBe(2);
+    });
+
+    test("Retry-After is never undercut", async () => {
+      const s = setup([
+        () => json(aged(600), 200, { "Retry-After": "7" }),
+        () => json(aged(5), 200, { "Retry-After": "12" }),
+      ]);
+      expect(await s.poller.pollOnce()).toBe(7);
+      expect(await s.poller.pollOnce()).toBe(12);
+    });
+
+    test("a new area starts the age over with its full snapshot", async () => {
+      const s = setup([() => json(aged(600)), () => json(aged(5))]);
+      expect(await s.poller.pollOnce()).toBe(2);
+      s.view.focus = { bbox: [5.8, 47.2, 15.1, 55.1], sel: null };
+      expect(await s.poller.pollOnce()).toBe(full.next_poll_s);
+    });
+  });
 });

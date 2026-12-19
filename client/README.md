@@ -43,9 +43,9 @@ The `source` URL parameter selects the flight source:
 | `?source=mock-live` | The contract fixtures in `../contracts/fixtures/v1`, replayed in a loop with advancing time. No server. `&mockPoll=10` sets its poll interval in seconds. |
 | `?source=stub-live` | Three fixed, fictional aircraft (dev only).                                                                                                               |
 
-Live mode has no day slider, speed button, pause, or restart. A **LIVE · ~35s** badge shows how far the view runs behind real time. This delay is the poll interval plus a margin (30 s + 5 s by default). The server can change the poll interval (`next_poll_s`). A second badge shows when the feed is connecting, degraded, stale, or offline. The footer credits OpenSky Network whenever live data is shown.
+Live mode has no day slider, speed button, pause, or restart. A **LIVE · ~35s** badge shows how far the view runs behind real time. This delay is the poll interval plus a margin (30 s + 5 s by default). The server can change the poll interval (`next_poll_s`). A second badge shows when the feed is connecting, degraded, stale, or offline. The footer credits OpenSky Network whenever live data is shown. Until up-to-date aircraft are drawn (while connecting, while the server wakes up and fetches, or while only a stale snapshot is there), a loading overlay over the globe says what is happening and for how long. It closes by itself and never takes input; the globe stays usable behind it.
 
-The live source polls `GET /api/v1/live` after each `next_poll_s`. It sends the last `epoch` as `since`, the last `ETag` as `If-None-Match`, and a random `X-Viewer-Id` that stays the same until the page reloads. It merges full snapshots and deltas. The server polls OpenSky only while viewers request data, and it counts each `X-Viewer-Id` as one viewer. Failed requests back off from 2 s to 60 s, or wait the server's `retry_after_s`. When zoomed in, the request carries the visible area as `bbox`. The globe overview and views across the antimeridian request the whole world. The selected aircraft goes as `sel`. A new area or selection asks for a full snapshot.
+The live source polls `GET /api/v1/live` after each `next_poll_s`. It sends the last `epoch` as `since`, the last `ETag` as `If-None-Match`, and a random `X-Viewer-Id` that stays the same until the page reloads. It merges full snapshots and deltas. The server polls OpenSky only while viewers request data, and it counts each `X-Viewer-Id` as one viewer. Failed requests back off from 2 s to 60 s, or wait the server's `retry_after_s`. While the data is behind (status `stale`, or the newest position older than one poll interval), the next request comes after 2 s, then 4, 8 … up to `next_poll_s`; a `Retry-After` header is never undercut. When zoomed in, the request carries the visible area as `bbox`. The globe overview and views across the antimeridian request the whole world. The selected aircraft goes as `sel`. A new area or selection asks for a full snapshot.
 
 Each row becomes a motion sample at its position time `t`. The motion model then draws the aircraft (see below). Stale rows are held in place and fade out. If the selected aircraft leaves the feed, the selection and Chase clear.
 
@@ -67,7 +67,7 @@ The live app accepts the same `MotionConfig` URL parameters as the smoothing lab
 
 ## Motion model and smoothing lab
 
-`src/motion/` turns live position samples into smooth motion. It is pure TypeScript with no three.js and no DOM. Each aircraft is drawn at `serverNow - D`. By default, D is the next poll interval plus a 5 s margin. Between samples, the model uses cubic Hermite curves with ground speed and track as tangents. After the last sample, it dead-reckons for up to 60 s, then holds the aircraft and fades it out. `MotionConfig` in `src/motion/config.ts` holds every parameter and documents its default.
+`src/motion/` turns live position samples into smooth motion. It is pure TypeScript with no three.js and no DOM. Each aircraft is drawn at `serverNow - D`. By default, D is the next poll interval plus a 5 s margin. Between samples, the model uses cubic Hermite curves with ground speed and track as tangents. After the last sample, it dead-reckons for up to 60 s, then holds the aircraft and fades it out. A new aircraft is extrapolated back from its first sample by up to 60 s, or by D when D is longer (the slower budget tiers), so it shows as soon as it arrives. `MotionConfig` in `src/motion/config.ts` holds every parameter and documents its default.
 
 Run `npm run lab` to open the smoothing lab at `/lab/`. The lab is a development page; `npm run build` does not include it. It samples synthetic flights, runs the motion model, and draws the true path, the drawn path, and the error statistics. URL parameters change the run, for example `/lab/?sample=65&delay=70&drMax=60&decay=1.5`.
 
@@ -101,6 +101,7 @@ Run `npm run lab` to open the smoothing lab at `/lab/`. The lab is a development
    - Back to live removes the path and the bar, and the LIVE badge returns.
    - `/api/v1/status` shows a recent successful fetch.
    - The stub sees no polls after the page closes and the idle timeout ends.
+   - A new page after that idle time gets current data in its first `/live` response (status `ok`, no older than one poll interval), draws the aircraft, and the loading overlay closes, all with no input.
    - Neither stub gets an unexpected request, and the ADSB.lol stub gets exactly one trace request, for `a4d849`. The page sends no request to another origin.
 5. It stops every process, also after a failure.
 
