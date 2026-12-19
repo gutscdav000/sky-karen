@@ -15,6 +15,7 @@ import {
   type Position,
 } from "../data.ts";
 import type { TraceState } from "../features/flight-mode/view.ts";
+import { visibleFlights } from "../features/flight-mode/visible.ts";
 import type { Trace } from "../domain/trace.ts";
 import {
   lastTracePoint,
@@ -84,6 +85,9 @@ export class Explorer {
   private scrubbed: Flight | undefined;
   private drawn:
     { from: readonly Flight[]; with: Flight; list: Flight[] } | undefined;
+  private visible:
+    | { from: readonly Flight[]; mode: Mode; list: readonly Flight[] }
+    | undefined;
   second = $state(start);
   private time = start;
   compact = $state(matchMedia("(max-width:759px), (max-height:550px)").matches);
@@ -326,6 +330,27 @@ export class Explorer {
     this.drawn = { from: this.flights, with: s, list };
     return list;
   }
+  /**
+   * The aircraft the scene draws, labels and picks: in flight mode only the
+   * tracked one. `flights` keeps every aircraft, so the others stay live and
+   * return as soon as flight mode ends.
+   */
+  get shownFlights(): readonly Flight[] {
+    const from = this.drawnFlights;
+    const v = this.visible;
+    // Scrubbing changes the mode every frame; only the tracked address matters.
+    if (
+      v?.from === from &&
+      (v.mode === this.mode ||
+        (v.mode.kind === "flight" &&
+          this.mode.kind === "flight" &&
+          v.mode.icao24 === this.mode.icao24))
+    )
+      return v.list;
+    const list = visibleFlights(from, this.mode);
+    this.visible = { from, mode: this.mode, list };
+    return list;
+  }
   /** True while the flight playback moves: at the live end, or playing. */
   get flightPlaying() {
     return (
@@ -380,6 +405,9 @@ export class Explorer {
     if (f && f === this.scrubbed)
       f = this.flights.find((live) => live.icao24 === f!.icao24) ?? f;
     if (!f) return;
+    // Another aircraft (from search) leaves flight mode, so all aircraft show again.
+    if (this.mode.kind === "flight" && f.icao24 !== this.mode.icao24)
+      this.untrack();
     this.collapsed = this.compact;
     this.selected = f;
     if (this.chasing) this.scene?.orbit.frame(flightTrack(f, this.time), false);
