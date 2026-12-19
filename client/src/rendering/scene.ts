@@ -24,6 +24,7 @@ import {
 import type { Style } from "./themes/styles.ts";
 
 import { aircraft } from "./aircraft/model.ts";
+import { localJets } from "./aircraft/local-jets.ts";
 import { fleetView } from "./aircraft/views.ts";
 import { createFleet } from "./aircraft/fleet.ts";
 import type { Trace } from "../domain/trace.ts";
@@ -154,6 +155,7 @@ export function createScene(
   // flight uses the detailed model. The fleet grows when the list does.
   let markerColor: T.ColorRepresentation = 0xffffff;
   const view = fleetView(window.location.pathname);
+  let mapJets: ReturnType<typeof localJets> | undefined;
   const cells = new Set<number>();
   const projected = new T.Vector3();
   const visibleJets: Flight[] = [];
@@ -538,9 +540,15 @@ export function createScene(
       local?.prepare(style);
       mapVisible = orbit.local && !!local?.loaded;
     }
-    renderer.domElement.style.display = mapVisible ? "none" : "block";
+    renderer.domElement.style.display =
+      mapVisible && view !== "jets" ? "none" : "block";
+    renderer.domElement.toggleAttribute(
+      "data-local-jets",
+      mapVisible && view === "jets",
+    );
     if (mapVisible && local) {
       container.dataset.mode = "map";
+      if (view === "jets") mapJets ??= localJets(renderer, texture);
       local.draw(
         context,
         t,
@@ -548,6 +556,7 @@ export function createScene(
         list,
         style,
         glyph,
+        mapJets,
         flatPaths,
         joined ? splitAntimeridian(joinPoints(joined.from, joined.to)) : [],
         segments && routeEnds
@@ -867,6 +876,7 @@ export function createScene(
     join.dispose();
     behindArc.dispose();
     aheadArc.dispose();
+    mapJets?.dispose();
     local?.dispose();
     region?.dispose();
     scene.traverse((object) => {

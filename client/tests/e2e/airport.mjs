@@ -15,7 +15,7 @@ export async function airport(page) {
   // Earlier camera tests may have already warmed the map. Start cold.
   await page.reload();
   await page.locator("canvas[data-engine]").waitFor();
-  const globe = page.locator("canvas[data-engine]");
+  const globe = page.locator("canvas[data-engine]:not([data-local-jets])");
   const map = page.locator(
     '#detail-map[data-mode="map"][data-status="ready"] canvas',
   );
@@ -47,6 +47,21 @@ export async function airport(page) {
   assert.equal(await page.locator("#play").getAttribute("title"), "Play");
   await map.waitFor();
   assert.equal(await globe.isVisible(), false);
+  await page.locator("canvas[data-local-jets]").waitFor();
+  if (page.viewportSize().width >= 1000) {
+    // Isolate the WebGL aircraft from the route and text on the black stub map.
+    const hideLabels = await page.addStyleTag({
+      content: "#traffic {visibility:hidden}",
+    });
+    try {
+      assert.ok(
+        (await brightPixels(page)) > 60,
+        "Local jets are visible without canvas glyphs",
+      );
+    } finally {
+      await hideLabels.evaluate((el) => el.remove());
+    }
+  }
   assert.equal(await page.locator("h2").textContent(), "DL420");
   await page.getByTitle("Zoom in", { exact: true }).click();
   await page.getByTitle("Map style").click();

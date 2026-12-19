@@ -10,7 +10,8 @@ import {
   Vector3,
 } from "three";
 import { createFleet, writePose } from "../src/rendering/aircraft/fleet.ts";
-import { fleetView } from "../src/rendering/aircraft/views.ts";
+import { jetSize } from "../src/rendering/aircraft/local-jets.ts";
+import { fleetView, jetGeometry } from "../src/rendering/aircraft/views.ts";
 
 test("the globe defaults to sculpted jets and keeps comparison links working", () => {
   assert.equal(fleetView("/"), "jets");
@@ -141,4 +142,16 @@ test("light markers face the camera even near the horizon", () => {
   near(new Vector3(0, 0, 1).transformDirection(matrix).x, 1);
   near(new Vector3().setFromMatrixPosition(matrix).distanceTo(center), 0);
   fleet.dispose();
+});
+
+test("local jets gain detail and grow to a bounded airport size", () => {
+  assert.ok(jetSize(4) < jetSize(10));
+  assert.ok(jetSize(10) < jetSize(15));
+  assert.equal(jetSize(15), jetSize(22));
+  const globe = jetGeometry(),
+    local = jetGeometry(true);
+  assert.ok(local.attributes.position.count > globe.attributes.position.count);
+  assert.equal(local.attributes.color.count, local.attributes.position.count);
+  globe.dispose();
+  local.dispose();
 });

@@ -6,7 +6,9 @@ export async function region(page) {
   await page.goto(
     new URL("/?region=JFK&style=altitude#/fusion", page.url()).href,
   );
-  const globe = page.locator('canvas[data-surface="regional"]');
+  const globe = page.locator(
+    'canvas[data-surface="regional"]:not([data-local-jets])',
+  );
   await globe.waitFor();
   await page
     .locator('#detail-map[data-status="ready"]')

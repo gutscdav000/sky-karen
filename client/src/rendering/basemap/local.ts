@@ -1,3 +1,4 @@
+import type { localJets } from "../aircraft/local-jets.ts";
 import { Map as VectorMap, setWorkerUrl } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import "maplibre-gl/dist/maplibre-gl.css";
@@ -117,9 +118,9 @@ export function createLocal(
     }
     theme = style;
   }
-  const hits: { x: number; y: number; flight: Flight }[] = [];
+  const hits: { x: number; y: number; radius: number; flight: Flight }[] = [];
   function hit(x: number, y: number) {
-    return hits.find((h) => Math.hypot(x - h.x, y - h.y) < 20)?.flight;
+    return hits.find((h) => Math.hypot(x - h.x, y - h.y) < h.radius)?.flight;
   }
   function project([lon, lat]: Point) {
     const center = map.getCenter().lng;
@@ -180,6 +181,7 @@ export function createLocal(
     flights: readonly Flight[],
     style: Style,
     glyph: HTMLCanvasElement,
+    jets: ReturnType<typeof localJets> | undefined,
     trace: readonly (readonly PathPoint[])[] = [],
     join: readonly (readonly PathPoint[])[] = [],
     routeLine?: MapRouteLine,
@@ -222,44 +224,69 @@ export function createLocal(
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
     ctx.setLineDash([]);
-    for (const flight of flights) {
+    const base = jets?.begin(flights.length, camera.zoom, camera.pitch) ?? 30;
+    // Reserve the selected jet's cell before drawing dense traffic.
+    const first = jets && selected ? flights.indexOf(selected) : -1;
+    for (let i = first >= 0 ? -1 : 0; i < flights.length; i++) {
+      if (i >= 0 && i === first) continue;
+      const flight = flights[i < 0 ? first : i];
       const position = flight.position(time);
       const { lon, lat, heading } = position;
       // Live aircraft fade in when they appear and out when their data is stale.
       const opacity = position.opacity ?? 1;
       if (opacity <= 0) continue;
       const { x, y } = project([lon, lat]);
-      if (x < -20 || y < -20 || x > innerWidth + 20 || y > innerHeight + 20)
+      const size = flight === selected ? base * 1.25 : base;
+      const margin = size * 0.6;
+      if (
+        x < -margin ||
+        y < -margin ||
+        x > innerWidth + margin ||
+        y > innerHeight + margin
+      )
         continue;
-      hits.push({ x, y, flight });
-      // A point slightly ahead gives the on-screen direction of travel.
-      const rad = Math.PI / 180,
-        step = 0.001;
-      const next = project([
-        lon + (step * Math.sin(heading * rad)) / Math.cos(lat * rad),
-        lat + step * Math.cos(heading * rad),
-      ]);
-      const size = flight === selected ? 38 : 30;
-      ctx.save();
-      ctx.globalAlpha = opacity;
-      ctx.translate(x, y);
-      ctx.rotate(Math.atan2(next.x - x, y - next.y));
-      ctx.shadowColor = flight === selected ? accent : "#020919";
-      ctx.shadowBlur = 7;
-      ctx.drawImage(glyph, -size / 2, -size / 2, size, size);
-      ctx.restore();
+      if (jets && !jets.add(x, y, heading, opacity, flight === selected))
+        continue;
+      hits.push({ x, y, radius: Math.max(20, size / 2), flight });
+      if (jets && flight === selected) {
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(x, y, size * 0.57, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      if (!jets) {
+        // A point slightly ahead gives the on-screen direction of travel.
+        const rad = Math.PI / 180,
+          step = 0.001;
+        const next = project([
+          lon + (step * Math.sin(heading * rad)) / Math.cos(lat * rad),
+          lat + step * Math.cos(heading * rad),
+        ]);
+
+        ctx.save();
+        ctx.globalAlpha = opacity;
+        ctx.translate(x, y);
+        ctx.rotate(Math.atan2(next.x - x, y - next.y));
+        ctx.shadowColor = flight === selected ? accent : "#020919";
+        ctx.shadowBlur = 7;
+        ctx.drawImage(glyph, -size / 2, -size / 2, size, size);
+        ctx.restore();
+      }
+      const gap = size * 0.6 + 4;
       if (camera.zoom < 8 && flight !== selected) continue;
       const text = flight.callsign + " · " + position.altitude + " ft";
       const tx =
-        x + ctx.measureText(text).width + 20 > innerWidth
-          ? x - ctx.measureText(text).width - 18
-          : x + 18;
+        x + ctx.measureText(text).width + gap > innerWidth
+          ? x - ctx.measureText(text).width - gap
+          : x + gap;
       ctx.lineWidth = 5;
       ctx.strokeStyle = "#081424";
       ctx.strokeText(text, tx, y + 4);
       ctx.fillStyle = flight === selected ? accent : "#fff";
       ctx.fillText(text, tx, y + 4);
     }
+    jets?.render();
     ctx.restore();
   }
   /** One stroke along runs of points. */

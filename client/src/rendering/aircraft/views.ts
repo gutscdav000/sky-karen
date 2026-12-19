@@ -15,7 +15,7 @@ export function fleetView(path: string) {
 export type FleetView = ReturnType<typeof fleetView>;
 
 // A single shared airframe. Local +Y is forward and +Z is dorsal.
-export function jetGeometry() {
+export function jetGeometry(detailed = false) {
   type Point = [number, number, number];
   const vertices: number[] = [],
     colors: number[] = [];
@@ -40,6 +40,21 @@ export function jetGeometry() {
       face(paint, a, front, rear);
       face(paint, rear, b, a);
       face(paint, b, rear, tail);
+    }
+    if (detailed) {
+      // Faceted nacelles under each wing, with dark intake and silver cowling.
+      const rim = (angle: number, y: number): Point => [
+        s * 0.19 + 0.041 * Math.cos(angle),
+        y,
+        -0.028 + 0.041 * Math.sin(angle),
+      ];
+      for (let i = 0; i < 8; i++) {
+        const a = (i * Math.PI) / 4,
+          b = ((i + 1) * Math.PI) / 4;
+        face(0x193047, [s * 0.19, 0.145, -0.028], rim(a, 0.145), rim(b, 0.145));
+        face(silver, rim(a, 0.145), rim(b, 0.145), rim(a, -0.012));
+        face(silver, rim(b, 0.145), rim(b, -0.012), rim(a, -0.012));
+      }
     }
     for (const [y, span, chord] of [
       [0.16, 0.48, 0.21],
