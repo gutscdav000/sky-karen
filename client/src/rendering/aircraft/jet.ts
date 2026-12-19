@@ -1,19 +1,5 @@
 import * as T from "three";
 
-export function fleetView(path: string) {
-  switch (path.replace(/\/$/, "")) {
-    case "/fleet/classic":
-      return "classic";
-    case "/fleet/lights":
-      return "lights";
-    case "/fleet/flow":
-      return "flow";
-    default:
-      return "jets";
-  }
-}
-export type FleetView = ReturnType<typeof fleetView>;
-
 // A single shared airframe. Local +Y is forward and +Z is dorsal.
 export function jetGeometry(detailed = false) {
   type Point = [number, number, number];
@@ -74,36 +60,4 @@ export function jetGeometry(detailed = false) {
   geometry.setAttribute("color", new T.Float32BufferAttribute(colors, 3));
   geometry.computeVertexNormals();
   return geometry;
-}
-
-export function lightTexture(flow: boolean) {
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = 128;
-  const ctx = canvas.getContext("2d")!;
-  const y = flow ? 16 : 64;
-  if (flow) {
-    const trail = ctx.createLinearGradient(0, y, 0, 128);
-    trail.addColorStop(0, "#ffffffed");
-    trail.addColorStop(0.42, "#ffffff75");
-    trail.addColorStop(1, "#ffffff00");
-    ctx.fillStyle = trail;
-    ctx.beginPath();
-    ctx.moveTo(57, y);
-    ctx.lineTo(71, y);
-    ctx.lineTo(64, 128);
-    ctx.fill();
-  }
-  const glow = ctx.createRadialGradient(64, y, 0, 64, y, flow ? 16 : 64);
-  for (const [stop, alpha] of [
-    [0, 1],
-    [0.18, 1],
-    [0.28, 0.62],
-    [0.48, 0.18],
-    [1, 0],
-  ]) {
-    glow.addColorStop(stop, `rgba(255,255,255,${alpha})`);
-  }
-  ctx.fillStyle = glow;
-  ctx.fillRect(0, 0, 128, 128);
-  return new T.CanvasTexture(canvas);
 }

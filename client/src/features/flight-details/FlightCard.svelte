@@ -29,7 +29,25 @@
   const f = $derived(app.selected);
   const live = $derived(!!f?.telemetry);
   const now = $derived(f?.position(app.second));
-  const report = $derived(f?.telemetry?.(app.second));
+  const replay = $derived(
+    app.mode.kind === "flight" &&
+      app.mode.icao24 === f?.icao24 &&
+      app.scrub?.phase !== "live"
+      ? app.scrub
+      : undefined,
+  );
+  const report = $derived(
+    replay
+      ? {
+          altitude: replay.ground ? undefined : replay.position.altitude,
+          speed: replay.position.speed,
+          onGround: replay.ground,
+          verticalRate: undefined,
+          motion: undefined,
+          positionSource: "History",
+        }
+      : f?.telemetry?.(app.second),
+  );
   const icao24 = $derived(f?.icao24);
   // Live flights: details from the source, loaded once per selected address.
   let lookup = $state.raw<{ icao24: string; result?: DetailsResult }>();
@@ -213,7 +231,9 @@
             </strong>
           </div>
           <div>
-            Flight level<strong id="fl">{flightLevel(report.altitude)}</strong>
+            <span title="Altitude in hundreds of feet">
+              Flight level
+            </span><strong id="fl">{flightLevel(report.altitude)}</strong>
           </div>
           <div>
             Ground speed<strong>{knots(report.speed)} <em>kt</em></strong>
@@ -225,7 +245,13 @@
           </div>
           <div>
             Position<strong id="motion" class={report.motion}>
-              {motionLabel(report.motion)}
+              {replay
+                ? replay.phase === "gap"
+                  ? "Between flights"
+                  : replay.phase === "join"
+                    ? "Toward live"
+                    : "Replay"
+                : motionLabel(report.motion)}
             </strong>
           </div>
           <div>
@@ -233,7 +259,7 @@
           </div>
         </div>
         <dl class="facts">
-          <dt>ICAO 24</dt>
+          <dt title="Unique aircraft address">ICAO 24</dt>
           <dd>{f.icao24}</dd>
           <dt>Registration</dt>
           <dd id="reg">{text(details?.registration)}</dd>
@@ -253,7 +279,7 @@
             class="track-flight"
             onclick={() => app.track(f.icao24)}
           >
-            <History size={16} /> Track this flight
+            <History size={16} /> View flight history
           </button>
         {/if}
       {:else}

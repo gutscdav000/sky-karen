@@ -255,7 +255,7 @@ async function checkFlightMode(page) {
   );
   assert.doesNotMatch(await attribution.textContent(), /ADSB/);
   await page.locator("#track").waitFor();
-  step("back to live: LIVE badge, no path, Track this flight again");
+  step("back to live: LIVE badge, no path, View flight history again");
 }
 
 const stub = await startOpenSkyStub();

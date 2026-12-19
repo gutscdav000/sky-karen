@@ -25,7 +25,7 @@ async function track(page) {
   await page.locator("input[placeholder]").fill("dlh4ab");
   await page.keyboard.press("Enter");
   await page.locator("h2", { hasText: "DLH4AB" }).waitFor();
-  // Compact screens collapse the card; Track this flight is in its details.
+  // Compact screens collapse the card; View flight history is in its details.
   if (await page.locator("article.collapsed").count())
     await page.getByTitle("Toggle details").click();
   await page.locator("#track").click();
@@ -171,7 +171,7 @@ async function sheet(browser, url, width, height) {
       const track = await page.locator("#track").boundingBox();
       assert.ok(
         inside(boxes.card, track.x + 1, track.y + track.height - 1),
-        `Track this flight reachable${at}`,
+        `View flight history reachable${at}`,
       );
     }
     await shot("expanded");

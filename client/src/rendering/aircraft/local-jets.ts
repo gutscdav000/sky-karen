@@ -1,5 +1,5 @@
 import * as T from "three";
-import { createFleet } from "./fleet.ts";
+import { sceneFleet } from "./fleet.ts";
 
 /** CSS pixels. Leave room for nearby traffic, then grow toward airport scale. */
 export function jetSize(zoom: number) {
@@ -8,32 +8,22 @@ export function jetSize(zoom: number) {
 
 /** MapLibre anchors the jets. An orthographic camera keeps them legible
  * across the screen without applying the map's perspective a second time. */
-export function localJets(renderer: T.WebGLRenderer, texture: T.Texture) {
+export function localJets(renderer: T.WebGLRenderer) {
   const scene = new T.Scene();
   const camera = new T.OrthographicCamera(0, 1, 1, 0, 0.1, 500);
   camera.position.z = 200;
   const key = new T.DirectionalLight(0xfff6e2, 2.1);
   key.position.set(-3, 4, 5);
   scene.add(key, new T.AmbientLight(0xffffff, 1.55));
-  let fleet = createFleet(64, texture, "jets", true);
-  scene.add(fleet.mesh);
+  const pool = sceneFleet(scene, true);
+  let fleet = pool.reserve(0);
   const pose = new T.Matrix4();
   const cells = new Set<number>();
   let pitch = 0,
     size = 0;
   return {
     begin(count: number, zoom: number, degrees: number) {
-      if (count > fleet.capacity) {
-        scene.remove(fleet.mesh);
-        fleet.dispose();
-        fleet = createFleet(
-          Math.max(count, fleet.capacity * 2),
-          texture,
-          "jets",
-          true,
-        );
-        scene.add(fleet.mesh);
-      }
+      fleet = pool.reserve(count);
       camera.right = innerWidth;
       camera.top = innerHeight;
       camera.updateProjectionMatrix();
@@ -70,7 +60,7 @@ export function localJets(renderer: T.WebGLRenderer, texture: T.Texture) {
       renderer.render(scene, camera);
     },
     dispose() {
-      fleet.dispose();
+      pool.dispose();
     },
   };
 }

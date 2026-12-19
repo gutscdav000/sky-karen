@@ -157,6 +157,14 @@
       >
         © OpenStreetMap
       </a>
+      {#if app.local}<a
+          class="terrain-credit"
+          href="/terrain.txt"
+          target="_blank"
+          rel="noreferrer"
+        >
+          · Terrain sources
+        </a>{/if}
     </div>
   {/if}
   <canvas id="traffic" bind:this={overlay}></canvas>
@@ -219,7 +227,14 @@
     transform: translateX(-50%);
     pointer-events: none;
   }
+  #detail-map:not([data-terrain="on"]) ~ .credit .terrain-credit {
+    display: none;
+  }
+  #detail-map:global([data-terrain="unavailable"]) ~ .credit::after {
+    content: " · Terrain unavailable";
+  }
   .credit {
+    max-width: calc(100% - 24px);
     right: 12px;
     bottom: 8px;
     font: 11px sans-serif;

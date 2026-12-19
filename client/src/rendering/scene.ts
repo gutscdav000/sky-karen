@@ -25,8 +25,8 @@ import type { Style } from "./themes/styles.ts";
 
 import { aircraft } from "./aircraft/model.ts";
 import { localJets } from "./aircraft/local-jets.ts";
-import { fleetView } from "./aircraft/views.ts";
-import { createFleet } from "./aircraft/fleet.ts";
+import { globeHeight } from "./height.ts";
+import { sceneFleet } from "./aircraft/fleet.ts";
 import type { Trace } from "../domain/trace.ts";
 import {
   joinPoints,
@@ -139,41 +139,12 @@ export function createScene(
   const trim = new T.MeshStandardMaterial();
   const model = aircraft(trim);
   scene.add(model);
-  const glyph = document.createElement("canvas");
-  glyph.width = glyph.height = 64;
-  const ink = glyph.getContext("2d")!;
-  ink.translate(32, 32);
-  ink.scale(2.5, 2.5);
-  ink.fillStyle = "#ffffff";
-  ink.fill(
-    new Path2D(
-      "M0 -12 Q2 -12 2 -7 L2 -3 10 2 10 4 2 2 1.5 8 4 10 4 11 0 10 -4 11 -4 10 -1.5 8 -2 2 -10 4 -10 2 -2 -3 -2 -7 Q-2 -12 0 -12",
-    ),
-  );
-  const texture = new T.CanvasTexture(glyph);
-  // Instance i draws the i-th flight of the last frame's list; the selected
-  // flight uses the detailed model. The fleet grows when the list does.
-  let markerColor: T.ColorRepresentation = 0xffffff;
-  const view = fleetView(window.location.pathname);
   let mapJets: ReturnType<typeof localJets> | undefined;
   const cells = new Set<number>();
   const projected = new T.Vector3();
   const visibleJets: Flight[] = [];
-  const low = new T.Color(0xffac50),
-    high = new T.Color(0x55e4ff),
-    tint = new T.Color();
-  let fleet = createFleet(64, texture, view);
-  scene.add(fleet.mesh);
-  function syncFleet(count: number) {
-    if (count <= fleet.capacity) return;
-    scene.remove(fleet.mesh);
-    fleet.dispose();
-    fleet = createFleet(Math.max(count, fleet.capacity * 2), texture, view);
-    fleet.material.color.set(view === "classic" ? markerColor : 0xffffff);
-    scene.add(fleet.mesh);
-  }
-  // The flights that the fleet showed in the last frame, in instance order.
-  let shown: readonly Flight[] = [];
+  const pool = sceneFleet(scene);
+  let fleet = pool.reserve(0);
   const position = new T.Vector3(),
     ahead = new T.Vector3(),
     up = new T.Vector3(),
@@ -194,7 +165,7 @@ export function createScene(
   /** Show the join (only with a trace on screen); mark it on the host for tests. */
   function syncJoin(ends: JoinEnds | undefined) {
     const shown = paths.length ? ends : undefined;
-    join.update(shown, chase ? 1 : 60, chase ? 0.0000015 : 0.0002);
+    join.update(shown, chase ? 1 : globeHeight, chase ? 0.0000015 : 0.0002);
     if (shown) host.dataset.traceJoin = "1";
     else if (host.dataset.traceJoin) delete host.dataset.traceJoin;
     return shown;
@@ -234,7 +205,7 @@ export function createScene(
     const at = plan && f?.icao24 === plan.icao24 ? f.position(t) : undefined;
     const segments =
       plan && at && (at.opacity ?? 1) > 0 ? routeSegments(plan, at) : undefined;
-    const scale = chase ? 1 : 60,
+    const scale = chase ? 1 : globeHeight,
       lift = chase ? 0.0000015 : 0.0002;
     if (flownPaths.length && segments && (!flown || flownForChase !== chase)) {
       flown?.dispose();
@@ -271,7 +242,11 @@ export function createScene(
     lines?.dispose();
     linesForChase = chase;
     // Lift surface points over the globe's facets; in chase, by about 10 m.
-    lines = traceLines(paths, chase ? 1 : 60, chase ? 0.0000015 : 0.0002);
+    lines = traceLines(
+      paths,
+      chase ? 1 : globeHeight,
+      chase ? 0.0000015 : 0.0002,
+    );
     scene.add(lines.group);
   }
   /** Fit every leg of the shown trace on screen. */
@@ -302,8 +277,6 @@ export function createScene(
     chasePaint.color.set(palette.route);
     behindArc.material.color.set(palette.route);
     aheadArc.material.color.set(palette.route);
-    markerColor = palette.marker;
-    fleet.material.color.set(view === "classic" ? markerColor : 0xffffff);
     trim.color.set(palette.trim);
     sun.color.set(palette.sun);
     earth.material = night;
@@ -312,21 +285,18 @@ export function createScene(
     "blue-hour": {
       route: 0x56e4ff,
       ribs: 0x86edff,
-      marker: 0xffffff,
       trim: 0x56e4ff,
       sun: 0xc7edff,
     },
     orbit: {
       route: 0x45faff,
       ribs: 0x86edff,
-      marker: 0xffdf9b,
       trim: 0xffdf9b,
       sun: 0xfff6e2,
     },
     altitude: {
       route: 0xffb549,
       ribs: 0xffd393,
-      marker: 0xffffff,
       trim: 0xffba55,
       sun: 0xffe6bc,
     },
@@ -410,7 +380,7 @@ export function createScene(
     zoomScale = T.MathUtils.clamp(zoomScale / factor, 0.45, 8);
   }
   function location(point: AirPoint) {
-    return airPoint(point, chase ? 1 : 60);
+    return airPoint(point, chase ? 1 : globeHeight);
   }
   function rebuild(f: Flight | undefined) {
     for (const m of route.children) (m as T.Mesh).geometry.dispose();
@@ -500,7 +470,7 @@ export function createScene(
     if (!fleet.mesh.visible) return;
     const first = ray.intersectObjects([earth, fleet.mesh], false)[0];
     if (first?.object !== fleet.mesh || first.instanceId === undefined) return;
-    return shown[first.instanceId];
+    return visibleJets[first.instanceId];
   }
   /** The area in view for a live feed's bbox, or null for the whole world. */
   function viewBox(f: Flight | undefined, t: number): BBox | null {
@@ -540,22 +510,17 @@ export function createScene(
       local?.prepare(style);
       mapVisible = orbit.local && !!local?.loaded;
     }
-    renderer.domElement.style.display =
-      mapVisible && view !== "jets" ? "none" : "block";
-    renderer.domElement.toggleAttribute(
-      "data-local-jets",
-      mapVisible && view === "jets",
-    );
+    // Keep the transparent WebGL canvas over MapLibre for close-up jets.
+    renderer.domElement.toggleAttribute("data-local-jets", mapVisible);
     if (mapVisible && local) {
       container.dataset.mode = "map";
-      if (view === "jets") mapJets ??= localJets(renderer, texture);
+      mapJets ??= localJets(renderer);
       local.draw(
         context,
         t,
         f,
         list,
         style,
-        glyph,
         mapJets,
         flatPaths,
         joined ? splitAntimeridian(joinPoints(joined.from, joined.to)) : [],
@@ -787,64 +752,43 @@ export function createScene(
     t: number,
   ) {
     camera.updateMatrixWorld();
-    syncFleet(list.length);
-    const jets = view === "jets";
+    fleet = pool.reserve(list.length);
     cells.clear();
     visibleJets.length = 0;
-    shown = jets ? visibleJets : list;
+
     const pixels =
       (2 * Math.tan(T.MathUtils.degToRad(camera.fov / 2))) / innerHeight;
     const size = T.MathUtils.clamp(innerHeight * 0.025, 18, 30);
     fleet.mesh.visible = !chase;
-    fleet.mesh.count = list.length;
+
     if (!chase) {
       for (let i = 0; i < list.length; i++) {
         const other = list[i];
-        if (other === f) {
-          if (!jets) fleet.hide(i);
-          continue;
-        }
+        if (other === f) continue;
         const there = other.position(t);
         // Live aircraft fade in when they appear and out when their data is stale.
         const opacity = there.opacity ?? 1;
-        if (opacity <= 0) {
-          if (!jets) fleet.hide(i);
-          continue;
-        }
+        if (opacity <= 0) continue;
 
-        airPoint(there, 60, position);
+        airPoint(there, globeHeight, position);
         const distance = camera.position.distanceTo(position);
-        let index = i;
-        if (jets) {
-          // Keep one representative per screen cell, in stable source order.
-          projected.copy(position).project(camera);
-          if (
-            Math.abs(projected.x) > 1.05 ||
-            Math.abs(projected.y) > 1.05 ||
-            Math.abs(projected.z) > 1
-          )
-            continue;
-          if (position.dot(camera.position) < 1) continue;
-          const cell =
-            Math.floor((projected.x * innerWidth) / (size * 2.6)) +
-            65536 * Math.floor((projected.y * innerHeight) / (size * 2.6));
-          if (cells.has(cell)) continue;
-          cells.add(cell);
-          index = visibleJets.push(other) - 1;
-        }
+
+        // Keep one representative per screen cell, in stable source order.
+        projected.copy(position).project(camera);
+        if (
+          Math.abs(projected.x) > 1.05 ||
+          Math.abs(projected.y) > 1.05 ||
+          Math.abs(projected.z) > 1
+        )
+          continue;
+        if (position.dot(camera.position) < 1) continue;
+        const cell =
+          Math.floor((projected.x * innerWidth) / (size * 2.6)) +
+          65536 * Math.floor((projected.y * innerHeight) / (size * 2.6));
+        if (cells.has(cell)) continue;
+        cells.add(cell);
+        const index = visibleJets.push(other) - 1;
         fleet.fade(index, opacity);
-        if (view === "lights" || view === "flow") {
-          fleet.tint(
-            index,
-            tint
-              .copy(low)
-              .lerp(high, T.MathUtils.smoothstep(there.altitude, 5000, 35000)),
-          );
-          if (view === "lights") {
-            fleet.billboard(index, position, camera, distance * pixels * 11);
-            continue;
-          }
-        }
         // A point just ahead along the heading, on the local tangent plane.
         const lon = there.lon * (Math.PI / 180),
           heading = there.heading * (Math.PI / 180);
@@ -856,15 +800,9 @@ export function createScene(
           .addScaledVector(north, 0.0001 * Math.cos(heading))
           .addScaledVector(east, 0.0001 * Math.sin(heading));
 
-        fleet.place(
-          index,
-          position,
-          ahead,
-          distance *
-            (jets ? pixels * size : view === "flow" ? pixels * 14 : 0.014),
-        );
+        fleet.place(index, position, ahead, distance * pixels * size);
       }
-      if (jets) fleet.mesh.count = visibleJets.length;
+      fleet.mesh.count = visibleJets.length;
       fleet.commit();
     }
   }
@@ -879,16 +817,17 @@ export function createScene(
     mapJets?.dispose();
     local?.dispose();
     region?.dispose();
+    pool.dispose();
     scene.traverse((object) => {
       if (object instanceof T.Mesh || object instanceof T.Line) {
         object.geometry.dispose();
         object.material.dispose();
       }
     });
-    fleet.dispose();
+
     night.map?.dispose();
     night.dispose();
-    texture.dispose();
+
     disposeSurfaces();
     renderer.dispose();
     renderer.domElement.remove();

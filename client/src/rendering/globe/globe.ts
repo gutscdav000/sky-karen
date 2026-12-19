@@ -1,3 +1,4 @@
+import { globeHeight } from "../height.ts";
 import { geoEquirectangular } from "d3-geo";
 import {
   CanvasTexture,
@@ -109,7 +110,7 @@ export function annotate(
   const amber = style === "altitude";
   const accent = amber ? "#ffc16a" : "#56e4ff";
   if (style === "blue-hour" && f) {
-    const plane = project(airPoint(f.position(t), 60), camera);
+    const plane = project(airPoint(f.position(t), globeHeight), camera);
     if (plane) {
       ctx.save();
       ctx.strokeStyle = "#56e4ff88";
@@ -181,7 +182,7 @@ export function annotate(
   for (const flight of ordered) {
     const position = flight.position(t);
     if (position.opacity === 0) continue;
-    const point = airPoint(position, 60);
+    const point = airPoint(position, globeHeight);
     const plane = project(point, camera);
     if (!plane) continue;
     const base = project(point.normalize(), camera);

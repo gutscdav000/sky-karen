@@ -119,13 +119,13 @@ export async function mockLive(browser, url) {
     await page.locator('#map[data-route-line="flown"]').waitFor();
     assert.equal(await traceRequests(page), 1);
 
-    // Track this flight: flight mode loads the trace fixture and credits
+    // View flight history: flight mode loads the trace fixture and credits
     // ADSB.lol with its ODbL license next to OpenSky. It shows only the
     // tracked aircraft; the others stay in the data.
     const aircraft = () => page.locator("#map").getAttribute("data-aircraft");
     const all = Number(await aircraft());
     assert.ok(all > 1, `aircraft before tracking: ${all}`);
-    await page.locator("#track").click();
+    await page.getByRole("button", { name: "View flight history" }).click();
     await page.locator("#flight").waitFor();
     await page.locator('#map[data-aircraft="1"]').waitFor();
     assert.equal(await page.locator("#track").count(), 0);
@@ -172,6 +172,18 @@ export async function mockLive(browser, url) {
     assert.match(await text(page.locator("#scrub-readout")), /^FL\d{3} · /);
     assert.ok(await page.locator("#to-live").isVisible());
     assert.equal(await page.locator("#live").count(), 0);
+    // Stay in history while zooming from the globe into tilted terrain.
+    assert.ok(
+      (await text(page.locator("#scrub-readout"))).includes(
+        await text(page.locator("#alt")),
+      ),
+    );
+    for (let i = 0; i < 18; i++)
+      await page.locator("#tools button").first().click();
+    await page.locator('#detail-map[data-terrain="on"]').waitFor();
+    await page.locator("#tilt").fill("45");
+    await page.locator("canvas[data-local-jets]").waitFor();
+    assert.ok(await slider.isVisible());
     // Between the two legs, the aircraft waits at the end of the first leg.
     await slider.fill("1797420000");
     await page.locator('#timeline[data-phase="gap"]').waitFor();

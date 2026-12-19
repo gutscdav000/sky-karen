@@ -48,6 +48,7 @@ export async function airport(page) {
   await map.waitFor();
   assert.equal(await globe.isVisible(), false);
   await page.locator("canvas[data-local-jets]").waitFor();
+  await page.locator('#detail-map[data-terrain="on"]').waitFor();
   if (page.viewportSize().width >= 1000) {
     // Isolate the WebGL aircraft from the route and text on the black stub map.
     const hideLabels = await page.addStyleTag({
