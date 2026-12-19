@@ -1,5 +1,6 @@
 // End-to-end run of the live chain with no live credits:
-//   OpenSky stub -> Rust server (/api/v1) -> Vite preview proxy -> browser.
+//   OpenSky and ADSB.lol stubs -> Rust server (/api/v1) -> Vite preview
+//   proxy -> browser.
 // `npm run test:e2e` builds the client first; this script builds the server
 // (cargo, debug), starts every process, runs the checks, and stops them all.
 // Needs Google Chrome, cargo, and free local ports.
@@ -9,13 +10,15 @@ import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
-import { launchBrowser } from "./harness.mjs";
+import { launchBrowser, testPage } from "./harness.mjs";
 import { preview } from "vite";
 import {
   startOpenSkyStub,
+  STUB_AIRCRAFT,
   STUB_MAX_SPEED_MPS,
   STUB_TURNING,
 } from "./opensky-stub.mjs";
+import { startAdsbLolStub, TRACED } from "./adsblol-stub.mjs";
 
 const CLIENT_DIR = path.resolve(fileURLToPath(import.meta.url), "../../..");
 const SERVER_DIR = path.resolve(CLIENT_DIR, "../server");
@@ -53,8 +56,8 @@ function buildServer() {
   return path.join(target, "debug", "sky-karen");
 }
 
-/** Starts the server against the stub. No real credential reaches it. */
-function startServer(binary, port, stubUrl, log) {
+/** Starts the server against the stubs. No real credential reaches it. */
+function startServer(binary, port, stubUrl, adsbUrl, log) {
   const env = {
     PATH: process.env.PATH,
     HOME: process.env.HOME,
@@ -62,9 +65,9 @@ function startServer(binary, port, stubUrl, log) {
     OPENSKY_CLIENT_SECRET: "e2e-dummy-secret",
     OPENSKY_API_BASE_URL: `${stubUrl}/api/`,
     OPENSKY_TOKEN_URL: `${stubUrl}/token`,
-    // ADSB.lol goes to the stub too. Only the free route lookup that
-    // /aircraft makes is expected; any other call shows up as `other`.
-    ADSB_LOL_API_BASE_URL: `${stubUrl}/adsblol/`,
+    // ADSB.lol goes to its own stub: the free route lookup that /aircraft
+    // makes and the trace for flight mode. Any other call is `other`.
+    ADSB_LOL_API_BASE_URL: `${adsbUrl}/`,
     LIVE_OVERVIEW_INTERVAL_SECS: String(POLL_S),
     LIVE_FOCUS_INTERVAL_SECS: String(POLL_S),
     LIVE_IDLE_TIMEOUT_SECS: String(IDLE_S),
@@ -169,7 +172,94 @@ function headingChange(id, samples) {
   return turn;
 }
 
+/** HH:MM:SS UTC of Unix seconds, as the playback bar shows it. */
+const utc = (t) => new Date(t * 1000).toISOString().slice(11, 19);
+
+/**
+ * FLIGHT mode on the selected AAL100: the trace comes from the ADSB.lol stub
+ * through the server, the path is drawn and credited, the bar scrubs it, and
+ * Back to live returns to LIVE.
+ */
+async function checkFlightMode(page) {
+  const traced = STUB_AIRCRAFT.find((a) => a.icao24 === TRACED);
+  const answer = page.waitForResponse((r) =>
+    r.url().endsWith(`/api/v1/aircraft/${TRACED}/trace`),
+  );
+  await page.locator("#track").click();
+  await page.locator("#flight").waitFor();
+  const response = await answer;
+  assert.equal(response.status(), 200);
+  const trace = await response.json();
+  assert.equal(trace.legs.length, 2, JSON.stringify(trace).slice(0, 400));
+  const leg = trace.legs[1];
+  assert.equal(leg.ongoing, true, "the current leg is not ongoing");
+  assert.equal(trace.stale_reason, null);
+
+  // The path is drawn, and ADSB.lol is credited in the panel and the bar.
+  await page.locator('#map[data-trace-legs="2"]').waitFor();
+  const state = page.locator("#trace-state.found");
+  await state.waitFor();
+  assert.match(await state.textContent(), /^2 legs · \d+ positions$/);
+  const credit = page.locator("#trace-credit");
+  assert.ok(await credit.isVisible());
+  assert.match(await credit.textContent(), /ADSB\.lol/);
+  const attribution = page.locator("#attribution");
+  assert.ok(await attribution.isVisible());
+  assert.match(await attribution.textContent(), /ADSB\.lol/);
+  step(`flight mode: ${await state.textContent()}, ADSB.lol credited`);
+
+  // The bar starts at the live end, where the aircraft is live.
+  const timeline = page.locator("#timeline");
+  await page.locator('#timeline[data-at="live"]').waitFor();
+  assert.ok(await page.locator("#live").isVisible());
+  const liveTime = (await page.locator("#scrub-time").textContent()).trim();
+  const liveLat = Number(await timeline.getAttribute("data-lat"));
+  const liveLon = Number(await timeline.getAttribute("data-lon"));
+
+  // Pause, so the shown time holds still after the scrub.
+  await page.locator('#play[title="Pause"]').click();
+  await page.locator('#play[title="Play"]').waitFor();
+  // Scrub to half a step after the middle report of the current leg: the
+  // shown time and position move there, onto the stub's path.
+  const t = leg.t[Math.floor(leg.t.length / 2)] + 30;
+  await page.getByLabel("Flight history time in UTC").fill(String(t));
+  await page.locator(`#timeline[data-at="${t}"]`).waitFor();
+  assert.equal(await timeline.getAttribute("data-phase"), "leg");
+  const shown = (await page.locator("#scrub-time").textContent()).trim();
+  assert.equal(shown, `${utc(t)} UTC`);
+  assert.notEqual(shown, liveTime);
+  const at = {
+    lat: Number(await timeline.getAttribute("data-lat")),
+    lon: Number(await timeline.getAttribute("data-lon")),
+  };
+  const off = metres(at, traced.at(t));
+  assert.ok(off < 2000, `scrubbed position ${off.toFixed(0)} m off the path`);
+  const moved = metres(at, { lat: liveLat, lon: liveLon });
+  // The live end is about half the leg (30 min at 250 m/s) further on.
+  assert.ok(moved > 100_000, `scrubbing moved only ${moved.toFixed(0)} m`);
+  assert.ok(await page.locator("#to-live").isVisible());
+  assert.equal(await page.locator("#live").count(), 0);
+  step(
+    `scrubbed to ${shown}: ${(moved / 1000).toFixed(0)} km back, ` +
+      `${off.toFixed(0)} m from the stub's path`,
+  );
+
+  // Back to live: the panel, the path and the bar go, and LIVE returns.
+  await page.locator("#back-live").click();
+  await page.locator("#flight").waitFor({ state: "detached" });
+  await page.locator("#map:not([data-trace-legs])").waitFor();
+  assert.equal(await page.locator("#timeline").count(), 0);
+  assert.equal(
+    (await page.locator("#live").textContent()).trim(),
+    `LIVE · ~${DELAY_S}s`,
+  );
+  assert.doesNotMatch(await attribution.textContent(), /ADSB/);
+  await page.locator("#track").waitFor();
+  step("back to live: LIVE badge, no path, Track this flight again");
+}
+
 const stub = await startOpenSkyStub();
+const adsb = await startAdsbLolStub();
 const statesAt = () =>
   stub.requests.filter((r) => r.kind === "states").map((r) => r.at);
 const log = [];
@@ -188,9 +278,11 @@ try {
   const binary = buildServer();
   const port = await freePort();
   const api = `http://127.0.0.1:${port}`;
-  server = startServer(binary, port, stub.url, log);
+  server = startServer(binary, port, stub.url, adsb.url, log);
   await waitForStatus(api, server);
-  step(`server on ${api}, OpenSky stub on ${stub.url}`);
+  step(
+    `server on ${api}, OpenSky stub on ${stub.url}, ADSB.lol stub on ${adsb.url}`,
+  );
 
   // No viewer, no polls: /status does not count as a viewer.
   await sleep(3000);
@@ -203,8 +295,9 @@ try {
   });
   const url = site.resolvedUrls.local[0];
   browser = await launchBrowser();
-  const page = await browser.newPage();
-  page.setDefaultTimeout(20_000);
+  // No request leaves the preview server: the map style is stubbed, and
+  // anything else is aborted and listed in `blocked`.
+  const { page, blocked } = await testPage(browser, url);
   const errors = [];
   let openedAt = Date.now();
   page.on("pageerror", (error) => errors.push(error.message));
@@ -291,6 +384,10 @@ try {
   assert.match([...viewerIds][0], /^[A-Za-z0-9_-]{1,64}$/);
   assert.deepEqual(errors, []);
 
+  await checkFlightMode(page);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(blocked, [], "requests that left the preview server");
+
   // /status shows the governor running against the stub.
   const status = await (await fetch(`${api}/api/v1/status`)).json();
   assert.equal(status.status, "ok", JSON.stringify(status));
@@ -313,16 +410,29 @@ try {
     `${polls} polls; the last ${((lastPoll - closedAt) / 1000).toFixed(1)} s ` +
       `after the page closed (idle timeout ${IDLE_S} s)`,
   );
-  const other = stub.requests.filter((r) => r.kind === "other");
-  assert.deepEqual(other, [], "unexpected upstream requests (ADSB.lol?)");
-  const routesets = stub.requests.filter((r) => r.kind === "routeset").length;
-  step(`${routesets} ADSB.lol routeset lookups (stub answers no route)`);
+  const other = [...stub.requests, ...adsb.requests].filter(
+    (r) => r.kind === "other",
+  );
+  assert.deepEqual(other, [], "unexpected upstream requests");
+  const traces = adsb.requests.filter((r) => r.kind === "trace");
+  assert.deepEqual(
+    traces.map((r) => r.path),
+    [`/1/trace/full/${TRACED}`],
+    "ADSB.lol trace requests",
+  );
+  const routesets = adsb.requests.filter((r) => r.kind === "routeset").length;
+  step(
+    `ADSB.lol stub: 1 trace request, ${routesets} routeset lookups (no route)`,
+  );
   console.log("e2e: passed");
 } catch (error) {
   console.error("e2e: FAILED. /api/v1/live responses:\n" + liveLog.join("\n"));
   console.error(
     "e2e: stub requests:\n" +
-      stub.requests.map((r) => `${r.at} ${r.kind} ${r.path}`).join("\n"),
+      [...stub.requests, ...adsb.requests]
+        .sort((a, b) => a.at - b.at)
+        .map((r) => `${r.at} ${r.kind} ${r.path}`)
+        .join("\n"),
   );
   console.error("e2e: server log:\n" + log.join("").slice(-4000));
   throw error;
@@ -335,4 +445,5 @@ try {
     stopServer();
   }
   await stub.close();
+  await adsb.close();
 }

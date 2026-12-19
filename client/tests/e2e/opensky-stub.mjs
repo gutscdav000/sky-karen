@@ -109,8 +109,7 @@ function inBox(row, q) {
 /**
  * Starts the stub on 127.0.0.1. `requests` lists every request in order:
  * `{ at, kind, path }`, `at` in Unix milliseconds, `kind` one of `token`,
- * `states`, `routeset` or `other`. The stub also stands in for ADSB.lol's
- * free route lookup (`POST /adsblol/api/0/routeset`) and knows no routes.
+ * `states` or `other`. ADSB.lol has its own stub, adsblol-stub.mjs.
  */
 export async function startOpenSkyStub(port = 0) {
   const requests = [];
@@ -146,11 +145,6 @@ export async function startOpenSkyStub(port = 0) {
         { time: t, states: rows },
         { "x-rate-limit-remaining": String(Math.max(credits, 0)) },
       );
-    }
-    if (req.method === "POST" && url.pathname === "/adsblol/api/0/routeset") {
-      record("routeset");
-      req.resume();
-      return json(200, []);
     }
     record("other");
     req.resume();
