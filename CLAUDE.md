@@ -1,5 +1,9 @@
 # Project instructions
 
+`CLAUDE.md` and `AGENTS.md` are identical: change both together. Keep this
+file and the READMEs short (this file under 80 lines): cut or merge a rule
+before adding one.
+
 - Do not create or commit Markdown files under `docs/` to record plans.
 - Present plans and implementation walkthroughs in the chat. Create documentation
   files only when the user explicitly requests them.
@@ -27,9 +31,19 @@
   tooling stay inside `client/`; see `client/README.md`.
   - `src/`: the app; `tests/`: unit tests (`*.test.ts`) and Playwright
     browser checks (`*.mjs`); `public/`: images served as-is.
-- Root: `justfile` (runs `server/justfile` recipes; the client has npm scripts
+- Root: `README.md` (overview, formulas; figures in `assets/readme/`),
+  `justfile` (runs `server/justfile` recipes; the client has npm scripts
   instead), `flake.nix` and `.envrc` (Nix dev shell), `.githooks/`
   (pre-commit checks), `.github/` (CI, which covers the server only).
+
+## Every pull request
+
+- Review the docs against the change: `README.md` and its figures,
+  `client/README.md`, and this file. Update anything the change made wrong
+  in the same pull request. README formulas must match the code.
+- Look for dead code, and for refactors that make the touched code simpler
+  or more reliable. Do small ones in the pull request; list larger ones in
+  its description.
 
 ## Git
 

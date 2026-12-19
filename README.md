@@ -1,0 +1,118 @@
+# Sky Karen
+
+Live air traffic on a 3D globe. Zoom in for a street map. Pick a plane to replay its day.
+
+![OpenSky feeds a Rust server, which feeds the browser](assets/readme/architecture.svg)
+
+```sh
+cd client && npm ci && npm run dev   # open /?source=mock-live, no server needed
+just server serve                    # real data: OpenSky credentials in server/.env, then ?source=live
+```
+
+## Server: spend credits only on what is watched
+
+![Credit tiers: the poll rate halves, then quarters, as credits run out](assets/readme/tiers.svg)
+
+`/live` sends only what changed since your last `epoch`, or `304`.
+
+Reports implying an impossible speed are dropped. Distance is the haversine, $R = 6\,371\,008.8$ m. It gives the shortest path between two points over the Earth's surface, the great-circle distance, and stays accurate even for points a few metres apart:
+
+```math
+h=\sin^2\tfrac{\Delta\varphi}{2}+\cos\varphi_1\cos\varphi_2\sin^2\tfrac{\Delta\lambda}{2},\qquad d=2R\arcsin\sqrt h
+```
+
+A route is plausible if the plane is near one of its legs $a \to b$:
+
+```math
+\hat n=\frac{a\times b}{\lvert a\times b\rvert},\qquad d=R\,\lvert\arcsin(p\cdot\hat n)\rvert
+```
+
+Past either end, use the distance to that airport.
+
+## Client: draw the past, smoothly
+
+![Between reports a curve, after the last one dead reckoning, then a fade](assets/readme/motion-timeline.svg)
+
+```math
+\tau = t_\text{server} - D,\qquad D = \text{next\_poll\_s} + 5\ \text{s}
+```
+
+Server time is the client clock plus an offset, smoothed over each response's `server_time`.
+
+Positions are unit vectors, $z$ through the north pole. Ground speed $g$ and track $\theta$ give a velocity:
+
+```math
+\mathbf p=(\cos\varphi\cos\lambda,\ \cos\varphi\sin\lambda,\ \sin\varphi),\qquad \mathbf e=\frac{\hat z\times\mathbf p}{\lvert\hat z\times\mathbf p\rvert},\qquad \mathbf n=\mathbf p\times\mathbf e,\qquad \mathbf v=g\,(\mathbf e\sin\theta+\mathbf n\cos\theta)
+```
+
+### Between two reports
+
+![Flatten both reports onto a plane, draw a Hermite curve, lift it back](assets/readme/hermite.svg)
+
+A cubic Hermite curve passes through both reports and leaves and arrives along each report's velocity, so turns look like turns. Curves are simplest on flat paper, so both reports are first laid onto a plane touching the Earth halfway between them, then the drawn point is laid back onto the sphere. Over the few kilometres between reports, this flattening moves nothing by a visible amount.
+
+Flatten around $\mathbf c = \text{normalize}(\mathbf p_0 + \mathbf p_1)$. $\mathbf s$ is the sideways offset from $\mathbf c$, $\rho$ the true surface distance, and $(x, y)$ that distance split into metres east and north:
+
+```math
+\mathbf s=\mathbf p-(\mathbf p\cdot\mathbf c)\,\mathbf c,\qquad \rho=R\,\mathrm{atan2}(\lvert\mathbf s\rvert,\ \mathbf p\cdot\mathbf c),\qquad (x,y)=\frac{\rho}{\lvert\mathbf s\rvert}\,(\mathbf s\cdot\mathbf e,\ \mathbf s\cdot\mathbf n)
+```
+
+Curve, with $h = t_1 - t_0$ and $u = (\tau - t_0)/h$ running from 0 to 1. The four weights blend the two positions and two velocities: at $u = 0$ only $\mathbf P_0$ and $\mathbf v_0$ count, at $u = 1$ only $\mathbf P_1$ and $\mathbf v_1$:
+
+```math
+\mathbf P(u)=(2u^3-3u^2+1)\,\mathbf P_0+(u^3-2u^2+u)\,h\mathbf v_0+(-2u^3+3u^2)\,\mathbf P_1+(u^3-u^2)\,h\mathbf v_1
+```
+
+Lift back: walk $\rho$ metres from $\mathbf c$ in the direction of $(x, y)$, which is an angle $\alpha$ around the sphere:
+
+```math
+\alpha=\frac{\sqrt{x^2+y^2}}{R},\qquad \mathbf p=\mathbf c\cos\alpha+\frac{x\,\mathbf e+y\,\mathbf n}{\sqrt{x^2+y^2}}\sin\alpha
+```
+
+### After the last report
+
+Follow the great circle for up to 60 s:
+
+```math
+\hat{\mathbf u}=\text{normalize}\big(\mathbf v-(\mathbf v\cdot\mathbf p)\,\mathbf p\big),\qquad \alpha=\frac{\lvert\mathbf v\rvert\,\Delta t}{R},\qquad \mathbf p(\Delta t)=\mathbf p\cos\alpha+\hat{\mathbf u}\sin\alpha
+```
+
+Gaps over 180 s use it too, with the mean velocity. Then hold and fade: $\text{opacity} = 1 - \text{clamp}_{[0,1]}\big((\text{age} - 60)/60\big)$.
+
+### Altitude
+
+![The altitude curve never overshoots a report](assets/readme/altitude.svg)
+
+Altitude has its own curve, the same Hermite in one dimension, because the feed reports vertical rate apart from ground speed. Each end slope $m$ starts halfway between the reported vertical rate $v_z$ and the mean climb $s$ between the two reports. A slope pointing the wrong way becomes 0, and none may exceed three times the mean climb. These Fritsch–Carlson limits keep the curve between the two reported altitudes:
+
+```math
+m = \tfrac12 v_z + \tfrac12 s,\qquad m \leftarrow \begin{cases}0 & \text{if } \mathrm{sign}\,m \ne \mathrm{sign}\,s\\ \mathrm{sign}(s)\,\min(\lvert m\rvert,\ 3\lvert s\rvert) & \text{otherwise}\end{cases}
+```
+
+### When a new report disagrees
+
+The jump $\Delta$ decays: $\mathbf p_\text{drawn}=\text{normalize}\big(\mathbf p+\Delta\,e^{-(\tau-\tau_0)/1.5\,\text{s}}\big)$. Over 20 km, the old and new positions cross-fade in 0.4 s.
+
+## On the globe
+
+![Placing a jet, and which map you see at each camera distance](assets/readme/globe.svg)
+
+three.js puts $y$ through the north pole. The globe has radius 1. Altitude $h$ is in feet, drawn 60× taller:
+
+```math
+\mathbf P=(\cos\varphi\cos\lambda,\ \sin\varphi,\ -\cos\varphi\sin\lambda)\Big(1+\frac{60\,h}{20\,902\,260}\Big)
+```
+
+Nose direction, with $\mathbf e=(-\sin\lambda,0,-\cos\lambda)$ and $\mathbf n=\hat{\mathbf P}\times\mathbf e$: $\mathbf d=\mathbf n\cos\theta+\mathbf e\sin\theta$.
+
+Camera at distance $r$ and tilt $t$ above $\hat{\mathbf P}$: $\mathbf C=\hat{\mathbf P}(1+r\cos t)-\mathbf n\,r\sin t$.
+
+The map takes over at $r \le d_R$. Its zoom matches the globe's scale, with $f$ the focal length in pixels:
+
+```math
+d_R=\text{clamp}\Big(\frac{2\pi f}{8192},\ 0.42,\ 0.95\Big),\qquad z=\log_2\frac{2\pi f\cos\varphi}{512\,r}
+```
+
+Globe textures are equirectangular: $u = (\lambda + 180°)/360°$, $v = (90° - \varphi)/180°$.
+
+Controls and live behaviour: [client/README.md](client/README.md).
