@@ -429,7 +429,16 @@ export class Explorer {
       .find((a) => a.code === "TPA");
     if (tampa) this.airport(tampa);
   }
+  visitAirport(port: Airport) {
+    if (this.mode.kind === "flight") this.untrack();
+    if (this.mode.kind === "sim" && port.code === "TPA")
+      return this.previewTampa();
+    this.airport(port);
+    this.open = false;
+  }
+  activeAirport = $state.raw<Airport>();
   airport(port: Airport) {
+    this.activeAirport = port;
     if (this.chasing) this.chase(false);
     this.collapsed = this.compact;
     const route = this.selected?.route;

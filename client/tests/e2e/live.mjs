@@ -34,6 +34,25 @@ export async function live(browser, url) {
       (t) => document.querySelector("time").textContent !== t,
       first,
     );
+    const search = page.getByRole("textbox");
+    const picker = page.locator("header #airport-picker");
+    assert.equal((await picker.innerText()).trim(), "Airports");
+    assert.ok(await picker.evaluate((el) => el.scrollWidth <= el.clientWidth));
+    await picker.click();
+    assert.equal(await search.getAttribute("aria-label"), "Search airports");
+    await search.fill("TPA");
+    await page
+      .getByRole("button", { name: /TPA Tampa International Airport/ })
+      .click();
+    await page.locator('#detail-map[data-mode="map"]').waitFor();
+    assert.ok(await badge.isVisible());
+    assert.equal((await picker.innerText()).trim(), "TPA");
+    await search.fill("KJFK");
+    await search.press("Enter");
+    assert.equal(await search.inputValue(), "");
+    assert.equal(new URL(page.url()).searchParams.get("airport"), "JFK");
+    await page.reload();
+    await page.locator("header #airport-picker").filter({ hasText: "JFK" }).waitFor();
     assert.deepEqual(errors, []);
     assert.deepEqual(blocked, [], "requests that left the preview server");
   } finally {
