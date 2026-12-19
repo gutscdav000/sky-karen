@@ -6,7 +6,10 @@
 //! - the **demand registry**: one [`Viewer`] per client id, dropped after the
 //!   governor's idle timeout;
 //! - the **governor**, which decides what to poll and when;
-//! - the **store**, which the HTTP layer reads.
+//! - the **store**, which the HTTP layer reads;
+//! - the **trails**: the samples each ingest accepted, thinned and kept for
+//!   about 90 minutes, which the trace endpoint reads through
+//!   [`LiveService::trail`].
 //!
 //! [`LiveService::run`] is the polling loop. It sleeps until the governor's
 //! next due time, or until a new or changed viewer wakes it, then sends the
@@ -22,6 +25,12 @@
 //! lets the HTTP layer read the store and the status without a round trip
 //! through a channel. The read-write lock lets many readers build responses
 //! from the store at the same time; only an ingest takes it for writing.
+//!
+//! The trails sit behind their own [`std::sync::RwLock`], so a trace request
+//! never waits for the store and an ingest holds the store's write lock no
+//! longer than before plus copying the ingest's accepted samples. After an
+//! ingest the service releases the store lock, then takes the trails' write
+//! lock to record those samples. The two locks are never held together.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -37,8 +46,9 @@ use super::governor::{
     Governor, GovernorConfig, InvalidConfig, Lane, Outcome, Poll, PollKind, SeededJitter, Status,
     Tier, Viewer,
 };
-use super::store::{AircraftStore, Changes, StoreConfig};
-use crate::domain::{BoundingBox, Position, Snapshot};
+use super::store::{AircraftStore, Changes, Sample, StoreConfig};
+use super::trail::{TrailConfig, TrailPoint, Trails};
+use crate::domain::{BoundingBox, Icao24, Position, Snapshot};
 use crate::opensky::{self, Bucket, StatesQuery};
 
 /// Where the service gets aircraft states. [`opensky::Client`] is the real
@@ -91,6 +101,8 @@ pub struct LiveConfig {
     pub governor: GovernorConfig,
     /// Store thresholds.
     pub store: StoreConfig,
+    /// Live trail thinning, window and caps.
+    pub trail: TrailConfig,
 }
 
 /// What [`LiveService::status`] reports: the fields of the `/status` contract.
@@ -185,6 +197,7 @@ pub struct LiveService<S = opensky::Client> {
     clock: Box<dyn Clock>,
     control: Mutex<Control>,
     store: RwLock<AircraftStore>,
+    trails: RwLock<Trails>,
     wake: Notify,
 }
 
@@ -219,6 +232,7 @@ impl<S: StatesSource> LiveService<S> {
                 last_overview_success: None,
             }),
             store: RwLock::new(AircraftStore::new(config.store)),
+            trails: RwLock::new(Trails::new(config.trail)),
             wake: Notify::new(),
         })
     }
@@ -276,6 +290,18 @@ impl<S: StatesSource> LiveService<S> {
     #[must_use]
     pub fn changes_since(&self, epoch: u64) -> Option<Changes> {
         self.read_store(|store| store.changes_since(epoch))
+    }
+
+    /// The live trail of `icao24` strictly after `after`, oldest first: the
+    /// thinned positions the store accepted over about the last 90 minutes
+    /// (see [`TrailConfig`]). Empty if the service has none, for example
+    /// while no viewer keeps polling going or right after a restart.
+    #[must_use]
+    pub fn trail(&self, icao24: Icao24, after: Timestamp) -> Vec<TrailPoint> {
+        self.trails
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .after(icao24, after)
     }
 
     /// The current status, for `/status` and the `status` field of `/live`.
@@ -388,11 +414,29 @@ impl<S: StatesSource> LiveService<S> {
 
         if let Ok(snapshot) = result {
             let started = Instant::now();
-            let report = self
-                .store
+            let (report, accepted) = {
+                let mut store = self.store.write().unwrap_or_else(PoisonError::into_inner);
+                let report = store.ingest(snapshot);
+                // This ingest's change set: the newest sample of every
+                // aircraft it added or changed. The trails skip samples they
+                // already have (an aircraft that only turned stale). With
+                // `StoreConfig::change_history` 0 there is no change set and
+                // the trails stay empty.
+                let accepted: Vec<(Icao24, Sample)> = store
+                    .changes_since(report.epoch - 1)
+                    .map_or_else(Vec::new, |changes| {
+                        changes
+                            .upserted
+                            .into_iter()
+                            .map(|(icao24, update)| (icao24, update.sample))
+                            .collect()
+                    });
+                (report, accepted)
+            };
+            self.trails
                 .write()
                 .unwrap_or_else(PoisonError::into_inner)
-                .ingest(snapshot);
+                .record(accepted.iter().map(|(icao24, s)| (*icao24, s)), self.now());
             tracing::debug!(
                 epoch = report.epoch,
                 rows = snapshot.states.len(),

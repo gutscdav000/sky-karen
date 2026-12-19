@@ -17,6 +17,21 @@
 //! - The cache holds at most [`TraceCacheSettings::capacity`] aircraft; the
 //!   least recently used goes first.
 //! - Concurrent requests for the same aircraft share one ADSB.lol request.
+//!
+//! # Live tail
+//!
+//! ADSB.lol's stored trace can be about an hour behind real time. On every
+//! request, on top of the cached (fresh or stale) ADSB.lol answer, the
+//! handler appends the live service's trail for the aircraft (see
+//! [`crate::live::Trails`]): the positions strictly newer than ADSB.lol's
+//! last point, from the OpenSky polls the server already sends. The tail is
+//! never cached here. It extends the last leg if that leg's last point is
+//! airborne and the gap is at most [`MAX_JOIN_GAP_S`]; otherwise it is a new
+//! leg (a landed leg means a new flight). `sources` and `attribution` then
+//! add `OpenSky Network`; `fetched_at` and `stale_reason` stay about the
+//! ADSB.lol copy, and `ongoing` uses the merged last point. A 404 stays a
+//! 404: the tail alone never makes a trace. Without a live service (see
+//! [`AppState::with_trail`]) the endpoint answers exactly as ADSB.lol alone.
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry as MapEntry;
@@ -32,12 +47,13 @@ use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
 use tokio::sync::OnceCell;
 
-use super::aircraft::parse_icao24;
+use super::aircraft::{parse_icao24, source};
 use super::live::whole_seconds_up;
 use super::status::{BudgetStatus, unix_seconds};
 use super::{ApiError, AppState};
 use crate::adsblol::{self, Altitude, Trace, TracePoint, TraceSpan};
 use crate::domain::Icao24;
+use crate::live::{LiveService, StatesSource, TrailPoint};
 
 /// `Cache-Control` of every successful answer, as the contract requires.
 const CACHE_CONTROL: &str = "max-age=300";
@@ -49,6 +65,14 @@ const ADSBLOL: &str = "ADSB.lol";
 /// A leg is `ongoing` if it is the last one and its last point is at most
 /// this many seconds older than the response.
 const ONGOING_MAX_AGE_S: f64 = 900.0;
+
+/// The longest gap, in seconds, between the last leg's last point and the
+/// first live point across which the live tail extends that leg. A longer
+/// gap starts a new leg. Two hours: longer than ADSB.lol's usual delay of
+/// about an hour plus the trail's 90-minute window, so the tail joins an
+/// airborne leg whenever it can; an aircraft airborne at both ends of a gap
+/// that long is very likely still on the same flight.
+const MAX_JOIN_GAP_S: i64 = 2 * 3600;
 
 /// `Retry-After` of a 503 when ADSB.lol gave no delay.
 const UPSTREAM_RETRY_S: u32 = 60;
@@ -76,6 +100,19 @@ impl Default for TraceCacheSettings {
             not_found_ttl: Duration::from_mins(1),
             capacity: NonZeroUsize::new(64).expect("64 is not zero"),
         }
+    }
+}
+
+/// What the trace endpoint needs from the live service: the live trail of
+/// one aircraft. [`LiveService`] implements it; tests use a fake.
+pub trait LiveTrail: Send + Sync + 'static {
+    /// The trail of `icao24` strictly after `after`, oldest first.
+    fn trail_after(&self, icao24: Icao24, after: Timestamp) -> Vec<TrailPoint>;
+}
+
+impl<S: StatesSource> LiveTrail for LiveService<S> {
+    fn trail_after(&self, icao24: Icao24, after: Timestamp) -> Vec<TrailPoint> {
+        self.trail(icao24, after)
     }
 }
 
@@ -303,7 +340,14 @@ pub(super) async fn get_trace(
         });
     };
     let served = lookup.get(icao24).await?;
-    let body = TraceBody::new(icao24, &served, Timestamp::now());
+    let tail = match (state.trail.as_deref(), served.trace.legs.last()) {
+        (Some(trail), Some(last)) => {
+            let after = Timestamp::from_second(last.end()).unwrap_or(Timestamp::MIN);
+            Tail::new(&served.trace.legs, &trail.trail_after(icao24, after))
+        }
+        _ => Tail::None,
+    };
+    let body = TraceBody::new(icao24, &served, &tail, Timestamp::now());
     let mut response = Json(body).into_response();
     response.headers_mut().insert(
         header::CACHE_CONTROL,
@@ -360,6 +404,27 @@ impl Leg {
             .push(u8::from(matches!(point.altitude, Some(Altitude::Ground))));
     }
 
+    /// Appends a live point, with the same units and rounding as
+    /// [`push`](Self::push): no altitude on the ground.
+    fn push_live(&mut self, point: &TrailPoint) {
+        let on_ground = point.on_ground();
+        self.t.push(point.time_second());
+        self.lat.push(round(point.latitude(), 1e5));
+        self.lon.push(round(point.longitude(), 1e5));
+        self.alt.push(if on_ground {
+            None
+        } else {
+            finite(point.altitude().map(|m| round(m.0, 10.0)))
+        });
+        self.gs
+            .push(finite(point.ground_speed().map(|s| round(s.0, 10.0))).filter(|s| *s >= 0.0));
+        self.trk.push(point.true_track().map(|h| {
+            let rounded = round(h.degrees(), 10.0);
+            if rounded >= 360.0 { 0.0 } else { rounded }
+        }));
+        self.gnd.push(u8::from(on_ground));
+    }
+
     fn start(&self) -> i64 {
         self.t[0]
     }
@@ -392,6 +457,51 @@ fn legs(trace: &Trace) -> Vec<Leg> {
         .collect()
 }
 
+/// The live tail of one response. See the module docs.
+#[derive(Debug, Clone, PartialEq)]
+enum Tail {
+    /// No live points newer than ADSB.lol's last point.
+    None,
+    /// The last leg with the live points appended; it replaces that leg.
+    Extend(Leg),
+    /// A new last leg made of the live points.
+    New(Leg),
+}
+
+impl Tail {
+    /// Merges `trail` after `legs`. Only points strictly after the last
+    /// leg's end are used, so nothing overlaps.
+    fn new(legs: &[Leg], trail: &[TrailPoint]) -> Self {
+        let Some(last) = legs.last() else {
+            return Self::None;
+        };
+        let end = last.end();
+        let mut points = trail.iter().filter(|p| p.time_second() > end).peekable();
+        let Some(first) = points.peek() else {
+            return Self::None;
+        };
+        let airborne = last.gnd[last.gnd.len() - 1] == 0;
+        let joins = airborne && first.time_second() - end <= MAX_JOIN_GAP_S;
+        let mut leg = if joins {
+            last.clone()
+        } else {
+            Leg::with_capacity(trail.len())
+        };
+        for point in points {
+            // The trail is strictly increasing; this guards the contract.
+            if leg.t.last().is_some_and(|&t| point.time_second() <= t) {
+                continue;
+            }
+            leg.push_live(point);
+        }
+        if joins {
+            Self::Extend(leg)
+        } else {
+            Self::New(leg)
+        }
+    }
+}
+
 fn round(value: f64, scale: f64) -> f64 {
     let rounded = (value * scale).round() / scale;
     // Avoid "-0".
@@ -410,8 +520,8 @@ struct TraceBody<'a> {
     server_time: f64,
     fetched_at: f64,
     stale_reason: Option<StaleReason>,
-    sources: [&'static str; 1],
-    attribution: [&'static str; 1],
+    sources: Vec<&'static str>,
+    attribution: Vec<&'static str>,
     legs: Vec<LegBody<'a>>,
 }
 
@@ -431,16 +541,28 @@ struct LegBody<'a> {
 }
 
 impl<'a> TraceBody<'a> {
-    fn new(icao24: Icao24, served: &'a Served, now: Timestamp) -> Self {
+    fn new(icao24: Icao24, served: &'a Served, tail: &'a Tail, now: Timestamp) -> Self {
         let server_time = unix_seconds(now);
         // The contract promises `fetched_at <= server_time`, even if the
         // wall clock stepped back since the fetch.
         let fetched_at = unix_seconds(served.trace.fetched_at.min(now));
-        let count = served.trace.legs.len();
-        let legs = served
-            .trace
-            .legs
-            .iter()
+        let stored = &served.trace.legs;
+        let merged: Vec<&Leg> = match tail {
+            Tail::None => stored.iter().collect(),
+            Tail::Extend(last) => stored[..stored.len() - 1]
+                .iter()
+                .chain(std::iter::once(last))
+                .collect(),
+            Tail::New(leg) => stored.iter().chain(std::iter::once(leg)).collect(),
+        };
+        let names = if matches!(tail, Tail::None) {
+            vec![ADSBLOL]
+        } else {
+            vec![ADSBLOL, source::OPENSKY]
+        };
+        let count = merged.len();
+        let legs = merged
+            .into_iter()
             .enumerate()
             .map(|(i, leg)| {
                 // Unix seconds fit an f64 exactly for millions of years.
@@ -466,8 +588,8 @@ impl<'a> TraceBody<'a> {
             server_time,
             fetched_at,
             stale_reason: served.stale_reason,
-            sources: [ADSBLOL],
-            attribution: [ADSBLOL],
+            sources: names.clone(),
+            attribution: names,
             legs,
         }
     }
@@ -571,6 +693,7 @@ mod tests {
     use super::*;
     use crate::adsblol::AircraftInfo;
     use crate::domain::{Heading, Latitude, Longitude, Meters, MetersPerSecond, Position};
+    use crate::live::Sample;
 
     fn icao(text: &str) -> Icao24 {
         text.parse().unwrap()
@@ -615,7 +738,133 @@ mod tests {
             },
             stale_reason,
         };
-        serde_json::to_value(TraceBody::new(icao("3c6444"), &served, now)).unwrap()
+        serde_json::to_value(TraceBody::new(icao("3c6444"), &served, &Tail::None, now)).unwrap()
+    }
+
+    /// Renders `legs` with `trail` merged, as the handler does.
+    fn render_with_trail(legs: Vec<Leg>, trail: &[TrailPoint], now_s: i64) -> Value {
+        let now = Timestamp::from_second(now_s).unwrap();
+        let merged = Tail::new(&legs, trail);
+        let served = Served {
+            trace: Fetched {
+                legs: legs.into(),
+                fetched_at: now - SignedDuration::from_secs(5),
+            },
+            stale_reason: None,
+        };
+        serde_json::to_value(TraceBody::new(icao("3c6444"), &served, &merged, now)).unwrap()
+    }
+
+    /// A live point at `t` seconds, airborne unless `on_ground`.
+    fn live(t: i64, on_ground: bool) -> TrailPoint {
+        TrailPoint::from_sample(&Sample {
+            time: Timestamp::from_second(t).unwrap(),
+            position: Position {
+                latitude: Latitude::from_degrees(50.033_012_4).unwrap(),
+                longitude: Longitude::from_degrees(-8.570_126).unwrap(),
+            },
+            barometric_altitude: Some(Meters(1524.04)),
+            geometric_altitude: None,
+            on_ground,
+            ground_speed: Some(MetersPerSecond(128.611)),
+            true_track: Heading::from_degrees(38.21),
+            vertical_rate: Some(MetersPerSecond(3.0)),
+        })
+        .unwrap()
+    }
+
+    fn times(leg: &Value) -> Vec<i64> {
+        leg["t"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_i64().unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn the_trail_extends_an_airborne_last_leg_without_overlap() {
+        let adsb = legs(&trace(vec![
+            point(1_000_000, false),
+            point(5_000_000, true),
+            point(6_000_000, false),
+        ]));
+        // 5990 and 6000 are not newer than ADSB.lol's last point.
+        let trail = [
+            live(5990, false),
+            live(6000, false),
+            live(6060, false),
+            live(9000, false),
+        ];
+        let body = render_with_trail(adsb, &trail, 9100);
+        let legs = body["legs"].as_array().unwrap();
+        assert_eq!(legs.len(), 2);
+        assert_eq!(times(&legs[0]), [1000]);
+        assert_eq!(times(&legs[1]), [5000, 6000, 6060, 9000]);
+        assert_eq!(legs[1]["start"], 5000);
+        assert_eq!(legs[1]["end"], 9000);
+        // Ongoing from the merged last point (ADSB.lol's alone is 3100 s old).
+        assert_eq!(legs[1]["ongoing"], true);
+        assert_eq!(body["sources"], json!(["ADSB.lol", "OpenSky Network"]));
+        assert_eq!(body["attribution"], json!(["ADSB.lol", "OpenSky Network"]));
+        // fetched_at stays the ADSB.lol copy's time.
+        assert_eq!(body["fetched_at"], 9095.0);
+    }
+
+    #[test]
+    fn a_live_point_renders_like_an_adsblol_point() {
+        let adsb = legs(&trace(vec![point(0, false), point(100_000, false)]));
+        let body = render_with_trail(adsb, &[live(200, false), live(300, true)], 300);
+        let leg = &body["legs"][0];
+        assert_eq!(leg["lat"], json!([50.03301, 50.03301, 50.03301, 50.03301]));
+        assert_eq!(leg["lon"], json!([-8.57013, -8.57013, -8.57013, -8.57013]));
+        // No altitude on the ground, as for ADSB.lol.
+        assert_eq!(leg["alt"], json!([1524.0, 1524.0, 1524.0, null]));
+        assert_eq!(leg["gs"], json!([128.6, 128.6, 128.6, 128.6]));
+        assert_eq!(leg["trk"], json!([38.2, 38.2, 38.2, 38.2]));
+        assert_eq!(leg["gnd"], json!([0, 0, 0, 1]));
+    }
+
+    #[test]
+    fn the_trail_starts_a_new_leg_after_a_landed_leg_or_a_long_gap() {
+        let mut landed = point(5_000_000, false);
+        landed.altitude = Some(Altitude::Ground);
+        let adsb = legs(&trace(vec![point(1_000_000, false), landed]));
+        let body = render_with_trail(adsb, &[live(5100, false), live(5160, false)], 5200);
+        let out = body["legs"].as_array().unwrap();
+        assert_eq!(out.len(), 2);
+        assert_eq!(times(&out[0]), [1000, 5000]);
+        assert_eq!(out[0]["ongoing"], false);
+        assert_eq!(times(&out[1]), [5100, 5160]);
+        assert_eq!(out[1]["ongoing"], true);
+
+        let airborne = || legs(&trace(vec![point(1_000_000, false)]));
+        let gap = 1000 + MAX_JOIN_GAP_S;
+        let body = render_with_trail(airborne(), &[live(gap, false)], gap);
+        assert_eq!(body["legs"].as_array().unwrap().len(), 1);
+        let body = render_with_trail(airborne(), &[live(gap + 1, false)], gap + 1);
+        let out = body["legs"].as_array().unwrap();
+        assert_eq!(out.len(), 2);
+        assert_eq!(times(&out[1]), [gap + 1]);
+    }
+
+    #[test]
+    fn without_newer_trail_points_the_answer_is_adsblol_alone() {
+        let adsb = || {
+            legs(&trace(vec![
+                point(1_000_000, false),
+                point(2_000_000, false),
+            ]))
+        };
+        let only_old = render_with_trail(adsb(), &[live(1500, false), live(2000, false)], 2100);
+        let none = render_with_trail(adsb(), &[], 2100);
+        let plain = render(adsb(), None, 2100);
+        for body in [&only_old, &none] {
+            assert_eq!(body, &plain);
+            assert_eq!(body["sources"], json!(["ADSB.lol"]));
+            assert_eq!(body["attribution"], json!(["ADSB.lol"]));
+        }
+        assert_eq!(Tail::new(&[], &[live(5, false)]), Tail::None);
     }
 
     #[test]
@@ -726,7 +975,8 @@ mod tests {
             },
             stale_reason: None,
         };
-        let body = serde_json::to_value(TraceBody::new(icao("3c6444"), &served, now)).unwrap();
+        let body = serde_json::to_value(TraceBody::new(icao("3c6444"), &served, &Tail::None, now))
+            .unwrap();
         assert_eq!(body["fetched_at"], 1000.0);
         assert_eq!(body["server_time"], 1000.0);
     }

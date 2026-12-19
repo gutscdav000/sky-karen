@@ -80,7 +80,9 @@ pub(crate) fn setup(config: Config) -> Result<App, SetupError> {
             // the daily budget that history requests use.
             .with_routeset(adsblol.clone(), config.routeset_cache)
             // Spends the daily ADSB.lol budget, one request per cache miss.
-            .with_trace(adsblol.clone(), config.trace_cache),
+            .with_trace(adsblol.clone(), config.trace_cache)
+            // Free: the trail comes from the OpenSky polls above.
+            .with_trail(live.clone()),
     );
     Ok(App {
         live,

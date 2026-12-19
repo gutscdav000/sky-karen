@@ -4,15 +4,18 @@
 //!   to send next, so that polling follows viewer demand and stays inside the
 //!   daily credit budget.
 //! - The aircraft store keeps the in-memory live state built from snapshots.
+//! - The trails keep a short, thinned history of each aircraft's accepted
+//!   positions, which the trace endpoint appends to ADSB.lol's history.
 //! - [`LiveService`] runs the governor's polls against OpenSky and writes the
 //!   results into the store. It is the only part here that does I/O.
 //!
-//! The governor and the store are pure logic over [`crate::domain`] types: no
+//! The governor, the store and the trails are pure logic over [`crate::domain`] types: no
 //! I/O, no async, no wire formats.
 
 pub mod governor;
 mod service;
 mod store;
+mod trail;
 
 pub use service::{
     Budget, Clock, Intervals, LastFetch, LiveConfig, LiveService, LiveStatus, StatesSource,
@@ -21,3 +24,4 @@ pub use service::{
 pub use store::{
     AircraftStore, Changes, Counts, IngestReport, Sample, StoreConfig, TrackedAircraft, Update,
 };
+pub use trail::{TrailConfig, TrailPoint, Trails};
