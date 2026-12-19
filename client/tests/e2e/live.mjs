@@ -37,6 +37,7 @@ export async function live(browser, url) {
     const search = page.getByRole("textbox");
     const picker = page.locator("header #airport-picker");
     assert.equal((await picker.innerText()).trim(), "Airports");
+    assert.ok(await picker.evaluate((el) => el.scrollWidth <= el.clientWidth));
     await picker.click();
     assert.equal(await search.getAttribute("aria-label"), "Search airports");
     await search.fill("TPA");
