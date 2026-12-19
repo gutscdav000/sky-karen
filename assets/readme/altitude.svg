@@ -1,10 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 230" font-family="system-ui,-apple-system,Segoe UI,sans-serif">
-<style>.t{fill:#13242e;font-size:14px}.b{font-weight:650}.s{fill:#4f6470;font-size:12.5px}.m{fill:#c2127a}.bl{fill:#1a5f8a}</style>
+<style>.t{fill:#13242e;font-size:14px}.b{font-weight:650}.s{fill:#4f6470;font-size:12.5px}.m{fill:#c2127a}.bl{fill:#1a5f8a}.ride{offset-path:path('M120,170 C180,150 260,82 330,82 C390,82 420,82 470,82 C520,82 560,60 600,52');animation:ride 7s ease-in-out infinite}@keyframes ride{0%{offset-distance:0%}85%,100%{offset-distance:100%}}
+.ghost{animation:ghost 3.5s ease-in-out infinite}@keyframes ghost{50%{opacity:.25}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}</style>
 <rect width="1000" height="230" rx="14" fill="#fbfbf4"/>
 <line x1="60" y1="190" x2="640" y2="190" stroke="#13242e"/><line x1="60" y1="190" x2="60" y2="30" stroke="#13242e"/>
 <text class="s" x="640" y="210" text-anchor="end">time</text><text class="s" x="66" y="40">altitude</text>
-<path d="M120,170 C180,160 240,60 330,70 C390,76 420,96 470,90 C520,84 560,58 600,52" fill="none" stroke="#9aa9b0" stroke-width="2" stroke-dasharray="5 4"/>
+<path d="M120,170 C180,160 240,60 330,70 C390,76 420,96 470,90 C520,84 560,58 600,52" fill="none" stroke="#9aa9b0" stroke-width="2" stroke-dasharray="5 4" class="ghost"/>
 <path d="M120,170 C180,150 260,82 330,82 C390,82 420,82 470,82 C520,82 560,60 600,52" fill="none" stroke="#c2127a" stroke-width="3"/>
+<circle class="ride" r="7" fill="#c2127a" stroke="#fff" stroke-width="2"/>
 <g fill="#1a5f8a"><circle cx="120" cy="170" r="6"/><circle cx="330" cy="82" r="6"/><circle cx="470" cy="82" r="6"/><circle cx="600" cy="52" r="6"/></g>
 <text class="s" x="250" y="58">raw climb rate: overshoots</text>
 <text class="t b m" x="480" y="120">limited tangents</text>

@@ -1,5 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 230" font-family="system-ui,-apple-system,Segoe UI,sans-serif">
-<style>.t{fill:#13242e;font-size:14px}.b{font-weight:650}.s{fill:#4f6470;font-size:12.5px}.w{fill:#fff;font-size:14px;font-weight:650}</style>
+<style>.t{fill:#13242e;font-size:14px}.b{font-weight:650}.s{fill:#4f6470;font-size:12.5px}.w{fill:#fff;font-size:14px;font-weight:650}.needle{animation:drain 12s linear infinite}@keyframes drain{0%{transform:translateX(0)}90%,100%{transform:translateX(900px)}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}</style>
 <rect width="1000" height="230" rx="14" fill="#fbfbf4"/>
 <text class="t b" x="40" y="36">OpenSky credits left in the last 24 h</text>
 <text class="s" x="960" y="36" text-anchor="end">credits spent 24 h ago come back</text>
@@ -10,6 +11,7 @@
 <rect x="867" y="56" width="93" height="56" fill="#4f6470"/>
 <text class="w" x="56" y="90">Full</text><text class="w" x="516" y="90">Reduced</text><text class="w" x="828" y="90" style="font-size:12px">Low</text>
 <text class="w" x="876" y="82" style="font-size:12px">Exhausted</text><text class="w" x="876" y="100" style="font-size:11px;font-weight:400">400 reserve</text>
+<g class="needle"><path d="M40,50 V118" stroke="#13242e" stroke-width="3"/><path d="M33,44 H47 L40,52 Z" fill="#13242e"/></g>
 <g class="s"><text x="40" y="130">4 000</text><text x="500" y="130" text-anchor="middle">2 000</text><text x="822" y="130" text-anchor="middle">600</text><text x="882" y="130">404</text></g>
 <g class="t">
 <text x="56" y="160">world every 30 s · viewport every 10 s</text>
