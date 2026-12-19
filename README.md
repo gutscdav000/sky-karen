@@ -1,0 +1,94 @@
+# Sky Karen
+
+Live air traffic on a 3D globe. Zoom in for a street map. Pick a plane to replay its day.
+
+![OpenSky feeds a Rust server, which feeds the browser](assets/readme/architecture.svg)
+
+```sh
+cd client && npm ci && npm run dev   # open /?source=mock-live, no server needed
+just server serve                    # real data: OpenSky credentials in server/.env, then ?source=live
+```
+
+## Server: spend credits only on what is watched
+
+![Credit tiers: the poll rate halves, then quarters, as credits run out](assets/readme/tiers.svg)
+
+`/live` sends only what changed since your last `epoch`, or `304`.
+
+Reports implying an impossible speed are dropped. Distance is the haversine, $R = 6\,371\,008.8$ m:
+
+$$h=\sin^2\tfrac{\Delta\varphi}{2}+\cos\varphi_1\cos\varphi_2\sin^2\tfrac{\Delta\lambda}{2},\qquad d=2R\arcsin\sqrt h$$
+
+A route is plausible if the plane is near one of its legs $a \to b$:
+
+$$\hat n=\frac{a\times b}{\lvert a\times b\rvert},\qquad d=R\,\lvert\arcsin(p\cdot\hat n)\rvert$$
+
+Past either end, use the distance to that airport.
+
+## Client: draw the past, smoothly
+
+![Between reports a curve, after the last one dead reckoning, then a fade](assets/readme/motion-timeline.svg)
+
+$$\tau = t_\text{server} - D,\qquad D = \texttt{next\_poll\_s} + 5\ \text{s}$$
+
+Server time is the client clock plus an offset, smoothed over each response's `server_time`.
+
+Positions are unit vectors, $z$ through the north pole. Ground speed $g$ and track $\theta$ give a velocity:
+
+$$\mathbf p=(\cos\varphi\cos\lambda,\ \cos\varphi\sin\lambda,\ \sin\varphi),\qquad \mathbf e=\frac{\hat z\times\mathbf p}{\lvert\hat z\times\mathbf p\rvert},\qquad \mathbf n=\mathbf p\times\mathbf e,\qquad \mathbf v=g\,(\mathbf e\sin\theta+\mathbf n\cos\theta)$$
+
+### Between two reports
+
+![Flatten both reports onto a plane, draw a Hermite curve, lift it back](assets/readme/hermite.svg)
+
+Flatten around $\mathbf c = \text{normalize}(\mathbf p_0 + \mathbf p_1)$, keeping distances from $\mathbf c$:
+
+$$\mathbf s=\mathbf p-(\mathbf p\cdot\mathbf c)\,\mathbf c,\qquad \rho=R\,\operatorname{atan2}(\lvert\mathbf s\rvert,\ \mathbf p\cdot\mathbf c),\qquad (x,y)=\frac{\rho}{\lvert\mathbf s\rvert}\,(\mathbf s\cdot\mathbf e,\ \mathbf s\cdot\mathbf n)$$
+
+Curve, with $h = t_1 - t_0$ and $u = (\tau - t_0)/h$:
+
+$$\mathbf P(u)=(2u^3-3u^2+1)\,\mathbf P_0+(u^3-2u^2+u)\,h\mathbf v_0+(-2u^3+3u^2)\,\mathbf P_1+(u^3-u^2)\,h\mathbf v_1$$
+
+Lift back:
+
+$$\alpha=\frac{\sqrt{x^2+y^2}}{R},\qquad \mathbf p=\mathbf c\cos\alpha+\frac{x\,\mathbf e+y\,\mathbf n}{\sqrt{x^2+y^2}}\sin\alpha$$
+
+### After the last report
+
+Follow the great circle for up to 60 s:
+
+$$\hat{\mathbf u}=\text{normalize}\big(\mathbf v-(\mathbf v\cdot\mathbf p)\,\mathbf p\big),\qquad \alpha=\frac{\lvert\mathbf v\rvert\,\Delta t}{R},\qquad \mathbf p(\Delta t)=\mathbf p\cos\alpha+\hat{\mathbf u}\sin\alpha$$
+
+Gaps over 180 s use it too, with the mean velocity. Then hold and fade: $\text{opacity} = 1 - \text{clamp}_{[0,1]}\big((\text{age} - 60)/60\big)$.
+
+### Altitude
+
+![The altitude curve never overshoots a report](assets/readme/altitude.svg)
+
+Same Hermite in one dimension. With $s$ the mean climb and $v_z$ the reported rate, each end slope is
+
+$$m = \tfrac12 v_z + \tfrac12 s,\qquad m \leftarrow \begin{cases}0 & \text{if } \operatorname{sign} m \ne \operatorname{sign} s\\ \operatorname{sign}(s)\,\min(\lvert m\rvert,\ 3\lvert s\rvert) & \text{otherwise}\end{cases}$$
+
+### When a new report disagrees
+
+The jump $\Delta$ decays: $\mathbf p_\text{drawn}=\text{normalize}\big(\mathbf p+\Delta\,e^{-(\tau-\tau_0)/1.5\,\text{s}}\big)$. Over 20 km, the old and new positions cross-fade in 0.4 s.
+
+## On the globe
+
+![Placing a jet, and which map you see at each camera distance](assets/readme/globe.svg)
+
+three.js puts $y$ through the north pole. The globe has radius 1. Altitude $h$ is in feet, drawn 60× taller:
+
+$$\mathbf P=(\cos\varphi\cos\lambda,\ \sin\varphi,\ -\cos\varphi\sin\lambda)\Big(1+\frac{60\,h}{20\,902\,260}\Big)$$
+
+Nose direction, with $\mathbf e=(-\sin\lambda,0,-\cos\lambda)$ and $\mathbf n=\hat{\mathbf P}\times\mathbf e$: $\mathbf d=\mathbf n\cos\theta+\mathbf e\sin\theta$.
+
+Camera at distance $r$ and tilt $t$ above $\hat{\mathbf P}$: $\mathbf C=\hat{\mathbf P}(1+r\cos t)-\mathbf n\,r\sin t$.
+
+The map takes over at $r \le d_R$. Its zoom matches the globe's scale, with $f$ the focal length in pixels:
+
+$$d_R=\text{clamp}\Big(\frac{2\pi f}{8192},\ 0.42,\ 0.95\Big),\qquad z=\log_2\frac{2\pi f\cos\varphi}{512\,r}$$
+
+Globe textures are equirectangular: $u = (\lambda + 180°)/360°$, $v = (90° - \varphi)/180°$.
+
+Controls and live behaviour: [client/README.md](client/README.md).

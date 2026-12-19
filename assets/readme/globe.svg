@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 360" font-family="system-ui,-apple-system,Segoe UI,sans-serif">
+<style>.t{fill:#13242e;font-size:14px}.b{font-weight:650}.s{fill:#4f6470;font-size:12.5px}.m{fill:#c2127a}.bl{fill:#1a5f8a}.br{fill:#9a4b17}.n{font-size:13px;font-weight:700;fill:#4f6470}.w{fill:#fff;font-size:13px;font-weight:650}</style>
+<defs>
+<marker id="ak" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#13242e"/></marker>
+<marker id="am" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#c2127a"/></marker>
+</defs>
+<rect width="1000" height="360" rx="14" fill="#fbfbf4"/>
+<text class="n" x="30" y="34">PLACING A JET</text><text class="n" x="470" y="34">WHAT YOU SEE AT EACH CAMERA DISTANCE</text>
+
+<circle cx="180" cy="210" r="110" fill="#d6ecf2" stroke="#1a5f8a" stroke-width="1.2"/>
+<line x1="180" y1="210" x2="180" y2="64" stroke="#13242e" marker-end="url(#ak)"/><text class="t" x="188" y="72">y (north pole)</text>
+<line x1="180" y1="210" x2="330" y2="210" stroke="#13242e" marker-end="url(#ak)"/><text class="s" x="300" y="230">x (0°, 0°)</text>
+<line x1="180" y1="210" x2="265" y2="139" stroke="#1a5f8a" stroke-width="1.5"/>
+<path d="M230,210 A50,50 0 0 0 218,178" fill="none" stroke="#1a5f8a"/><text class="t bl" x="236" y="196">φ</text>
+<circle cx="264" cy="140" r="5" fill="#1a5f8a"/>
+<line x1="264" y1="140" x2="318" y2="95" stroke="#c2127a" stroke-width="2.5" marker-end="url(#am)"/>
+<circle cx="320" cy="94" r="6" fill="#c2127a"/>
+<text class="t b m" x="330" y="90">jet</text>
+<text class="s" x="250" y="168" transform="rotate(-40 250 168)">radius 1</text>
+<text class="s" x="40" y="342">Height is drawn 60× taller on the globe, true scale in chase.</text>
+
+<line x1="440" y1="50" x2="440" y2="330" stroke="#c9d6db"/>
+
+<!-- zoom bands: x = 470 (range 2.4 dR) .. 960 (range 0) ; 204 px per dR -->
+<rect x="470" y="70" width="113" height="46" fill="#1a5f8a"/>
+<rect x="583" y="70" width="153" height="46" fill="url(#gr)"/>
+<defs><linearGradient id="gr"><stop offset="0" stop-color="#1a5f8a"/><stop offset="1" stop-color="#3f86b3"/></linearGradient></defs>
+<rect x="736" y="70" width="20" height="46" fill="#3f86b3"/>
+<rect x="756" y="70" width="204" height="46" fill="#c2127a"/>
+<text class="w" x="480" y="98">3D globe</text><text class="w" x="600" y="98">+ regional detail</text>
+<text class="w" x="770" y="98">MapLibre vector map</text>
+<g class="s" text-anchor="middle"><text x="583" y="136">1.85 dR</text><text x="694" y="136">1.6 dR</text><text x="736" y="152">1.1 dR</text><text x="756" y="136">1.0 dR</text></g>
+<path d="M694,116 V122" stroke="#4f6470"/>
+<text class="s" x="470" y="176">dR is the distance where one globe texel ≈ one screen pixel.</text>
+<text class="s" x="470" y="194">Below 1.6 dR the map loads hidden; at 1.0 dR it replaces the globe.</text>
+<text class="s" x="470" y="212">The camera waits at 1.0 dR until the first tiles arrive.</text>
+<text class="t b" x="470" y="252">Same camera, two engines</text>
+<text class="s" x="470" y="274">The globe camera's distance r is converted to a Web Mercator zoom,</text>
+<text class="s" x="470" y="292">so MapLibre shows exactly what the globe was showing. Jets are</text>
+<text class="s" x="470" y="310">drawn by three.js over either one.</text>
+</svg>

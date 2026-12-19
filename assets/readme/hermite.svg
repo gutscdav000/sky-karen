@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 340" font-family="system-ui,-apple-system,Segoe UI,sans-serif">
+<style>.t{fill:#13242e;font-size:14px}.b{font-weight:650}.s{fill:#4f6470;font-size:12.5px}.m{fill:#c2127a}.bl{fill:#1a5f8a}.br{fill:#9a4b17}.n{font-size:13px;font-weight:700;fill:#4f6470}</style>
+<defs>
+<marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0L10,5L0,10z" fill="#1a5f8a"/></marker>
+<marker id="ak" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#13242e"/></marker>
+<clipPath id="c"><rect x="0" y="0" width="440" height="300"/></clipPath>
+</defs>
+<rect width="1000" height="340" rx="14" fill="#fbfbf4"/>
+<text class="n" x="30" y="34">1 · FLATTEN</text><text class="n" x="490" y="34">2 · CURVE IN METRES, 3 · LIFT BACK</text>
+
+<!-- side view -->
+<g clip-path="url(#c)">
+<circle cx="230" cy="430" r="300" fill="#d6ecf2" stroke="#1a5f8a" stroke-width="1.2"/>
+</g>
+<line x1="40" y1="130" x2="420" y2="130" stroke="#13242e" stroke-width="2"/>
+<text class="s" x="300" y="120">tangent plane at c</text>
+<circle cx="230" cy="130" r="4" fill="#13242e"/><text class="t b" x="224" y="152">c</text>
+<circle cx="58" cy="184" r="6" fill="#1a5f8a"/><circle cx="380" cy="170" r="6" fill="#1a5f8a"/>
+<path d="M58,184 Q50,150 47,130" stroke="#1a5f8a" stroke-dasharray="3 3" fill="none" marker-end="url(#ab)"/>
+<path d="M380,170 Q387,145 387,130" stroke="#1a5f8a" stroke-dasharray="3 3" fill="none" marker-end="url(#ab)"/>
+<text class="t bl" x="66" y="206">P₀</text><text class="t bl" x="350" y="196">P₁</text>
+<text class="s" x="40" y="262">c = normalize(P₀ + P₁), the midpoint.</text>
+<text class="s" x="40" y="280">Distances from c are kept exactly</text>
+<text class="s" x="40" y="298">(azimuthal equidistant), so a short</text>
+<text class="s" x="40" y="316">segment barely distorts.</text>
+
+<line x1="460" y1="50" x2="460" y2="320" stroke="#c9d6db"/>
+
+<!-- top view of plane -->
+<rect x="490" y="56" width="480" height="236" rx="8" fill="#fff" stroke="#c9d6db"/>
+<path d="M900,276 H920 M900,276 V256" stroke="#4f6470" fill="none"/><text class="s" x="924" y="280">x</text><text class="s" x="896" y="250">y</text>
+<line x1="540" y1="230" x2="920" y2="150" stroke="#9aa9b0" stroke-dasharray="5 4"/>
+<text class="s" x="720" y="226">no speed? use the straight secant</text>
+<path d="M540,230 C660,120 800,110 920,150" fill="none" stroke="#c2127a" stroke-width="3"/>
+<line x1="540" y1="230" x2="600" y2="175" stroke="#1a5f8a" stroke-width="2.2" marker-end="url(#ab)"/>
+<line x1="920" y1="150" x2="962" y2="164" stroke="#1a5f8a" stroke-width="2.2" marker-end="url(#ab)"/>
+<circle cx="540" cy="230" r="7" fill="#1a5f8a"/><circle cx="920" cy="150" r="7" fill="#1a5f8a"/>
+<text class="t bl" x="550" y="256">P₀, v₀</text><text class="t bl" x="880" y="184">P₁, v₁</text>
+<circle cx="750" cy="131" r="8" fill="#c2127a"/><text class="t b m" x="742" y="106">τ</text>
+<text class="s" x="640" y="278">v₀, v₁: ground speed along track</text>
+<path d="M758,124 C800,70 860,62 900,74" fill="none" stroke="#13242e" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#ak)"/>
+<text class="s" x="744" y="84" text-anchor="end">back onto the sphere</text>
+<text class="s" x="490" y="316">Past the last report: follow the great circle from P₁ along v₁.</text>
+</svg>

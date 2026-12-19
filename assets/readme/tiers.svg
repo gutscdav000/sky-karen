@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 230" font-family="system-ui,-apple-system,Segoe UI,sans-serif">
+<style>.t{fill:#13242e;font-size:14px}.b{font-weight:650}.s{fill:#4f6470;font-size:12.5px}.w{fill:#fff;font-size:14px;font-weight:650}</style>
+<rect width="1000" height="230" rx="14" fill="#fbfbf4"/>
+<text class="t b" x="40" y="36">OpenSky credits left in the last 24 h</text>
+<text class="s" x="960" y="36" text-anchor="end">credits spent 24 h ago come back</text>
+<!-- scale: 4000 at x=40 → 0 at x=960 ; 0.23 px/credit -->
+<rect x="40" y="56" width="460" height="56" fill="#1a5f8a"/>
+<rect x="500" y="56" width="322" height="56" fill="#3f86b3"/>
+<rect x="822" y="56" width="45" height="56" fill="#9a4b17"/>
+<rect x="867" y="56" width="93" height="56" fill="#4f6470"/>
+<text class="w" x="56" y="90">Full</text><text class="w" x="516" y="90">Reduced</text><text class="w" x="828" y="90" style="font-size:12px">Low</text>
+<text class="w" x="876" y="82" style="font-size:12px">Exhausted</text><text class="w" x="876" y="100" style="font-size:11px;font-weight:400">400 reserve</text>
+<g class="s"><text x="40" y="130">4 000</text><text x="500" y="130" text-anchor="middle">2 000</text><text x="822" y="130" text-anchor="middle">600</text><text x="882" y="130">404</text></g>
+<g class="t">
+<text x="56" y="160">world every 30 s · viewport every 10 s</text>
+<text x="516" y="160">world 60 s · viewport 20 s</text>
+<text x="822" y="160" text-anchor="middle" style="font-size:12px">120 s</text>
+<text x="914" y="160" text-anchor="middle" style="font-size:12px">1 probe/h</text>
+</g>
+<g class="s">
+<text x="56" y="184">D = 35 s behind real time</text><text x="516" y="184">D = 65 s</text><text x="822" y="184" text-anchor="middle">125 s</text><text x="914" y="184" text-anchor="middle">stale</text>
+</g>
+<text class="s" x="40" y="214">A global poll costs 4 credits, a viewport ≤ 25 sq° costs 1. Polling only runs while someone is watching (90 s idle timeout).</text>
+</svg>
