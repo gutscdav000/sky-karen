@@ -8,11 +8,13 @@
     flightLevel,
     knots,
     motionLabel,
+    peekStats,
     routeCodes,
     sourcesLine,
     text,
     verticalRate,
   } from "./format.ts";
+  import { SheetDrag } from "./sheet.svelte.ts";
   let {
     app,
     shown = true,
@@ -54,25 +56,97 @@
   const typeText = $derived(
     text(details?.typeName ?? details?.typeCode ?? f?.meta?.model),
   );
+  const operator = $derived(
+    live ? (details?.operator ?? "") : (f?.meta?.airline ?? ""),
+  );
+  const codes = $derived(routeCodes(route));
+  // The bottom sheet's peek line (compact screens): route, altitude, speed.
+  const stats = $derived(
+    report
+      ? peekStats(report.altitude, report.speed, report.onGround)
+      : now
+        ? peekStats(now.altitude, now.speed)
+        : "",
+  );
+  // Compact screens: drag or tap the peek row to open or close the sheet.
+  const drag = new SheetDrag();
+  /** True from the end of a drag to the next press: its click is no tap. */
+  let dragged = false;
+  function press(e: PointerEvent) {
+    dragged = false;
+    if (!app.compact || e.button > 0) return;
+    if ((e.target as Element).closest("button")) return;
+    (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+    drag.down(e.pointerId, e.clientY, e.timeStamp);
+  }
+  function release(e: PointerEvent) {
+    const result = drag.up(e.pointerId, e.clientY, e.timeStamp, app.collapsed);
+    if (typeof result !== "boolean") return;
+    dragged = true;
+    app.collapsed = result;
+  }
+  function tap(e: MouseEvent) {
+    if (!app.compact || (e.target as Element).closest("button")) return;
+    if (dragged) dragged = false;
+    else app.collapsed = !app.collapsed;
+  }
+  /**
+   * Publish the sheet's height as --sheet on the body, so the camera toolbar
+   * rides on the sheet's top edge (styles/global.css), and fit the camera to
+   * the map left between them.
+   */
+  function sheetHeight(el: HTMLElement) {
+    let last = -1;
+    const publish = () => {
+      const h = el.offsetHeight;
+      if (Math.abs(h - last) < 1) return;
+      last = h;
+      document.body.style.setProperty("--sheet", h + "px");
+      if (app.compact) app.scene?.layoutCamera();
+    };
+    const observer = new ResizeObserver(publish);
+    observer.observe(el);
+    publish();
+    return () => {
+      observer.disconnect();
+      document.body.style.removeProperty("--sheet");
+      if (app.compact) app.scene?.layoutCamera();
+    };
+  }
 </script>
 
 {#if f && now}
   <article
     class="panel"
     class:collapsed={app.collapsed}
+    class:dragging={drag.active}
     hidden={!app.open || !shown}
+    style:translate={drag.offset ? `0 ${drag.offset}px` : undefined}
+    {@attach sheetHeight}
   >
-    <div class="identity">
+    <div
+      class="identity"
+      role="presentation"
+      onpointerdown={press}
+      onpointermove={(e) => drag.move(e.pointerId, e.clientY, app.collapsed)}
+      onpointerup={release}
+      onpointercancel={() => drag.cancel()}
+      onclick={tap}
+    >
+      <span class="grip" aria-hidden="true"></span>
       <div class="badge"><Plane /></div>
-      <div>
+      <div class="title">
         <h2>{f.callsign}</h2>
-        <small>
-          {live ? (details?.operator ?? "") : (f.meta?.airline ?? "")}
+        <small class="operator">{operator}</small>
+        <small class="peek">
+          {#if codes}<span class="summary">{codes}</span>
+          {:else if operator}<span>{operator}</span>{/if}
+          {#if stats}<span>{stats}</span>{/if}
         </small>
       </div>
-      <div class="summary">{routeCodes(route)}</div>
       <button
         title="Toggle details"
+        aria-label={app.collapsed ? "Show details" : "Hide details"}
         aria-expanded={!app.collapsed}
         onclick={() => (app.collapsed = !app.collapsed)}
       >

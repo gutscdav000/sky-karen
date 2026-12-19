@@ -20,7 +20,7 @@ The app opens directly on the Fusion globe. Existing `#/fusion` links still work
 - Select **Frame route** to fit both airports on screen. The crosshair restores the globe overview.
 - Select **Chase** beside **Frame route** to follow the aircraft. Drag to look around it. Style changes apply while following.
 - Select **Exit chase** or press Escape to return. If you selected another flight, the globe frames its route.
-- On phones, tap the chevron next to the flight number to expand details.
+- On phones, the details card is a bottom sheet above the timeline. It shows the flight number, route, flight level and speed; tap it or drag it up to expand the details, and drag it down to close them. The camera buttons sit on the sheet's top edge: the compass, **Tilt** (opens the slider), **Frame route** and **Chase**. Landscape phones show the card at the top of the left column.
 
 Use the timeline to scrub a UTC day. The speed button cycles through 1×, 10×, 60×, and 600×. All aircraft follow repeating simulated routes. The globe exaggerates altitude by 60× and Chase by 12×. The details panel reports simulated feet. FL350 means 35,000 feet.
 

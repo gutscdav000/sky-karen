@@ -5,6 +5,7 @@ import {
   flightLevel,
   knots,
   motionLabel,
+  peekStats,
   routeCodes,
   sourcesLine,
   text,
@@ -57,5 +58,13 @@ describe("flight card formatting", () => {
     expect(routeCodes({ from: port("FRA"), to: port("MAD") })).toBe(
       "FRA → MAD",
     );
+  });
+
+  test("the peek line shows the flight level and speed it has", () => {
+    expect(peekStats(35000, 450.4)).toBe("FL350 · 450 kt");
+    expect(peekStats(undefined, 450)).toBe("450 kt");
+    expect(peekStats(35000, NaN)).toBe("FL350");
+    expect(peekStats(undefined, 3, true)).toBe("Ground · 3 kt");
+    expect(peekStats(undefined, undefined)).toBe("");
   });
 });

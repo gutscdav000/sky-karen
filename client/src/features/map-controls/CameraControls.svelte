@@ -1,5 +1,13 @@
 <script lang="ts">
-  import { Plus, Minus, LocateFixed, Plane, Scan, X } from "@lucide/svelte";
+  import {
+    Plus,
+    Minus,
+    LocateFixed,
+    Plane,
+    Rotate3d,
+    Scan,
+    X,
+  } from "@lucide/svelte";
   import type { Explorer } from "../../state/explorer.svelte";
   let {
     app,
@@ -9,7 +17,17 @@
     app.tilt = value;
     app.scene?.orbit.tilt(value);
   }
+  // Compact screens: the tilt slider opens from a toolbar button, above it.
+  let tiltOpen = $state(false);
+  $effect(() => {
+    if (app.chasing || !app.compact) tiltOpen = false;
+  });
+  function outside(e: PointerEvent) {
+    if (tiltOpen && !controls?.contains(e.target as Node)) tiltOpen = false;
+  }
 </script>
+
+<svelte:window onpointerdown={outside} />
 
 <div id="tools">
   <button title="Zoom in" onclick={() => app.scene?.zoom(1.25)}>
@@ -49,23 +67,36 @@
       </text><path d="M16 12 22 25 16 22 10 25Z" fill="currentColor" />
     </svg>
   </button>
-  <span>Tilt</span><input
-    id="tilt"
-    aria-label="Camera tilt"
-    type="range"
-    min="0"
-    max="70"
-    value={app.tilt}
-    style:--p={app.tilt / 0.7 + "%"}
-    oninput={(e) => tilt(e.currentTarget.valueAsNumber)}
-  /><output for="tilt">{app.tilt}°</output>
+  <button
+    id="tilt-toggle"
+    title="Tilt"
+    aria-label="Tilt {app.tilt}°"
+    aria-expanded={tiltOpen}
+    aria-controls="tilt-pop"
+    onclick={() => (tiltOpen = !tiltOpen)}
+  >
+    <Rotate3d size={18} />
+  </button>
+  <div id="tilt-pop" class:open={tiltOpen}>
+    <span>Tilt</span><input
+      id="tilt"
+      aria-label="Camera tilt"
+      type="range"
+      min="0"
+      max="70"
+      value={app.tilt}
+      style:--p={app.tilt / 0.7 + "%"}
+      oninput={(e) => tilt(e.currentTarget.valueAsNumber)}
+    /><output for="tilt">{app.tilt}°</output>
+  </div>
   <button
     id="frame-route"
     title="Frame route"
+    aria-label="Frame route"
     disabled={!app.selected}
     onclick={() => app.frameRoute()}
   >
-    <Scan size={18} />Frame route
+    <Scan size={18} /><span>Frame route</span>
   </button>
   <button
     id="chase"
@@ -76,7 +107,9 @@
         size={18}
       />Chase{/if}
   </button>
-  <small hidden={app.local && app.compact}>
-    {app.local ? "Ground track" : app.chasing ? "Height ×1" : "Height ×60"}
+  <small hidden={app.local && app.compact} title="Height exaggeration">
+    {#if app.local}Ground track{:else}<span>Height </span>{app.chasing
+        ? "×1"
+        : "×60"}{/if}
   </small>
 </div>
