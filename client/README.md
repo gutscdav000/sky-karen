@@ -9,6 +9,10 @@ npm run dev
 
 The client uses Vite and TypeScript. All npm scripts, dependencies, tests, and build output stay here. The app needs no API key or Rust process.
 
+## Fleet review
+
+With `npm run dev` running, open [the comparison page](http://localhost:5173/lab/fleet.html). Review all three globe options alongside the original before picking a direction. The page uses the development simulator with 12,000 flights. For an existing local API, replace `?simCount=12000` with `?source=live` on any globe link.
+
 ## Fusion
 
 The app opens directly on the Fusion globe. Existing `#/fusion` links still work. The browser needs WebGL 2.

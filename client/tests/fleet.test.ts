@@ -105,3 +105,31 @@ test("the fleet keeps a per-instance opacity buffer", () => {
   assert.ok(alpha.version > version);
   fleet.dispose();
 });
+
+test("3D jets have depth and preserve the flight index when picked", () => {
+  const fleet = createFleet(2, new Texture(), "jets");
+  const shape = fleet.mesh.geometry;
+  shape.computeBoundingBox();
+  assert.ok(shape.boundingBox!.max.z > 0.15);
+  assert.ok(shape.boundingBox!.min.z < 0);
+  fleet.hide(0);
+  fleet.place(1, new Vector3(0, 0, 1), new Vector3(0, 1, 1), 0.1);
+  const ray = new Raycaster(new Vector3(0.001, 0, 2), new Vector3(0, 0, -1));
+  assert.equal(ray.intersectObject(fleet.mesh)[0]?.instanceId, 1);
+  fleet.dispose();
+});
+
+test("light markers face the camera even near the horizon", () => {
+  const fleet = createFleet(1, new Texture());
+  const camera = new PerspectiveCamera();
+  camera.position.set(3, 0, 0);
+  camera.lookAt(0, 0, 0);
+  camera.updateMatrixWorld();
+  const center = new Vector3(0, 0, 1);
+  fleet.billboard(0, center, camera, 0.1);
+  const matrix = new Matrix4();
+  fleet.mesh.getMatrixAt(0, matrix);
+  near(new Vector3(0, 0, 1).transformDirection(matrix).x, 1);
+  near(new Vector3().setFromMatrixPosition(matrix).distanceTo(center), 0);
+  fleet.dispose();
+});
