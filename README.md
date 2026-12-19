@@ -15,7 +15,7 @@ just server serve                    # real data: OpenSky credentials in server/
 
 `/live` sends only what changed since your last `epoch`, or `304`.
 
-Reports implying an impossible speed are dropped. Distance is the haversine, $R = 6\,371\,008.8$ m:
+Reports implying an impossible speed are dropped. Distance is the haversine, $R = 6\,371\,008.8$ m. It gives the shortest path between two points over the Earth's surface, the great-circle distance, and stays accurate even for points a few metres apart:
 
 ```math
 h=\sin^2\tfrac{\Delta\varphi}{2}+\cos\varphi_1\cos\varphi_2\sin^2\tfrac{\Delta\lambda}{2},\qquad d=2R\arcsin\sqrt h
@@ -49,19 +49,21 @@ Positions are unit vectors, $z$ through the north pole. Ground speed $g$ and tra
 
 ![Flatten both reports onto a plane, draw a Hermite curve, lift it back](assets/readme/hermite.svg)
 
-Flatten around $\mathbf c = \text{normalize}(\mathbf p_0 + \mathbf p_1)$, keeping distances from $\mathbf c$:
+A cubic Hermite curve passes through both reports and leaves and arrives along each report's velocity, so turns look like turns. Curves are simplest on flat paper, so both reports are first laid onto a plane touching the Earth halfway between them, then the drawn point is laid back onto the sphere. Over the few kilometres between reports, this flattening moves nothing by a visible amount.
+
+Flatten around $\mathbf c = \text{normalize}(\mathbf p_0 + \mathbf p_1)$. $\mathbf s$ is the sideways offset from $\mathbf c$, $\rho$ the true surface distance, and $(x, y)$ that distance split into metres east and north:
 
 ```math
 \mathbf s=\mathbf p-(\mathbf p\cdot\mathbf c)\,\mathbf c,\qquad \rho=R\,\mathrm{atan2}(\lvert\mathbf s\rvert,\ \mathbf p\cdot\mathbf c),\qquad (x,y)=\frac{\rho}{\lvert\mathbf s\rvert}\,(\mathbf s\cdot\mathbf e,\ \mathbf s\cdot\mathbf n)
 ```
 
-Curve, with $h = t_1 - t_0$ and $u = (\tau - t_0)/h$:
+Curve, with $h = t_1 - t_0$ and $u = (\tau - t_0)/h$ running from 0 to 1. The four weights blend the two positions and two velocities: at $u = 0$ only $\mathbf P_0$ and $\mathbf v_0$ count, at $u = 1$ only $\mathbf P_1$ and $\mathbf v_1$:
 
 ```math
 \mathbf P(u)=(2u^3-3u^2+1)\,\mathbf P_0+(u^3-2u^2+u)\,h\mathbf v_0+(-2u^3+3u^2)\,\mathbf P_1+(u^3-u^2)\,h\mathbf v_1
 ```
 
-Lift back:
+Lift back: walk $\rho$ metres from $\mathbf c$ in the direction of $(x, y)$, which is an angle $\alpha$ around the sphere:
 
 ```math
 \alpha=\frac{\sqrt{x^2+y^2}}{R},\qquad \mathbf p=\mathbf c\cos\alpha+\frac{x\,\mathbf e+y\,\mathbf n}{\sqrt{x^2+y^2}}\sin\alpha
@@ -81,7 +83,7 @@ Gaps over 180 s use it too, with the mean velocity. Then hold and fade: $\text{o
 
 ![The altitude curve never overshoots a report](assets/readme/altitude.svg)
 
-Same Hermite in one dimension. With $s$ the mean climb and $v_z$ the reported rate, each end slope is
+Altitude has its own curve, the same Hermite in one dimension, because the feed reports vertical rate apart from ground speed. Each end slope $m$ starts halfway between the reported vertical rate $v_z$ and the mean climb $s$ between the two reports. A slope pointing the wrong way becomes 0, and none may exceed three times the mean climb. These Fritsch–Carlson limits keep the curve between the two reported altitudes:
 
 ```math
 m = \tfrac12 v_z + \tfrac12 s,\qquad m \leftarrow \begin{cases}0 & \text{if } \mathrm{sign}\,m \ne \mathrm{sign}\,s\\ \mathrm{sign}(s)\,\min(\lvert m\rvert,\ 3\lvert s\rvert) & \text{otherwise}\end{cases}
