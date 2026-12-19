@@ -113,7 +113,13 @@
     shown={panels.shows("info")}
     onclose={panels.active ? () => panels.hide("info") : undefined}
   />
-  <FlightPanel {app} shown={panels.shows("history")} />
+  <FlightPanel
+    {app}
+    shown={panels.shows("history")}
+    collapsible={panels.active}
+    expanded={panels.expanded}
+    ontoggle={() => panels.toggleExpanded()}
+  />
 </section>
 <CameraControls {app} bind:controls />
 <StylePicker {app} />

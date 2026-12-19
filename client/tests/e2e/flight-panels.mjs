@@ -1,6 +1,8 @@
 // Flight mode on phones (F-13): the header toggle shows the details card or
 // the flight history, at most one at a time. The playback bar, the camera
 // controls and the way back to live stay visible and uncovered in every state.
+// The flight history starts collapsed to a one-line chip clear of the map
+// centre (F-14); a tap expands it.
 // On a desktop screen, both panels show as before and there is no toggle.
 import assert from "node:assert/strict";
 import { testPage } from "./harness.mjs";
@@ -128,8 +130,51 @@ async function phone(browser, url, width, height) {
           );
     }
 
-    // Track: the history shows, the details hide.
+    const chip = page.locator("#history-toggle");
+    /** Assert the flight history is collapsed to its chip, or expanded. */
+    async function expectHistory(expanded) {
+      const state = expanded ? "expanded" : "collapsed";
+      assert.equal(await chip.getAttribute("aria-expanded"), `${expanded}`);
+      assert.equal(await chip.getAttribute("aria-controls"), "flight-body");
+      assert.equal(
+        await page.locator("#flight-body").isVisible(),
+        expanded,
+        `the body is ${state}${at}`,
+      );
+      assert.equal(await page.locator("#back-live").isVisible(), expanded);
+      const c = await chip.boundingBox();
+      assert.ok(c.height >= 44, `chip touch target${at}`);
+      // The trace credit stays on screen: in the playback bar.
+      const credit = page.locator("footer #attribution");
+      assert.ok(await credit.isVisible(), `the bar credits${at} (${state})`);
+      assert.match(await credit.innerText(), /ADSB\.lol \(ODbL\)/);
+      if (expanded) {
+        assert.ok(await page.locator("#trace-credit").isVisible());
+        return;
+      }
+      const b = await flight.boundingBox();
+      assert.ok(b.height <= 56, `the chip is one line${at}: ${b.height}`);
+      assert.ok(b.width <= 220, `the chip is narrow${at}: ${b.width}`);
+      const centre = {
+        x: width / 2 - 40,
+        y: height / 2 - 40,
+        width: 80,
+        height: 80,
+      };
+      assert.ok(!overlap(b, centre), `the chip clears the map centre${at}`);
+    }
+
+    // Track: the history shows, collapsed to its chip; the details hide.
     await expectShown("history");
+    await expectHistory(false);
+    // A tap on the chip expands it, another collapses it.
+    await chip.tap();
+    await expectHistory(true);
+    await expectShown("history");
+    await chip.tap();
+    await expectHistory(false);
+    // Expanded, it stays expanded across the toggle.
+    await chip.tap();
     // The hidden one shows and replaces the other.
     await info.tap();
     await expectShown("info");
@@ -145,6 +190,7 @@ async function phone(browser, url, width, height) {
     await page.locator('#timeline[data-at="live"]').waitFor();
     await history.tap();
     await expectShown("history");
+    await expectHistory(true);
     // Live updates keep it too: wait for the next mock poll (2 s).
     const lat = await page.locator("#timeline").getAttribute("data-lat");
     await page.waitForFunction(
@@ -160,9 +206,10 @@ async function phone(browser, url, width, height) {
     await page.locator("body:not([data-flight-panels])").waitFor();
     assert.equal(await page.locator("#panel-toggle").count(), 0);
     assert.ok(await card.isVisible(), "the card returns" + at);
-    // A new entry starts on the history again.
+    // A new entry starts on the history again, collapsed.
     await track(page);
     await expectShown("history");
+    await expectHistory(false);
     await page.keyboard.press("Escape");
     await flight.waitFor({ state: "detached" });
     assert.deepEqual(errors, []);
@@ -189,6 +236,10 @@ async function desktop(browser, url) {
     );
     assert.ok(await page.locator("article.panel").isVisible());
     assert.ok(await page.locator("#flight").isVisible());
+    // Not collapsible: the full panel with its own close button.
+    assert.equal(await page.locator("#history-toggle").count(), 0);
+    assert.ok(await page.locator("#untrack").isVisible());
+    assert.ok(await page.locator("#trace-credit").isVisible());
     assert.ok(await page.locator("header aside").isVisible());
     assert.equal(
       await page.locator("footer").evaluate((f) => f.offsetHeight),
