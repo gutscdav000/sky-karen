@@ -54,10 +54,12 @@ export function createFleet(
   capacity: number,
   glyph: T.Texture,
   view: FleetView = "classic",
+  detailed = false,
 ) {
   const light =
     view === "lights" || view === "flow" ? lightTexture(view === "flow") : null;
-  const geometry = view === "jets" ? jetGeometry() : new T.PlaneGeometry(1, 1);
+  const geometry =
+    view === "jets" ? jetGeometry(detailed) : new T.PlaneGeometry(1, 1);
   // Anchor the bright head of a streak at the reported position.
   if (view === "flow") geometry.translate(0, -0.375, 0);
   const facing = new T.Matrix4();

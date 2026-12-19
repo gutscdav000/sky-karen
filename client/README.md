@@ -11,7 +11,7 @@ The client uses Vite and TypeScript. All npm scripts, dependencies, tests, and b
 
 ## Fleet review
 
-With `npm run dev` running, open [the comparison page](http://localhost:5173/lab/fleet.html). Review all three globe options alongside the original before picking a direction. The page uses the development simulator with 12,000 flights. For an existing local API, replace `?simCount=12000` with `?source=live` on any globe link.
+With `npm run dev` running, open [the comparison page](http://localhost:5173/lab/fleet.html). The globe uses sculpted jets by default. Zoom in to reveal more aircraft in dense areas. The comparison page also links to the original silhouettes, lights and flow. On the local map, jets grow with zoom and show engine detail. They follow the map tilt and stay at their ground positions. In dense traffic, zoom in to reveal more jets. Chase uses its own aircraft model. The page uses the development simulator with 12,000 flights. For an existing local API, replace `?simCount=12000` with `?source=live` on any globe link.
 
 ## Fusion
 

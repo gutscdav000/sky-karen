@@ -473,6 +473,11 @@ input[type="range"]::-webkit-slider-thumb {
 body #map {
   isolation: isolate;
 }
+/* Local jets sit above the ground tracks on the traffic canvas. */
+#map > canvas[data-local-jets] {
+  z-index: 1;
+  pointer-events: none;
+}
 body #map #traffic:not([hidden]) {
   display: block;
   z-index: 1;
