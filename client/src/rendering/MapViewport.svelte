@@ -73,6 +73,19 @@
             app.style = style;
           scene.orbit.region(endpoint.point);
         }
+        const place = params.get("place");
+        if (place === "innsbruck" || place === "san-francisco") {
+          scene.orbit.focus(
+            place === "innsbruck" ? [11.36, 47.262] : [-122.402, 37.792],
+          );
+          if (place === "san-francisco") scene.orbit.zoom(9);
+          scene.orbit.tilt(58);
+          app.open = false;
+        }
+        if (place === "tampa" && app.mode.kind === "sim") {
+          app.previewTampa();
+          scene.orbit.tilt(58);
+        }
         const detach = gestures(host, scene, (f) => app.select(f, app.local));
         const observer = new ResizeObserver(() => scene.resize());
         observer.observe(host);
@@ -157,6 +170,14 @@
       >
         © OpenStreetMap
       </a>
+      {#if app.local}<a
+          class="terrain-credit"
+          href="/terrain.txt"
+          target="_blank"
+          rel="noreferrer"
+        >
+          · Terrain sources
+        </a>{/if}
     </div>
   {/if}
   <canvas id="traffic" bind:this={overlay}></canvas>
@@ -219,7 +240,14 @@
     transform: translateX(-50%);
     pointer-events: none;
   }
+  #detail-map:not([data-terrain="on"]) ~ .credit .terrain-credit {
+    display: none;
+  }
+  #detail-map:global([data-terrain="unavailable"]) ~ .credit::after {
+    content: " · Terrain unavailable";
+  }
   .credit {
+    max-width: calc(100% - 24px);
     right: 12px;
     bottom: 8px;
     font: 11px sans-serif;

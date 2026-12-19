@@ -79,6 +79,15 @@ try {
   assert.equal(await p.getByTitle("Map style").textContent(), "Altitude");
   await airport(p);
   await region(p);
+  // A failed terrain service must not disable the map or aircraft.
+  await p.route("https://s3.amazonaws.com/elevation-tiles-prod/**", (route) =>
+    route.abort("failed"),
+  );
+  await p.goto(server.resolvedUrls.local[0] + "?place=tampa");
+  await p
+    .locator('#detail-map[data-terrain="unavailable"][data-status="ready"]')
+    .waitFor();
+  await p.locator("canvas[data-local-jets]").waitFor();
   assert.deepEqual(errors, []);
   assert.deepEqual(blocked, [], "requests that left the preview server");
   console.log(

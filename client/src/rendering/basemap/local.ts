@@ -1,9 +1,15 @@
 import type { localJets } from "../aircraft/local-jets.ts";
-import { Map as VectorMap, setWorkerUrl } from "maplibre-gl";
+import { aboveGround, heightLimit, installDepth } from "./depth.ts";
+import {
+  MercatorCoordinate,
+  Map as VectorMap,
+  setWorkerUrl,
+} from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import "maplibre-gl/dist/maplibre-gl.css";
 import {
   samplePlan,
+  type AirPoint,
   type Airport,
   type Flight,
   type Point,
@@ -74,12 +80,23 @@ export function createLocal(
     loaded = false,
     theme: Style | undefined,
     lastView = "";
+  let depth: ReturnType<typeof installDepth> | undefined;
+  const enabled = new URLSearchParams(location.search).get("depth") !== "off";
   map.on("load", () => {
+    if (enabled) depth = installDepth(map, container);
     loaded = true;
     available = true;
     report("ready");
   });
-  map.on("error", () => {
+  map.on("error", (event) => {
+    if (
+      ("sourceId" in event &&
+        (event.sourceId === "sky-dem" || event.sourceId === "sky-shading")) ||
+      event.error.message.includes("elevation-tiles-prod")
+    ) {
+      depth?.fallback();
+      return;
+    }
     available = false;
     report("unavailable");
   });
@@ -98,6 +115,8 @@ export function createLocal(
       "aeroway-area": colors.building,
     };
     for (const layer of map.getStyle().layers) {
+      if (layer.id === "sky-buildings")
+        map.setPaintProperty(layer.id, "fill-extrusion-color", colors.building);
       if (layer.type === "background")
         map.setPaintProperty(layer.id, "background-color", colors.land);
       if (layer.type === "fill" && fills[layer.id])
@@ -126,7 +145,36 @@ export function createLocal(
     const center = map.getCenter().lng;
     return map.project([lon + 360 * Math.round((center - lon) / 360), lat]);
   }
-  let route: Point[] = [],
+  function sky(point: AirPoint, ground = project([point.lon, point.lat])) {
+    const matrix = depth?.matrix;
+    if (
+      !matrix ||
+      point.altitude <= 0 ||
+      map.getPitch() === 0 ||
+      ("ground" in point && point.ground)
+    )
+      return ground;
+    const lng =
+      point.lon + 360 * Math.round((map.getCenter().lng - point.lon) / 360);
+    const loc: Point = [lng, point.lat];
+    const terrain = map.queryTerrainElevation(loc) ?? 0;
+    const coord = MercatorCoordinate.fromLngLat(loc, terrain);
+    const w =
+      matrix[3] * coord.x +
+      matrix[7] * coord.y +
+      matrix[11] * coord.z +
+      matrix[15];
+    return aboveGround(
+      ground,
+      (point.altitude * 0.3048 - terrain) *
+        coord.meterInMercatorCoordinateUnits(),
+      w,
+      matrix,
+      innerWidth,
+      innerHeight,
+    );
+  }
+  let route: AirPoint[] = [],
     current: Flight | undefined;
   function show(camera: Parameters<typeof map.jumpTo>[0], style: Style) {
     const key = JSON.stringify(camera);
@@ -137,7 +185,12 @@ export function createLocal(
     if (loaded && theme !== style) paint(style);
   }
   function prepare(style: Style) {
-    show({ ...view(), bearing: 0, elevation: 0 }, style);
+    const camera = view();
+    depth?.setTerrain(orbit.local && camera.zoom >= 7);
+    show(
+      { ...camera, bearing: 0, elevation: map.getTerrain() ? undefined : 0 },
+      style,
+    );
   }
   function drawChase(
     view: {
@@ -151,6 +204,7 @@ export function createLocal(
     },
     style: Style,
   ) {
+    depth?.setTerrain(false);
     const focal = innerHeight / (2 * Math.tan((42 * Math.PI) / 360));
     const latitude = (view.center[1] * Math.PI) / 180;
     show(
@@ -193,17 +247,12 @@ export function createLocal(
     ctx.clearRect(0, 0, innerWidth, innerHeight);
     if (current !== selected) {
       current = selected;
-      route = selected?.plan
-        ? samplePlan(selected.plan, 256).map(({ lon, lat }): Point => [
-            lon,
-            lat,
-          ])
-        : [];
+      route = selected?.plan ? samplePlan(selected.plan, 256) : [];
     }
     ctx.beginPath();
     let prev: number | undefined;
     for (const point of route) {
-      const { x, y } = project(point);
+      const { x, y } = sky(point);
       if (prev === undefined || Math.abs(x - prev) > 256 * 2 ** camera.zoom)
         ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
@@ -225,6 +274,8 @@ export function createLocal(
     ctx.textBaseline = "alphabetic";
     ctx.setLineDash([]);
     const base = jets?.begin(flights.length, camera.zoom, camera.pitch) ?? 30;
+    // Skip expensive terrain and telemetry lookups beyond the maximum lift.
+    const reach = heightLimit(innerWidth, innerHeight) + base;
     // Reserve the selected jet's cell before drawing dense traffic.
     const first = jets && selected ? flights.indexOf(selected) : -1;
     for (let i = first >= 0 ? -1 : 0; i < flights.length; i++) {
@@ -235,7 +286,18 @@ export function createLocal(
       // Live aircraft fade in when they appear and out when their data is stale.
       const opacity = position.opacity ?? 1;
       if (opacity <= 0) continue;
-      const { x, y } = project([lon, lat]);
+      const ground = project([lon, lat]);
+      if (
+        ground.x < -reach ||
+        ground.y < -reach ||
+        ground.x > innerWidth + reach ||
+        ground.y > innerHeight + reach
+      )
+        continue;
+      const { x, y } =
+        !depth || camera.pitch === 0 || flight.telemetry?.(time).onGround
+          ? ground
+          : sky(position, ground);
       const size = flight === selected ? base * 1.25 : base;
       const margin = size * 0.6;
       if (
@@ -248,6 +310,21 @@ export function createLocal(
       if (jets && !jets.add(x, y, heading, opacity, flight === selected))
         continue;
       hits.push({ x, y, radius: Math.max(20, size / 2), flight });
+      if (flight === selected && Math.hypot(x - ground.x, y - ground.y) > 4) {
+        ctx.save();
+        ctx.strokeStyle = accent;
+        ctx.globalAlpha = 0.75;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(ground.x, ground.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.ellipse(ground.x, ground.y, 7, 3, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
       if (jets && flight === selected) {
         ctx.strokeStyle = accent;
         ctx.lineWidth = 1.5;
@@ -297,7 +374,7 @@ export function createLocal(
     ctx.beginPath();
     for (const run of runs)
       run.forEach((p, i) => {
-        const { x, y } = project([p.lon, p.lat]);
+        const { x, y } = sky(p);
         if (i) ctx.lineTo(x, y);
         else ctx.moveTo(x, y);
       });
@@ -365,7 +442,7 @@ export function createLocal(
       ctx.beginPath();
       for (const run of runs)
         run.forEach((p, i) => {
-          const { x, y } = project([p.lon, p.lat]);
+          const { x, y } = sky(p);
           if (i) ctx.lineTo(x, y);
           else ctx.moveTo(x, y);
         });
@@ -393,7 +470,7 @@ export function createLocal(
         colors = run.map((p) => cssColor(altitudeColor(p)));
         runColors.set(run, colors);
       }
-      return { xy: run.map((p) => project([p.lon, p.lat])), colors };
+      return { xy: run.map((p) => sky(p)), colors };
     });
     const joined = (a: { x: number }, b: { x: number }) =>
       Math.abs(b.x - a.x) <= halfWorld;

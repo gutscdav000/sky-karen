@@ -342,6 +342,7 @@ export class Explorer {
           );
         },
         position: () => app.scrub?.position ?? s.position,
+        telemetry: () => ({ onGround: app.scrub?.ground ?? s.ground }),
       };
     }
     return this.scrubbed;

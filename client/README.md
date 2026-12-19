@@ -11,7 +11,15 @@ The client uses Vite and TypeScript. All npm scripts, dependencies, tests, and b
 
 ## Fleet review
 
-With `npm run dev` running, open [the comparison page](http://localhost:5173/lab/fleet.html). The globe uses sculpted jets by default. Zoom in to reveal more aircraft in dense areas. The comparison page also links to the original silhouettes, lights and flow. On the local map, jets grow with zoom and show engine detail. They follow the map tilt and stay at their ground positions. In dense traffic, zoom in to reveal more jets. Chase uses its own aircraft model. The page uses the development simulator with 12,000 flights. For an existing local API, replace `?simCount=12000` with `?source=live` on any globe link.
+With `npm run dev` running, open [the comparison page](http://localhost:5173/lab/fleet.html). The globe uses sculpted jets by default. Zoom in to reveal more aircraft in dense areas. The comparison page also links to the original silhouettes, lights and flow. On the local map, jets grow with zoom and show engine detail. Tilt reveals altitude and a dashed line to the selected jet’s ground position. In dense traffic, zoom in to reveal more jets. Chase uses its own aircraft model. The page uses the development simulator with 12,000 flights. For an existing local API, replace `?simCount=12000` with `?source=live` on any globe link.
+
+## Local depth
+
+The map loads [Terrarium elevation tiles](https://registry.opendata.aws/terrain-tiles/) at local zoom 7 and above. It shades slopes and raises buildings with reported heights from OpenFreeMap at zoom 13 and above. If elevation requests fail, the base map stays usable. Reload to retry. See [terrain credits](public/terrain.txt).
+
+Try [the Alps](http://localhost:5173/?place=innsbruck), [downtown San Francisco](http://localhost:5173/?place=san-francisco) or [a paused Tampa approach](http://localhost:5173/?place=tampa). Append `&depth=off` for the previous view.
+
+The map camera projects aircraft and paths above the terrain. We compress displayed height as the separation grows to keep high flights near their ground positions. Flight data stays unchanged. Aircraft and routes draw above the map so terrain and buildings cannot hide them. Chase keeps its own camera.
 
 ## Fusion
 

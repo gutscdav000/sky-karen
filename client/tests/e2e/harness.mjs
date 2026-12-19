@@ -51,12 +51,30 @@ export async function testPage(browser, url, options = {}) {
     ...options,
   });
   page.setDefaultTimeout(TIMEOUT_MS);
+  // Terrarium RGB (128, 0, 0) encodes sea level.
+  const terrain = Buffer.from(
+    await page.evaluate(() => {
+      const c = document.createElement("canvas");
+      c.width = c.height = 256;
+      const ctx = c.getContext("2d");
+      ctx.fillStyle = "#800000";
+      ctx.fillRect(0, 0, 256, 256);
+      return c.toDataURL().split(",")[1];
+    }),
+    "base64",
+  );
   const origin = new URL(url).origin;
   const blocked = [];
   await page.route(
     (u) => /^https?:$/.test(u.protocol) && u.origin !== origin,
     (route) => {
       const target = route.request().url();
+      if (
+        target.startsWith(
+          "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/",
+        )
+      )
+        return route.fulfill({ contentType: "image/png", body: terrain });
       if (target === STYLE_URL) return route.fulfill({ json: STUB_STYLE });
       blocked.push(target);
       return route.abort("blockedbyclient");

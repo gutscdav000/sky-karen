@@ -25,6 +25,7 @@
   function outside(e: PointerEvent) {
     if (tiltOpen && !controls?.contains(e.target as Node)) tiltOpen = false;
   }
+  const flat = new URLSearchParams(location.search).get("depth") === "off";
 </script>
 
 <svelte:window onpointerdown={outside} />
@@ -107,9 +108,16 @@
         size={18}
       />Chase{/if}
   </button>
-  <small hidden={app.local && app.compact} title="Height exaggeration">
-    {#if app.local}Ground track{:else}<span>Height </span>{app.chasing
-        ? "×1"
-        : "×60"}{/if}
+  <small
+    hidden={app.local && app.compact}
+    title={app.local && flat
+      ? "Aircraft at ground positions"
+      : app.local
+        ? "Displayed height above terrain is compressed to keep high flights in view"
+        : "Height exaggeration"}
+  >
+    {#if app.local}{flat ? "Ground track" : "Scaled height"}{:else}<span>
+        Height
+      </span>{app.chasing ? "×1" : "×60"}{/if}
   </small>
 </div>
