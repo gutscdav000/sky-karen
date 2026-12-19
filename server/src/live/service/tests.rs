@@ -440,3 +440,69 @@ fn whole_seconds_round_up() {
     assert_eq!(whole_seconds_up(SignedDuration::from_secs(30)), 30);
     assert_eq!(whole_seconds_up(SignedDuration::from_millis(30_001)), 31);
 }
+
+// ---- B-1: a returning viewer waits for the poll it started -------------------
+
+const WAIT: Duration = Duration::from_secs(4);
+
+#[tokio::test(start_paused = true)]
+async fn a_viewer_after_idle_time_waits_for_the_fresh_overview_poll() {
+    // Viewer "a", seen once, counts for 90 s: polls at 0, 30 and 60 s.
+    let h = start(&[
+        OK,
+        OK,
+        OK,
+        Reply::Ok {
+            remaining: None,
+            delay_s: 2,
+        },
+    ]);
+    h.service.register_viewer("a", europe(), None);
+    sleep_s(900).await; // idle: the viewer is long gone
+    let epoch = h.service.epoch();
+
+    h.service.register_viewer("b", europe(), None);
+    let started = tokio::time::Instant::now();
+    assert!(h.service.wait_for_current(WAIT).await, "no poll finished");
+
+    assert_eq!(started.elapsed(), Duration::from_secs(2), "OpenSky's delay");
+    assert_eq!(h.fake.call_times(), [0, 30, 60, 900]);
+    assert_eq!(h.service.epoch(), epoch + 1);
+    assert_eq!(h.service.status().status, Status::Ok);
+}
+
+#[tokio::test(start_paused = true)]
+async fn current_data_needs_no_wait() {
+    let h = start(&[]);
+    h.service.register_viewer("a", europe(), None);
+    settle().await;
+    sleep_s(20).await; // within the 30 s overview interval
+
+    let started = tokio::time::Instant::now();
+    assert!(!h.service.wait_for_current(WAIT).await);
+    assert_eq!(started.elapsed(), Duration::ZERO);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slow_poll_is_waited_for_at_most_the_limit() {
+    let h = start(&[Reply::Ok {
+        remaining: None,
+        delay_s: 30,
+    }]);
+    h.service.register_viewer("a", europe(), None);
+    let started = tokio::time::Instant::now();
+    assert!(!h.service.wait_for_current(WAIT).await);
+    assert_eq!(started.elapsed(), WAIT);
+}
+
+#[tokio::test(start_paused = true)]
+async fn no_wait_while_the_overview_lane_is_paused() {
+    let h = start(&[Reply::RateLimited {
+        retry_after_s: Some(120),
+    }]);
+    h.service.register_viewer("a", europe(), None);
+    settle().await;
+    let started = tokio::time::Instant::now();
+    assert!(!h.service.wait_for_current(WAIT).await);
+    assert_eq!(started.elapsed(), Duration::ZERO);
+}

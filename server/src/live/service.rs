@@ -39,7 +39,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::Instant;
 
 use jiff::{SignedDuration, Timestamp};
-use tokio::sync::Notify;
+use tokio::sync::{Notify, watch};
 use tokio::task::{self, JoinHandle, JoinSet};
 
 use super::governor::{
@@ -199,6 +199,8 @@ pub struct LiveService<S = opensky::Client> {
     store: RwLock<AircraftStore>,
     trails: RwLock<Trails>,
     wake: Notify,
+    /// Counts finished overview polls, so a request can wait for the next.
+    overview_done: watch::Sender<u64>,
 }
 
 impl<S: StatesSource> LiveService<S> {
@@ -234,6 +236,7 @@ impl<S: StatesSource> LiveService<S> {
             store: RwLock::new(AircraftStore::new(config.store)),
             trails: RwLock::new(Trails::new(config.trail)),
             wake: Notify::new(),
+            overview_done: watch::Sender::new(0),
         })
     }
 
@@ -272,6 +275,44 @@ impl<S: StatesSource> LiveService<S> {
         if changed {
             self.wake.notify_one();
         }
+    }
+
+    /// Waits, at most `limit`, for the overview data to become current: no
+    /// older than one overview interval. Returns `true` if an overview poll
+    /// finished meanwhile, successful or not.
+    ///
+    /// Call it after [`register_viewer`](Self::register_viewer). A viewer
+    /// that arrives after idle time, or the first viewer, wakes the loop, and
+    /// the loop sends the overview poll at once; without this wait the
+    /// viewer's request would get the snapshot from before the idle time.
+    ///
+    /// It returns at once, with `false`, when the data is current or when the
+    /// overview lane cannot poll now: the budget is exhausted or the lane is
+    /// paused after a 429.
+    pub async fn wait_for_current(&self, limit: std::time::Duration) -> bool {
+        let mut done = self.overview_done.subscribe();
+        if !self.overview_behind() {
+            return false;
+        }
+        matches!(
+            tokio::time::timeout(limit, done.changed()).await,
+            Ok(Ok(()))
+        )
+    }
+
+    /// Whether the overview data is older than one overview interval while
+    /// the overview lane can poll.
+    fn overview_behind(&self) -> bool {
+        let now = self.now();
+        let control = self.lock_control();
+        let governor = &control.governor;
+        if !governor.overview_can_poll(now) {
+            return false;
+        }
+        let interval = governor.overview_interval(now);
+        control
+            .last_overview_success
+            .is_none_or(|at| now.duration_since(at) > interval)
     }
 
     /// Runs `read` with shared access to the store.
@@ -449,15 +490,20 @@ impl<S: StatesSource> LiveService<S> {
         }
 
         let ok = result.is_ok();
-        let mut control = self.lock_control();
-        control.governor.record_poll(sent_at, &poll, outcome);
-        control.last_fetch.at = Some(sent_at);
-        control.last_fetch.ok = Some(ok);
-        if ok {
-            control.last_fetch.success_at = Some(sent_at);
-            if poll.lane == Lane::Overview {
-                control.last_overview_success = Some(sent_at);
+        {
+            let mut control = self.lock_control();
+            control.governor.record_poll(sent_at, &poll, outcome);
+            control.last_fetch.at = Some(sent_at);
+            control.last_fetch.ok = Some(ok);
+            if ok {
+                control.last_fetch.success_at = Some(sent_at);
+                if poll.lane == Lane::Overview {
+                    control.last_overview_success = Some(sent_at);
+                }
             }
+        }
+        if poll.lane == Lane::Overview {
+            self.overview_done.send_modify(|count| *count += 1);
         }
     }
 

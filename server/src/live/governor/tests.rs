@@ -847,3 +847,95 @@ proptest! {
         }
     }
 }
+
+// ---- B-1: an active viewer is never left without a poll ---------------------
+
+proptest! {
+    /// Whatever the balance, the history and the 429 pauses, a decision for
+    /// an active viewer either polls or names a time to decide again. A
+    /// decision with neither would leave the polling loop asleep until the
+    /// viewer changes its view.
+    #[test]
+    fn an_active_viewer_always_gets_a_poll_or_a_wake_time(
+        remaining in 0u32..=4_000,
+        overview_ago_s in proptest::option::of(0i64..=7_200),
+        cold_start_ago_s in proptest::option::of(0i64..=7_200),
+        overview_429_ago_s in proptest::option::of(0i64..=600),
+        selected in any::<bool>(),
+        steps in 1usize..=6,
+    ) {
+        let mut gov = with_header(remaining);
+        let now = t0();
+        let global = Poll {
+            lane: Lane::Overview,
+            query: StatesQuery::latest(Area::Global),
+            kind: PollKind::Scheduled,
+        };
+        if let Some(ago) = overview_ago_s {
+            gov.record_poll(now - secs(ago), &global, ok(None));
+        }
+        if let Some(ago) = cold_start_ago_s {
+            let cold = Poll { kind: PollKind::ColdStart, ..global };
+            gov.record_poll(now - secs(ago), &cold, Outcome::Failed);
+        }
+        if let Some(ago) = overview_429_ago_s {
+            gov.record_poll(
+                now - secs(ago),
+                &global,
+                Outcome::RateLimited { retry_after: Some(secs(60)) },
+            );
+        }
+        let mut at = now;
+        for _ in 0..steps {
+            let watcher = if selected { selecting(at, 50.0, 8.6) } else { viewer(at) };
+            let decision = gov.decide(at, &[watcher]);
+            let polls: Vec<Poll> = decision.polls().collect();
+            prop_assert!(
+                !polls.is_empty() || decision.wake_at().is_some(),
+                "no poll and no wake time: {decision:?}",
+            );
+            if let Some(wake) = decision.wake_at() {
+                prop_assert!(wake > at, "a wake time in the past: {decision:?}");
+            }
+            for p in &polls {
+                gov.record_poll(at, p, ok(None));
+            }
+            at = decision.wake_at().unwrap_or(at + secs(1)).max(at + secs(1));
+        }
+    }
+}
+
+#[test]
+fn the_overview_can_poll_unless_paused_or_out_of_budget() {
+    let now = t0();
+    assert!(with_header(4_000).overview_can_poll(now));
+    assert!(
+        with_header(500).overview_can_poll(now),
+        "the low tier still polls"
+    );
+    assert!(!with_header(100).overview_can_poll(now), "exhausted");
+
+    let mut gov = with_header(4_000);
+    let global = Poll {
+        lane: Lane::Overview,
+        query: StatesQuery::latest(Area::Global),
+        kind: PollKind::Scheduled,
+    };
+    gov.record_poll(
+        now,
+        &global,
+        Outcome::RateLimited {
+            retry_after: Some(secs(60)),
+        },
+    );
+    assert!(!gov.overview_can_poll(now + secs(30)), "paused after a 429");
+    assert!(gov.overview_can_poll(now + secs(64)));
+}
+
+#[test]
+fn an_exhausted_budget_still_allows_a_pending_cold_start() {
+    let mut gov = with_header(100);
+    let decision = gov.decide(t0(), &[viewer(t0())]);
+    assert_eq!(poll(decision.overview).kind, PollKind::ColdStart);
+    assert!(gov.overview_can_poll(t0()));
+}

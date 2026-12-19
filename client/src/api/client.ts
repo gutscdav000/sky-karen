@@ -27,8 +27,14 @@ export interface ApiError {
 }
 
 export type LiveResult =
-  | { kind: "data"; body: LiveResponse; etag: string | null }
-  | { kind: "not-modified" }
+  | {
+      kind: "data";
+      body: LiveResponse;
+      etag: string | null;
+      /** The `Retry-After` header in seconds, if the response has one. */
+      retryAfterS?: number;
+    }
+  | { kind: "not-modified"; retryAfterS?: number }
   | ApiError
   | { kind: "network"; message: string };
 
@@ -80,7 +86,9 @@ export class ApiClient {
     } catch (e) {
       return { kind: "network", message: String((e as Error)?.message ?? e) };
     }
-    if (response.status === 304) return { kind: "not-modified" };
+    const retryAfterS = retryAfterHeader(response);
+    const retry = retryAfterS === undefined ? {} : { retryAfterS };
+    if (response.status === 304) return { kind: "not-modified", ...retry };
     let body: unknown;
     try {
       body = await response.json();
@@ -100,6 +108,7 @@ export class ApiClient {
         kind: "data",
         body: body as LiveResponse,
         etag: response.headers.get("ETag"),
+        ...retry,
       };
     }
     return errorResult(response, body);
@@ -273,6 +282,12 @@ const ERROR_CODES: readonly string[] = [
   "upstream_unavailable",
   "budget_exhausted",
 ];
+
+/** The `Retry-After` header as a positive number of seconds, if present. */
+function retryAfterHeader(response: Response): number | undefined {
+  const value = Number(response.headers.get("Retry-After") ?? NaN);
+  return value > 0 ? value : undefined;
+}
 
 function errorResult(response: Response, body: unknown): ApiError {
   const error = (body as { error?: Record<string, unknown> } | undefined)

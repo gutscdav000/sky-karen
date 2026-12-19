@@ -5,7 +5,11 @@
 //! 1. The query is checked strictly: only `bbox`, `since` and `sel`, each at
 //!    most once. Anything else, including a time parameter, is `400`.
 //! 2. The request's viewer is registered with the [`LiveFeed`], so the
-//!    governor keeps polling while someone watches.
+//!    governor keeps polling while someone watches. When the overview data
+//!    is older than one poll interval, as after idle time, the registration
+//!    has just started an overview poll: the request waits for it, at most
+//!    4 s, so that a returning viewer gets current data instead of the
+//!    snapshot from before the idle time.
 //! 3. The current epoch's [`EpochTable`] is built once and shared by every
 //!    request of that epoch. It holds one pre-rendered row per aircraft and
 //!    its label metadata.
@@ -44,7 +48,9 @@ use std::fmt::Write as _;
 use std::hash::{BuildHasher, Hash, Hasher};
 use std::net::SocketAddr;
 use std::num::NonZeroU32;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use axum::extract::{ConnectInfo, RawQuery, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
@@ -69,6 +75,12 @@ pub const VIEWER_ID_HEADER: &str = "x-viewer-id";
 /// and no poll has failed yet: the cold-start poll is usually under way.
 const COLD_START_RETRY_S: u32 = 2;
 
+/// The longest a request waits for the overview poll that its viewer
+/// started, when the data is older than one overview interval: after idle
+/// time, or before the first snapshot. A global OpenSky poll usually takes 1
+/// to 3 s. After this the request gets the data there is.
+const CURRENT_WAIT: Duration = Duration::from_secs(4);
+
 /// Cached whole-world bodies are reused for this many seconds of the same
 /// epoch. The per-row `stale` flag depends on the time, so a cache older
 /// than this is rendered again.
@@ -92,6 +104,14 @@ pub trait LiveFeed: Send + Sync + 'static {
 
     /// Runs `read` with shared access to the aircraft store.
     fn with_store(&self, read: &mut dyn FnMut(&AircraftStore));
+
+    /// Waits, at most `limit`, for the data to become current, when a poll
+    /// that makes it current is under way. Called after
+    /// [`register`](Self::register). The default returns at once.
+    fn wait_for_current(&self, limit: Duration) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        let _ = limit;
+        Box::pin(std::future::ready(()))
+    }
 }
 
 impl<S: StatesSource> LiveFeed for LiveService<S> {
@@ -105,6 +125,12 @@ impl<S: StatesSource> LiveFeed for LiveService<S> {
 
     fn with_store(&self, read: &mut dyn FnMut(&AircraftStore)) {
         self.read_store(|store| read(store));
+    }
+
+    fn wait_for_current(&self, limit: Duration) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        Box::pin(async move {
+            LiveService::wait_for_current(self, limit).await;
+        })
     }
 }
 
@@ -813,13 +839,18 @@ pub(super) async fn get_live(
     let viewer = endpoint.viewer_id(&headers, client.map(|Extension(ConnectInfo(a))| a));
     let view = query.bbox.unwrap_or_else(whole_world);
 
-    let read = endpoint.read(&state.aircraft, query.since);
-    let selected = read
-        .as_ref()
-        .zip(query.sel)
-        .and_then(|(read, sel)| read.table.get(sel))
-        .map(Row::position);
+    let selected = query.sel.and_then(|sel| {
+        endpoint
+            .read(&state.aircraft, query.since)?
+            .table
+            .get(sel)
+            .map(Row::position)
+    });
     endpoint.feed.register(viewer, view, selected);
+    // A viewer after idle time (or the first one) has just woken the poll
+    // loop: answer with the data that poll brings, not the old snapshot.
+    endpoint.feed.wait_for_current(CURRENT_WAIT).await;
+    let read = endpoint.read(&state.aircraft, query.since);
     let status = endpoint.feed.live_status();
     let Some(read) = read else {
         return Err(no_data_error(&status));

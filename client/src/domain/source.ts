@@ -31,6 +31,12 @@ export interface FeedState {
   attribution: readonly string[];
   /** A short text for the last failure, if status is `error`. */
   message?: string;
+  /**
+   * Live sources: true while up-to-date aircraft are drawn, or the server
+   * reports current data with no aircraft in view. Until then (connecting,
+   * the server waking, a stale snapshot) the app shows a loading overlay.
+   */
+  ready?: boolean;
 }
 
 /** Time constants, in seconds, of the chase view's display smoothing. */

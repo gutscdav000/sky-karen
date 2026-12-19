@@ -108,6 +108,7 @@ export class LiveSource implements FlightSource {
     status: "connecting",
     // The contract requires this credit in every response.
     attribution: ["OpenSky Network"],
+    ready: false,
   };
   /** The status of the last 200 response. */
   private serverStatus: FeedState["status"] = "connecting";
@@ -189,6 +190,7 @@ export class LiveSource implements FlightSource {
         this.setState({
           status: this.serverStatus,
           attribution: this.state.attribution,
+          ready: this.state.ready,
         });
       return;
     }
@@ -221,8 +223,10 @@ export class LiveSource implements FlightSource {
       attribution: body.attribution.length
         ? body.attribution
         : this.state.attribution,
+      ready: this.state.ready,
     };
     this.rebuild();
+    this.updateReady();
   }
 
   /**
@@ -291,7 +295,28 @@ export class LiveSource implements FlightSource {
         dropped = true;
       }
     if (dropped) this.rebuild();
+    this.updateReady();
     return this.states;
+  }
+
+  /**
+   * Sets `ready` in the feed state: an up-to-date aircraft was drawn in the
+   * last frame (visible, not stale), or the server reports current data and
+   * there is no aircraft to draw.
+   */
+  private updateReady(): void {
+    let fresh = false;
+    for (const s of this.states.values())
+      if (s.opacity > 0 && s.phase !== "stale") {
+        fresh = true;
+        break;
+      }
+    const empty =
+      this.store.rows.size === 0 &&
+      (this.state.status === "ok" || this.state.status === "degraded");
+    const ready = fresh || empty;
+    if (ready === this.state.ready) return;
+    this.setState({ ...this.state, ready });
   }
 
   /** Rebuild the flight list from the store; keeps unchanged Flight objects. */

@@ -10,6 +10,7 @@
   import CameraControls from "./features/map-controls/CameraControls.svelte";
   import StylePicker from "./features/map-controls/StylePicker.svelte";
   import PlaybackBar from "./features/playback/PlaybackBar.svelte";
+  import LiveLoading from "./features/live-loading/LiveLoading.svelte";
   import { sourceFor } from "./data.ts";
   const app = new Explorer(sourceFor(location.search));
   // ?probe: a read-only hook for the end-to-end check (tests/e2e/live-e2e.mjs).
@@ -87,6 +88,7 @@
 
 <svelte:window onkeydown={key} />
 <MapViewport {app} {searchPanel} {controls} />
+<LiveLoading {app} />
 <header>
   <strong>
     <svg viewBox="0 0 40 36">

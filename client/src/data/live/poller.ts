@@ -1,5 +1,11 @@
 // Polls GET /api/v1/live: one request at a time, the next one after the
 // server's `next_poll_s`, with exponential backoff while requests fail.
+//
+// While the data is behind (the server says `stale`, or the newest position
+// is older than one poll interval), the next request comes soon instead: 2 s,
+// then doubling up to `next_poll_s`. After idle time the server fetches new
+// data as soon as a viewer asks, so waiting a whole interval would leave the
+// page on old data. A `Retry-After` header is never undercut.
 import type { ApiClient, LiveResult } from "../../api/client.ts";
 import type { LiveResponse } from "../../api/types.ts";
 import type { BBox, Focus } from "../../domain/source.ts";
@@ -11,12 +17,18 @@ export interface PollerTiming {
   backoffMaxS: number;
   /** Wait before the first 200 response tells the interval, seconds. Default 30. */
   initialPollS: number;
+  /**
+   * Wait after a response whose data is behind, seconds. Doubles while the
+   * data stays behind, up to the poll interval. Default 2.
+   */
+  catchUpS: number;
 }
 
 export const DEFAULT_POLLER_TIMING: Readonly<PollerTiming> = Object.freeze({
   backoffBaseS: 2,
   backoffMaxS: 60,
   initialPollS: 30,
+  catchUpS: 2,
 });
 
 /** Seconds to wait after `failures` failed requests in a row (1 or more). */
@@ -55,6 +67,10 @@ export class LivePoller {
   private etag: string | undefined;
   private intervalS: number;
   private failures = 0;
+  /** Responses in a row whose data was behind. */
+  private behind = 0;
+  /** The newest position time (`t`) of the data applied so far. */
+  private newestT: number | undefined;
   /** The focus of the last request; a different focus asks for a full snapshot. */
   private lastKey: string | undefined;
   private handle: unknown;
@@ -109,6 +125,7 @@ export class LivePoller {
       // Another area or selection: a delta against the old one would be wrong.
       this.since = undefined;
       this.etag = undefined;
+      this.newestT = undefined;
       this.lastKey = key;
     }
     const sentS = this.now();
@@ -119,22 +136,35 @@ export class LivePoller {
       ...(this.etag === undefined ? {} : { etag: this.etag }),
     });
     switch (result.kind) {
-      case "data":
+      case "data": {
+        const body = result.body;
         this.failures = 0;
-        this.since = result.body.epoch;
+        this.since = body.epoch;
         this.etag = result.etag ?? undefined;
-        this.intervalS = result.body.next_poll_s;
+        this.intervalS = body.next_poll_s;
+        const newest = maxOf(body.upd.t);
+        this.newestT = body.full
+          ? newest
+          : newest === undefined
+            ? this.newestT
+            : Math.max(this.newestT ?? newest, newest);
+        const behind =
+          body.status === "stale" ||
+          (this.newestT !== undefined &&
+            body.server_time - this.newestT > this.intervalS);
         this.onEvent({
           kind: "data",
-          body: result.body,
+          body,
           sentS,
           receivedS: this.now(),
         });
-        return this.intervalS;
+        return this.nextWaitS(behind, result.retryAfterS);
+      }
       case "not-modified":
         this.failures = 0;
         this.onEvent({ kind: "not-modified" });
-        return this.intervalS;
+        // Same epoch and status: still as far behind as before, or not.
+        return this.nextWaitS(this.behind > 0, result.retryAfterS);
       default: {
         this.failures++;
         if (result.kind === "error" && result.status === 400) {
@@ -142,6 +172,7 @@ export class LivePoller {
           this.since = undefined;
           this.etag = undefined;
         }
+        this.behind = 0;
         const retryInS = Math.max(
           backoffS(this.failures, this.timing),
           result.kind === "error" ? (result.retryAfterS ?? 0) : 0,
@@ -151,4 +182,25 @@ export class LivePoller {
       }
     }
   }
+
+  /** Seconds until the next request after a 200 or 304. */
+  private nextWaitS(behind: boolean, retryAfterS: number | undefined): number {
+    if (!behind) {
+      this.behind = 0;
+      return retryAfterS ?? this.intervalS;
+    }
+    this.behind++;
+    const soonS = Math.min(
+      this.intervalS,
+      this.timing.catchUpS * 2 ** (this.behind - 1),
+    );
+    return Math.max(soonS, retryAfterS ?? 0);
+  }
+}
+
+/** The largest value, or undefined for an empty list. */
+function maxOf(values: readonly number[]): number | undefined {
+  let max: number | undefined;
+  for (const v of values) if (max === undefined || v > max) max = v;
+  return max;
 }

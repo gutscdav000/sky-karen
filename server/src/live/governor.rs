@@ -645,6 +645,15 @@ impl<J: Jitter> Governor<J> {
         self.overview_interval_for(self.tier(now))
     }
 
+    /// Whether the overview lane can send a poll at `now` once one is due: it
+    /// is not paused after a 429, and the tier pays for it or a cold start is
+    /// pending.
+    #[must_use]
+    pub fn overview_can_poll(&self, now: Timestamp) -> bool {
+        self.overview.paused(now).is_none()
+            && (self.cold_start_pending || self.tier(now) != Tier::Exhausted)
+    }
+
     fn tier_for(&self, balance: u32) -> Tier {
         let global_cost = StatesQuery::latest(Area::Global).cost();
         if balance < self.config.reserve.saturating_add(global_cost) {

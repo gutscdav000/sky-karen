@@ -258,6 +258,65 @@ async function checkFlightMode(page) {
   step("back to live: LIVE badge, no path, View flight history again");
 }
 
+/**
+ * B-1: a page opened after the server sat idle gets live aircraft on its
+ * own. Its first /live response holds the data its own request made the
+ * server fetch, not the snapshot from before the idle time; the loading
+ * overlay shows, then closes by itself. No input at all.
+ */
+async function checkReturningViewer(browser, url, errors) {
+  const { page, blocked } = await testPage(browser, url);
+  page.on("pageerror", (error) => errors.push(error.message));
+  // Records whether the overlay was ever in the page, however briefly.
+  await page.addInitScript(() => {
+    new MutationObserver(() => {
+      if (document.getElementById("live-loading"))
+        globalThis.sawLiveLoading = true;
+    }).observe(document, { childList: true, subtree: true });
+  });
+  const bodies = [];
+  page.on("response", async (r) => {
+    if (!r.url().includes("/api/v1/live") || r.status() !== 200) return;
+    const body = await r.json().catch(() => null);
+    if (body) bodies.push(body);
+  });
+  const openedAt = Date.now();
+  await page.goto(`${url}?source=live&delay=${DELAY_S}&probe`);
+  await page.waitForFunction(
+    (n) =>
+      globalThis.skyKarenProbe.flights().filter((f) => (f.opacity ?? 1) > 0)
+        .length >= n,
+    4,
+    { timeout: POLL_S * 1000 },
+  );
+  await page
+    .locator("#live-loading")
+    .waitFor({ state: "detached", timeout: POLL_S * 1000 });
+  const shownS = (Date.now() - openedAt) / 1000;
+  assert.ok(bodies.length, "no 200 /live response");
+  const first = bodies[0];
+  const ageS = first.server_time - Math.max(...first.upd.t);
+  assert.equal(
+    first.status,
+    "ok",
+    `the first response after idle says ${first.status}, data ${ageS.toFixed(0)} s old`,
+  );
+  assert.ok(
+    ageS <= POLL_S,
+    `the first response after idle has data ${ageS.toFixed(0)} s old`,
+  );
+  assert.ok(
+    await page.evaluate(() => globalThis.sawLiveLoading === true),
+    "the loading overlay never showed",
+  );
+  assert.deepEqual(blocked, [], "requests that left the preview server");
+  await page.close();
+  step(
+    `after idle: first /live data ${ageS.toFixed(1)} s old, status ok; ` +
+      `aircraft drawn and overlay closed ${shownS.toFixed(1)} s after open`,
+  );
+}
+
 const stub = await startOpenSkyStub();
 const adsb = await startAdsbLolStub();
 const statesAt = () =>
@@ -410,6 +469,10 @@ try {
     `${polls} polls; the last ${((lastPoll - closedAt) / 1000).toFixed(1)} s ` +
       `after the page closed (idle timeout ${IDLE_S} s)`,
   );
+
+  await checkReturningViewer(browser, url, errors);
+  assert.deepEqual(errors, []);
+
   const other = [...stub.requests, ...adsb.requests].filter(
     (r) => r.kind === "other",
   );

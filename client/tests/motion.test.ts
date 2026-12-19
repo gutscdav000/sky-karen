@@ -333,6 +333,37 @@ describe("dead reckoning and stale state", () => {
     expect(model.frame(10.25)[0].opacity).toBeCloseTo(0.5, 5);
     expect(model.frame(11)[0].opacity).toBe(1);
   });
+
+  test("a new aircraft shows at once even when the draw delay exceeds backExtrapolateMaxS", () => {
+    // The Low budget tier: next_poll_s 120, so D = 125 s. A sample as new as
+    // the server's poll lies about D ahead of the drawn time.
+    const model = new MotionModel({ nextPollS: 120, backExtrapolateMaxS: 60 });
+    expect(model.delayS).toBe(125);
+    const now = 1000;
+    model.ingest(
+      "a",
+      { t: now - 3, lat: 1, lon: 1, alt: 1000, gs: 100, trk: 0, vr: 0 },
+      now,
+    );
+    model.frame(now); // first drawn frame: the fade-in starts
+    const [drawn] = model.frame(now + 1);
+    expect(drawn?.opacity).toBe(1);
+    expect(drawn?.phase).toBe("predicted");
+    // Back-extrapolated along the track: south of the first sample.
+    expect(drawn!.lat).toBeLessThan(1);
+  });
+
+  test("back extrapolation keeps its limit when the draw delay is shorter", () => {
+    const model = new MotionModel({ nextPollS: 30, backExtrapolateMaxS: 60 });
+    const now = 1000;
+    // 61 s ahead of the drawn time (now - 35): not drawn yet.
+    model.ingest(
+      "a",
+      { t: now - 35 + 61, lat: 1, lon: 1, alt: 1000, gs: 100, trk: 0, vr: 0 },
+      now,
+    );
+    expect(model.frame(now)).toHaveLength(0);
+  });
 });
 
 describe("error correction", () => {

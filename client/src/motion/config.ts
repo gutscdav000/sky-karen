@@ -11,7 +11,11 @@ export interface MotionConfig {
   delayS: number | null;
   /** Longest dead reckoning past the last sample; the aircraft is `predicted` meanwhile. Default 60. */
   drMaxS: number;
-  /** Longest extrapolation backwards before the first sample, so new aircraft show at once. Default 60. */
+  /**
+   * Longest extrapolation backwards before the first sample, so new aircraft show at once.
+   * Default 60. The model never uses less than the draw delay D, so that an aircraft from the
+   * newest snapshot shows at once in the slow budget tiers too (D 65 or 125 s).
+   */
   backExtrapolateMaxS: number;
   /** Age (draw time minus last sample) at which a `stale` aircraft starts to fade. Default 60. */
   staleFadeStartS: number;

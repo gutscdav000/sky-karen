@@ -272,7 +272,8 @@ export class MotionModel {
     const last = ks[ks.length - 1];
     if (tau < first.t) {
       const back = first.t - tau;
-      if (back > c.backExtrapolateMaxS) return null;
+      // At least D back: a sample as new as the server's poll is about D ahead of tau.
+      if (back > Math.max(c.backExtrapolateMaxS, this.delayS)) return null;
       const g = greatCircle(first.p, first.v ?? secant(ks, 0) ?? ZERO, -back);
       return {
         pos: g.pos,
