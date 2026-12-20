@@ -21,6 +21,7 @@ before adding one.
   - `src/opensky/`: the OpenSky API client. Its JSON shapes stay private.
   - `src/adsblol/`: the ADSB.lol client, for flight history only. Its JSON
     shapes stay private.
+  - `src/telemetry/`: OpenTelemetry tracing, off by default.
   - `src/main.rs`, `config.rs`, `setup.rs`: the binary only, not the library.
   - `tests/`: integration tests; fixtures in `tests/fixtures/`.
 - `client/`: the frontend, a Vite + TypeScript app (three.js, d3-geo). Run
@@ -31,6 +32,7 @@ before adding one.
   tooling stay inside `client/`; see `client/README.md`.
   - `src/`: the app; `tests/`: unit tests (`*.test.ts`) and Playwright
     browser checks (`*.mjs`); `public/`: images served as-is.
+- `docs/opentelemetry.md`: how tracing works, server and browser.
 - Root: `README.md` (overview, formulas; figures in `assets/readme/`),
   `justfile` (runs `server/justfile` recipes; the client has npm scripts
   instead), `flake.nix` and `.envrc` (Nix dev shell), `.githooks/`
@@ -41,6 +43,8 @@ before adding one.
 - Review the docs against the change: `README.md` and its figures,
   `client/README.md`, and this file. Update anything the change made wrong
   in the same pull request. README formulas must match the code.
+- Add spans only in a `Traced<Name>` adapter that wraps a port's real
+  adapter, never inline in logic; see `docs/opentelemetry.md`.
 - Look for dead code, and for refactors that make the touched code simpler
   or more reliable. Do small ones in the pull request; list larger ones in
   its description.

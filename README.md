@@ -15,6 +15,8 @@ just server serve                    # real data: OpenSky credentials in server/
 
 `/live` sends only what changed since your last `epoch`, or `304`.
 
+Tracing is off by default; `OTEL_TRACES_EXPORTER=otlp` exports spans to Grafana Tempo. See [docs/opentelemetry.md](docs/opentelemetry.md).
+
 Reports implying an impossible speed are dropped. Distance is the haversine, $R = 6\,371\,008.8$ m. It gives the shortest path between two points over the Earth's surface, the great-circle distance, and stays accurate even for points a few metres apart:
 
 ```math

@@ -7,10 +7,15 @@ publish = false
 description = "Real-time and historical flight tracking"
 
 [dependencies]
-axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio", "query", "tracing"] }
+async-trait = "0.1"
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "matched-path", "tokio", "query", "tracing"] }
 csv = "1"
 flate2 = "1.1.11"
 jiff = "1.1.1"
+opentelemetry = { version = "0.33.1", default-features = false, features = ["trace"] }
+opentelemetry-http = { version = "0.33.1", default-features = false }
+opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["http-proto", "trace"] }
+opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["trace"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "form", "query", "gzip"] }
 secrecy = { version = "0.10.3", features = ["serde"] }
 serde = { version = "1.0.230", features = ["derive"] }
@@ -19,12 +24,14 @@ thiserror = "2.0.21"
 tokio = { version = "1.54.2", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tower-http = { version = "0.7.1", features = ["compression-gzip", "trace"] }
 tracing = "0.1.45"
+tracing-opentelemetry = { version = "0.34.0", default-features = false }
 tracing-subscriber = { version = "0.3.24", features = ["env-filter", "json"] }
 url = "2.5.9"
 
 [dev-dependencies]
 http-body-util = "0.1.5"
 jsonschema = { version = "0.66.1", default-features = false }
+opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["testing"] }
 proptest = "1.12.0"
 serde_norway = "0.9.42"
 tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "sync", "time", "test-util"] }

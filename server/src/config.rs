@@ -28,6 +28,10 @@
 //! | `ENRICHMENT_DATA_DIR` | no | Folder of static enrichment data from `just enrichment-data` (default `data`, relative to the working directory, so `server/data` under `just serve`) |
 //! | `LOG_FORMAT` | no | `text` (default) or `json` |
 //! | `RUST_LOG` | no | Log filter directives (default `warn`) |
+//! | `OTEL_TRACES_EXPORTER` | no | `otlp` turns tracing on; `none` (default) leaves it off |
+//! | `OTEL_EXPORTER_OTLP_ENDPOINT` | with `otlp` | OTLP/HTTP base URL; spans go to `<endpoint>/v1/traces` |
+//! | `OTEL_EXPORTER_OTLP_HEADERS` | no | Secret export headers, `name=value,...` with percent-encoded values |
+//! | `OTEL_TRACES_SAMPLER_ARG` | no | Share of server-started traces kept, 0 to 1 (default 1); browser traces keep the browser's decision |
 
 use std::env::VarError;
 use std::fmt;
@@ -41,12 +45,14 @@ use tracing_subscriber::EnvFilter;
 use url::Url;
 
 use jiff::SignedDuration;
+use secrecy::SecretString;
 use sky_karen::adsblol::{self, ApiKey};
 use sky_karen::api::{RoutesetCacheSettings, TraceCacheSettings};
 use sky_karen::live::LiveConfig;
 use sky_karen::live::governor::{GovernorConfig, MIN_INTERVAL};
 use sky_karen::net::BaseUrl;
 use sky_karen::opensky::Credentials;
+use sky_karen::telemetry::ExportSettings;
 
 const DEFAULT_LOG_FILTER: &str = "warn";
 const DEFAULT_HTTP_BIND_ADDR: &str = "127.0.0.1:8080";
@@ -72,6 +78,8 @@ pub(crate) struct Config {
     pub enrichment_data_dir: PathBuf,
     /// How to log.
     pub logging: LoggingConfig,
+    /// Where to export spans; `None` while tracing is off.
+    pub tracing: Option<ExportSettings>,
 }
 
 /// Settings for the OpenSky client.
@@ -195,6 +203,7 @@ impl Config {
         let format = reader
             .optional_parsed("LOG_FORMAT", parse_log_format)
             .unwrap_or(LogFormat::Text);
+        let tracing = read_tracing(&mut reader);
         let filter = reader.optional("RUST_LOG");
         let filter = match filter {
             Some(value) => reader.parsed("RUST_LOG", &value, parse_filter),
@@ -216,10 +225,98 @@ impl Config {
                 http_bind_addr,
                 enrichment_data_dir,
                 logging: LoggingConfig { format, filter },
+                tracing,
             }),
             (.., problems) => Err(ConfigError { problems }),
         }
     }
+}
+
+/// The export settings when `OTEL_TRACES_EXPORTER` is `otlp`; `None` when it
+/// is unset or `none`.
+fn read_tracing<F: Fn(&str) -> Result<String, VarError>>(
+    reader: &mut Reader<F>,
+) -> Option<ExportSettings> {
+    let on = reader
+        .optional_parsed("OTEL_TRACES_EXPORTER", parse_exporter)
+        .unwrap_or(false);
+    // Read even when off, so a malformed value is reported either way.
+    let headers = reader
+        .optional_parsed("OTEL_EXPORTER_OTLP_HEADERS", parse_otlp_headers)
+        .unwrap_or_default();
+    let sample_ratio = reader
+        .optional_parsed("OTEL_TRACES_SAMPLER_ARG", parse_ratio)
+        .unwrap_or(1.0);
+    let endpoint = if on {
+        reader.required("OTEL_EXPORTER_OTLP_ENDPOINT")
+    } else {
+        reader.optional("OTEL_EXPORTER_OTLP_ENDPOINT")
+    };
+    let endpoint =
+        endpoint.and_then(|v| reader.parsed("OTEL_EXPORTER_OTLP_ENDPOINT", &v, parse_url));
+    let endpoint = endpoint.filter(|_| on)?;
+    Some(ExportSettings {
+        endpoint,
+        headers,
+        sample_ratio,
+    })
+}
+
+fn parse_exporter(value: &str) -> Result<bool, String> {
+    match value {
+        "otlp" => Ok(true),
+        "none" => Ok(false),
+        _ => Err(format!("expected \"otlp\" or \"none\", got {value:?}")),
+    }
+}
+
+/// `name=value` pairs separated by commas, values percent-encoded, as the
+/// OpenTelemetry specification defines `OTEL_EXPORTER_OTLP_HEADERS`. The
+/// error never repeats a value: values are secret.
+fn parse_otlp_headers(value: &str) -> Result<Vec<(String, SecretString)>, String> {
+    value
+        .split(',')
+        .filter(|pair| !pair.trim().is_empty())
+        .enumerate()
+        .map(|(index, pair)| {
+            let (name, value) = pair
+                .split_once('=')
+                .ok_or_else(|| format!("entry {} is not name=value", index + 1))?;
+            let bad = || format!("entry {} is not valid percent-encoded UTF-8", index + 1);
+            let name = percent_decode(name.trim()).ok_or_else(bad)?;
+            if name.is_empty() {
+                return Err(format!("entry {} has an empty name", index + 1));
+            }
+            let value = percent_decode(value.trim()).ok_or_else(bad)?;
+            Ok((name, SecretString::from(value)))
+        })
+        .collect()
+}
+
+/// Decodes `%XX` escapes and nothing else: a `+` stays a `+`, as base64
+/// tokens need. `None` for a broken escape or bytes that are not UTF-8.
+fn percent_decode(text: &str) -> Option<String> {
+    let mut bytes = Vec::with_capacity(text.len());
+    let mut rest = text.as_bytes();
+    while let Some((&byte, tail)) = rest.split_first() {
+        if byte == b'%' {
+            let hex = std::str::from_utf8(tail.get(..2)?).ok()?;
+            bytes.push(u8::from_str_radix(hex, 16).ok()?);
+            rest = &tail[2..];
+        } else {
+            bytes.push(byte);
+            rest = tail;
+        }
+    }
+    String::from_utf8(bytes).ok()
+}
+
+fn parse_ratio(value: &str) -> Result<f64, String> {
+    value
+        .parse::<f64>()
+        .ok()
+        .filter(|ratio| (0.0..=1.0).contains(ratio))
+        .ok_or_else(|| format!("expected a number from 0 to 1, got {value:?}"))
 }
 
 /// The live settings: defaults, with each variable that is set applied.
@@ -415,6 +512,8 @@ impl<F: Fn(&str) -> Result<String, VarError>> Reader<F> {
 mod tests {
     use std::collections::HashMap;
     use std::ffi::OsString;
+
+    use secrecy::ExposeSecret;
 
     use super::*;
 
@@ -688,5 +787,73 @@ mod tests {
 
         assert_eq!(variables(&error), ["ADSB_LOL_API_BASE_URL"]);
         assert!(error.problems[0].reason.contains("http or https"));
+    }
+
+    #[test]
+    fn tracing_is_off_by_default_even_with_an_endpoint() {
+        let mut vars = required();
+        vars.push(("OTEL_EXPORTER_OTLP_ENDPOINT", "https://otlp.example/otlp"));
+        assert!(load(&vars).unwrap().tracing.is_none());
+        vars.push(("OTEL_TRACES_EXPORTER", "none"));
+        assert!(load(&vars).unwrap().tracing.is_none());
+    }
+
+    #[test]
+    fn otlp_tracing_needs_an_endpoint() {
+        let mut vars = required();
+        vars.push(("OTEL_TRACES_EXPORTER", "otlp"));
+        let error = load(&vars).unwrap_err();
+        assert_eq!(variables(&error), ["OTEL_EXPORTER_OTLP_ENDPOINT"]);
+    }
+
+    #[test]
+    fn reads_the_tracing_variables() {
+        let mut vars = required();
+        vars.extend([
+            ("OTEL_TRACES_EXPORTER", "otlp"),
+            ("OTEL_EXPORTER_OTLP_ENDPOINT", "https://otlp.example/otlp/"),
+            (
+                "OTEL_EXPORTER_OTLP_HEADERS",
+                "Authorization=Basic%20MTIzOmdsY18r/w==, X-Scope=a%2Cb",
+            ),
+            ("OTEL_TRACES_SAMPLER_ARG", "0.25"),
+        ]);
+        let tracing = load(&vars).unwrap().tracing.unwrap();
+        assert_eq!(tracing.traces_url(), "https://otlp.example/otlp/v1/traces");
+        assert_eq!(tracing.sample_ratio, 0.25);
+        let headers: Vec<(&str, &str)> = tracing
+            .headers
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.expose_secret()))
+            .collect();
+        // `+` stays `+`: base64 tokens contain it.
+        assert_eq!(
+            headers,
+            [
+                ("Authorization", "Basic MTIzOmdsY18r/w=="),
+                ("X-Scope", "a,b")
+            ]
+        );
+        assert!(!format!("{tracing:?}").contains("MTIz"));
+    }
+
+    #[test]
+    fn bad_tracing_values_are_reported_without_the_secret() {
+        let mut vars = required();
+        vars.extend([
+            ("OTEL_TRACES_EXPORTER", "jaeger"),
+            ("OTEL_EXPORTER_OTLP_HEADERS", "Authorization=Basic%2"),
+            ("OTEL_TRACES_SAMPLER_ARG", "2"),
+        ]);
+        let error = load(&vars).unwrap_err();
+        assert_eq!(
+            variables(&error),
+            [
+                "OTEL_TRACES_EXPORTER",
+                "OTEL_EXPORTER_OTLP_HEADERS",
+                "OTEL_TRACES_SAMPLER_ARG"
+            ]
+        );
+        assert!(!error.to_string().contains("Basic"));
     }
 }

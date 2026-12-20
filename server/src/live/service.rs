@@ -6,9 +6,9 @@
 //! - the **demand registry**: one [`Viewer`] per client id, dropped after the
 //!   governor's idle timeout;
 //! - the **governor**, which decides what to poll and when;
-//! - the **store**, which the HTTP layer reads;
-//! - the **trails**: the samples each ingest accepted, thinned and kept for
-//!   about 90 minutes, which the trace endpoint reads through
+//! - the **live data** ([`LiveData`]): the store, which the HTTP layer
+//!   reads, and the trails: the samples each ingest accepted, thinned and
+//!   kept for about 90 minutes, which the trace endpoint reads through
 //!   [`LiveService::trail`].
 //!
 //! [`LiveService::run`] is the polling loop. It sleeps until the governor's
@@ -19,46 +19,37 @@
 //! # Locking
 //!
 //! The governor and the registry sit behind one [`std::sync::Mutex`]; the
-//! store sits behind a [`std::sync::RwLock`]. No lock is held across an
-//! `await`, and every critical section is short: a decision, a registry
+//! live data has its own locks (see [`LockedData`]). No lock is held across
+//! an `await`, and every critical section is short: a decision, a registry
 //! update, or one ingest. A blocking lock is cheaper than an actor here, and it
 //! lets the HTTP layer read the store and the status without a round trip
-//! through a channel. The read-write lock lets many readers build responses
-//! from the store at the same time; only an ingest takes it for writing.
-//!
-//! The trails sit behind their own [`std::sync::RwLock`], so a trace request
-//! never waits for the store and an ingest holds the store's write lock no
-//! longer than before plus copying the ingest's accepted samples. After an
-//! ingest the service releases the store lock, then takes the trails' write
-//! lock to record those samples. The two locks are never held together.
+//! through a channel.
 
 use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use jiff::{SignedDuration, Timestamp};
 use tokio::sync::{Notify, watch};
 use tokio::task::{self, JoinHandle, JoinSet};
 
+use super::data::{LiveData, LockedData};
 use super::governor::{
-    Governor, GovernorConfig, InvalidConfig, Lane, Outcome, Poll, PollKind, SeededJitter, Status,
-    Tier, Viewer,
+    Governor, GovernorConfig, InvalidConfig, Lane, Outcome, Poll, SeededJitter, Status, Tier,
+    Viewer,
 };
-use super::store::{AircraftStore, Changes, Sample, StoreConfig};
-use super::trail::{TrailConfig, TrailPoint, Trails};
+use super::store::{AircraftStore, Changes, StoreConfig};
+use super::trail::{TrailConfig, TrailPoint};
 use crate::domain::{BoundingBox, Icao24, Position, Snapshot};
-use crate::opensky::{self, Bucket, StatesQuery};
+use crate::opensky::{self, Bucket};
 
 /// Where the service gets aircraft states. [`opensky::Client`] is the real
 /// source; tests use a fake.
 pub trait StatesSource: Send + Sync + 'static {
-    /// Sends one `/states/all` query.
-    fn states(
-        &self,
-        query: &StatesQuery,
-    ) -> impl Future<Output = Result<Snapshot, opensky::Error>> + Send;
+    /// Sends the `/states/all` query of `poll`, which the governor decided.
+    fn states(&self, poll: &Poll) -> impl Future<Output = Result<Snapshot, opensky::Error>> + Send;
 
     /// The states bucket's remaining credits, as of the last response that
     /// reported them.
@@ -66,11 +57,8 @@ pub trait StatesSource: Send + Sync + 'static {
 }
 
 impl StatesSource for opensky::Client {
-    fn states(
-        &self,
-        query: &StatesQuery,
-    ) -> impl Future<Output = Result<Snapshot, opensky::Error>> + Send {
-        opensky::Client::states(self, query)
+    fn states(&self, poll: &Poll) -> impl Future<Output = Result<Snapshot, opensky::Error>> + Send {
+        opensky::Client::states(self, &poll.query)
     }
 
     fn remaining_credits(&self) -> Option<u32> {
@@ -196,8 +184,7 @@ pub struct LiveService<S = opensky::Client> {
     source: Arc<S>,
     clock: Box<dyn Clock>,
     control: Mutex<Control>,
-    store: RwLock<AircraftStore>,
-    trails: RwLock<Trails>,
+    data: Box<dyn LiveData>,
     wake: Notify,
     /// Counts finished overview polls, so a request can wait for the next.
     overview_done: watch::Sender<u64>,
@@ -233,11 +220,18 @@ impl<S: StatesSource> LiveService<S> {
                 last_fetch: LastFetch::default(),
                 last_overview_success: None,
             }),
-            store: RwLock::new(AircraftStore::new(config.store)),
-            trails: RwLock::new(Trails::new(config.trail)),
+            data: Box::new(LockedData::new(config.store, config.trail)),
             wake: Notify::new(),
             overview_done: watch::Sender::new(0),
         })
+    }
+
+    /// Wraps the live data in another [`LiveData`] adapter, for example one
+    /// that traces each ingest. Call it before the service runs.
+    #[must_use]
+    pub fn map_data<D: LiveData>(mut self, wrap: impl FnOnce(Box<dyn LiveData>) -> D) -> Self {
+        self.data = Box::new(wrap(self.data));
+        self
     }
 
     /// The current time on the service's clock.
@@ -316,8 +310,20 @@ impl<S: StatesSource> LiveService<S> {
     }
 
     /// Runs `read` with shared access to the store.
+    ///
+    /// # Panics
+    ///
+    /// If the [`LiveData`] adapter breaks its contract and does not call
+    /// `read`.
     pub fn read_store<R>(&self, read: impl FnOnce(&AircraftStore) -> R) -> R {
-        read(&self.store.read().unwrap_or_else(PoisonError::into_inner))
+        let mut read = Some(read);
+        let mut result = None;
+        self.data.read(&mut |store| {
+            if let Some(read) = read.take() {
+                result = Some(read(store));
+            }
+        });
+        result.expect("LiveData::read calls its reader once")
     }
 
     /// The store's epoch: the number of ingested snapshots.
@@ -339,10 +345,7 @@ impl<S: StatesSource> LiveService<S> {
     /// while no viewer keeps polling going or right after a restart.
     #[must_use]
     pub fn trail(&self, icao24: Icao24, after: Timestamp) -> Vec<TrailPoint> {
-        self.trails
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .after(icao24, after)
+        self.data.trail(icao24, after)
     }
 
     /// The current status, for `/status` and the `status` field of `/live`.
@@ -410,8 +413,7 @@ impl<S: StatesSource> LiveService<S> {
                     continue;
                 }
                 let source = Arc::clone(&self.source);
-                let query = poll.query;
-                let handle = flights.spawn(async move { source.states(&query).await });
+                let handle = flights.spawn(async move { source.states(&poll).await });
                 in_flight.insert(handle.id(), (poll, now));
             }
             let sleep = async {
@@ -455,29 +457,7 @@ impl<S: StatesSource> LiveService<S> {
 
         if let Ok(snapshot) = result {
             let started = Instant::now();
-            let (report, accepted) = {
-                let mut store = self.store.write().unwrap_or_else(PoisonError::into_inner);
-                let report = store.ingest(snapshot);
-                // This ingest's change set: the newest sample of every
-                // aircraft it added or changed. The trails skip samples they
-                // already have (an aircraft that only turned stale). With
-                // `StoreConfig::change_history` 0 there is no change set and
-                // the trails stay empty.
-                let accepted: Vec<(Icao24, Sample)> = store
-                    .changes_since(report.epoch - 1)
-                    .map_or_else(Vec::new, |changes| {
-                        changes
-                            .upserted
-                            .into_iter()
-                            .map(|(icao24, update)| (icao24, update.sample))
-                            .collect()
-                    });
-                (report, accepted)
-            };
-            self.trails
-                .write()
-                .unwrap_or_else(PoisonError::into_inner)
-                .record(accepted.iter().map(|(icao24, s)| (*icao24, s)), self.now());
+            let report = self.data.ingest(&poll, snapshot, self.now());
             tracing::debug!(
                 epoch = report.epoch,
                 rows = snapshot.states.len(),
@@ -527,8 +507,8 @@ fn log_poll(
     credits_remaining: Option<u32>,
     elapsed_ms: u64,
 ) {
-    let lane = lane_name(poll.lane);
-    let kind = kind_name(poll.kind);
+    let lane = poll.lane.as_str();
+    let kind = poll.kind.as_str();
     let cost = poll.cost();
     match (outcome, result) {
         (_, Ok(snapshot)) => tracing::info!(
@@ -561,21 +541,6 @@ fn log_poll(
             outcome = "failed",
             "OpenSky states poll",
         ),
-    }
-}
-
-const fn lane_name(lane: Lane) -> &'static str {
-    match lane {
-        Lane::Overview => "overview",
-        Lane::Focus => "focus",
-    }
-}
-
-const fn kind_name(kind: PollKind) -> &'static str {
-    match kind {
-        PollKind::Scheduled => "scheduled",
-        PollKind::ColdStart => "cold_start",
-        PollKind::Probe => "probe",
     }
 }
 

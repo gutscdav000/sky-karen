@@ -35,7 +35,9 @@
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry as MapEntry;
+use std::future::Future;
 use std::num::{NonZeroU32, NonZeroUsize};
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -116,9 +118,45 @@ impl<S: StatesSource> LiveTrail for LiveService<S> {
     }
 }
 
+/// Where the trace endpoint gets a flight history. [`adsblol::Client`] is
+/// the real source; another adapter can wrap it, for example to trace each
+/// request.
+pub trait TraceSource: Send + Sync + 'static {
+    /// The trace of `icao24` over `span`; `None` if the provider has none.
+    fn trace(
+        &self,
+        icao24: Icao24,
+        span: TraceSpan,
+    ) -> Pin<Box<dyn Future<Output = Result<Option<Trace>, adsblol::Error>> + Send + '_>>;
+
+    /// Requests allowed per daily quota window.
+    fn daily_request_limit(&self) -> u32;
+
+    /// Requests left in the current quota window.
+    fn remaining_requests(&self) -> u32;
+}
+
+impl TraceSource for adsblol::Client {
+    fn trace(
+        &self,
+        icao24: Icao24,
+        span: TraceSpan,
+    ) -> Pin<Box<dyn Future<Output = Result<Option<Trace>, adsblol::Error>> + Send + '_>> {
+        Box::pin(adsblol::Client::trace(self, icao24, span))
+    }
+
+    fn daily_request_limit(&self) -> u32 {
+        adsblol::Client::daily_request_limit(self)
+    }
+
+    fn remaining_requests(&self) -> u32 {
+        adsblol::Client::remaining_requests(self)
+    }
+}
+
 /// Fetches traces from ADSB.lol through the cache.
 pub(super) struct TraceLookup {
-    client: adsblol::Client,
+    client: Box<dyn TraceSource>,
     cache: Mutex<TraceCache>,
     /// One cell per aircraft being fetched; every request for it waits on
     /// the same cell.
@@ -161,9 +199,9 @@ enum Outcome {
 }
 
 impl TraceLookup {
-    pub(super) fn new(client: adsblol::Client, settings: TraceCacheSettings) -> Self {
+    pub(super) fn new(client: impl TraceSource, settings: TraceCacheSettings) -> Self {
         Self {
-            client,
+            client: Box::new(client),
             cache: Mutex::new(TraceCache::new(settings)),
             in_flight: Mutex::default(),
         }

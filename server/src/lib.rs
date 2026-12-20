@@ -8,6 +8,7 @@
 //!   the in-memory live state built from snapshots.
 //! - [`net`] holds network types the clients share.
 //! - [`api`] is the HTTP API that the client calls.
+//! - [`telemetry`] adds distributed tracing, when the binary turns it on.
 //!
 //! Configuration and wiring live in the binary (`main.rs`), not here.
 
@@ -18,3 +19,4 @@ pub mod enrichment;
 pub mod live;
 pub mod net;
 pub mod opensky;
+pub mod telemetry;

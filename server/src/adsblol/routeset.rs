@@ -37,7 +37,6 @@ impl Client {
     /// [`Error::Configuration`] for more than 100 planes, which ADSB.lol
     /// refuses; [`Error::RateLimited`] after a 429 and until its
     /// `Retry-After` has passed; plus the errors described on [`Error`].
-    #[tracing::instrument(skip_all, fields(planes = planes.len()))]
     pub async fn routeset(&self, planes: &[RouteQuery]) -> Result<Vec<FlightRoute>, Error> {
         if planes.is_empty() {
             return Ok(Vec::new());

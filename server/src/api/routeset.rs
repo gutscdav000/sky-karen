@@ -8,7 +8,9 @@
 //! would be thousands of requests a minute.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::num::NonZeroUsize;
+use std::pin::Pin;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -35,16 +37,36 @@ impl Default for RoutesetCacheSettings {
     }
 }
 
+/// Where `/aircraft` gets a flight's route. [`adsblol::Client`] is the real
+/// source; another adapter can wrap it, for example to trace each request.
+pub trait RouteSource: Send + Sync + 'static {
+    /// The routes of `planes`, each checked against its position by the
+    /// provider. Planes without a known route are left out.
+    fn routeset<'a>(
+        &'a self,
+        planes: &'a [RouteQuery],
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<FlightRoute>, adsblol::Error>> + Send + 'a>>;
+}
+
+impl RouteSource for adsblol::Client {
+    fn routeset<'a>(
+        &'a self,
+        planes: &'a [RouteQuery],
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<FlightRoute>, adsblol::Error>> + Send + 'a>> {
+        Box::pin(adsblol::Client::routeset(self, planes))
+    }
+}
+
 /// Asks ADSB.lol for routes, through a cache.
 pub(super) struct RoutesetLookup {
-    client: adsblol::Client,
+    client: Box<dyn RouteSource>,
     cache: Mutex<RouteCache>,
 }
 
 impl RoutesetLookup {
-    pub(super) fn new(client: adsblol::Client, settings: RoutesetCacheSettings) -> Self {
+    pub(super) fn new(client: impl RouteSource, settings: RoutesetCacheSettings) -> Self {
         Self {
-            client,
+            client: Box::new(client),
             cache: Mutex::new(RouteCache::new(settings)),
         }
     }

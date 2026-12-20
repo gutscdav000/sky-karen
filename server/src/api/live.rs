@@ -92,6 +92,16 @@ const MAX_CACHED_DELTAS: usize = 32;
 /// The `meta` value sent when an aircraft's metadata changed to unknown.
 const NULL_META: &str = r#"{"type":null,"from":null,"to":null}"#;
 
+/// What a `/live` response with a body was, attached to the response as an
+/// extension so a request span can record it. A `304` has none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LiveResponse {
+    /// `true` for a full snapshot, `false` for a delta.
+    pub full: bool,
+    /// The body's size before compression.
+    pub body_bytes: usize,
+}
+
 /// What `/live` needs from the live service. [`LiveService`] implements it;
 /// tests use a store they fill themselves.
 pub trait LiveFeed: Send + Sync + 'static {
@@ -870,7 +880,12 @@ pub(super) async fn get_live(
     write_head(&mut body, table.epoch, read.delta.is_none(), now, &status);
     body.push_str(&tail);
 
+    let facts = LiveResponse {
+        full: read.delta.is_none(),
+        body_bytes: body.len(),
+    };
     let mut response = Response::new(Body::from(body));
+    response.extensions_mut().insert(facts);
     insert(&mut response, header::CONTENT_TYPE, "application/json");
     insert(&mut response, header::CACHE_CONTROL, "no-cache");
     insert(&mut response, header::ETAG, &tag);
@@ -1035,8 +1050,9 @@ mod tests {
 
         use super::super::*;
         use crate::domain::{AircraftState, Latitude, Longitude, Snapshot};
+        use crate::live::governor::Poll;
         use crate::live::{Budget, Intervals, LastFetch as ServiceLastFetch, LiveConfig};
-        use crate::opensky::{self, Bucket, StatesQuery};
+        use crate::opensky::{self, Bucket};
 
         /// Answers every poll with one fresh aircraft, `3c6444` flying `DLH4AB`.
         struct OneAircraft;
@@ -1044,7 +1060,7 @@ mod tests {
         impl StatesSource for OneAircraft {
             fn states(
                 &self,
-                _query: &StatesQuery,
+                _poll: &Poll,
             ) -> impl Future<Output = Result<Snapshot, opensky::Error>> + Send {
                 let now = Timestamp::now();
                 async move {

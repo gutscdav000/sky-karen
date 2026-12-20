@@ -48,6 +48,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let polling = app.live.spawn();
     let served = api::serve(listener, app.router, api::shutdown_signal()).await;
     polling.abort();
+    if let Some(telemetry) = app.telemetry {
+        // Sends the spans still queued; blocking, so off the async workers.
+        tokio::task::spawn_blocking(move || telemetry.shutdown()).await?;
+    }
     served?;
     tracing::info!("HTTP server stopped");
     Ok(())

@@ -107,7 +107,6 @@ impl Client {
     /// # Errors
     /// [`Error::TimeOutOfRange`] for a moment outside the last hour (checked
     /// before sending), plus the errors described on [`Error`].
-    #[tracing::instrument(skip(self, query), fields(cost = query.cost()))]
     pub async fn states(&self, query: &StatesQuery) -> Result<Snapshot, Error> {
         query.check_window(Timestamp::now())?;
         let reply = self
