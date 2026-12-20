@@ -116,3 +116,7 @@ d_R=\text{clamp}\Big(\frac{2\pi f}{8192},\ 0.42,\ 0.95\Big),\qquad z=\log_2\frac
 Globe textures are equirectangular: $u = (\lambda + 180°)/360°$, $v = (90° - \varphi)/180°$.
 
 Controls and live behaviour: [client/README.md](client/README.md).
+
+## Deploy
+
+Production runs on one small DigitalOcean droplet. The `Release bundle` workflow builds the server, the client (live by default; `?source=sim` for the simulator) and the enrichment data into one tarball. From `aipathway-infra`, `just sky-karen-deploy` installs the newest bundle from `main` with the secrets in `server/.env.prd.enc`. `just sky-karen-deploy <run-id>` installs another run, and `just sky-karen-rollback` returns to the previous release. Health: `GET /api/v1/status`.

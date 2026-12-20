@@ -38,7 +38,8 @@ The `source` URL parameter selects the flight source:
 
 | Parameter           | Source                                                                                                                                                    |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| none                | The simulator (default).                                                                                                                                  |
+| none                | The build's `VITE_DEFAULT_SOURCE`, else the simulator. The release build sets `live`.                                                                     |
+| `?source=sim`       | The simulator, whatever the build's default.                                                                                                              |
 | `?source=live`      | The server's `/api/v1` on the same origin. In dev, Vite proxies `/api` to `http://127.0.0.1:8080`.                                                        |
 | `?source=mock-live` | The contract fixtures in `../contracts/fixtures/v1`, replayed in a loop with advancing time. No server. `&mockPoll=10` sets its poll interval in seconds. |
 | `?source=stub-live` | Three fixed, fictional aircraft (dev only).                                                                                                               |
