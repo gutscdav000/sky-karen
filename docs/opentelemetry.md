@@ -244,7 +244,7 @@ instead of `frame.window`: the same attributes, plus `bench.run_id`,
 `bench.fleet`, `bench.phase` (globe, region, map, chase), `bench.seed`,
 `map.status` and `app.label`. The on-screen results are these attributes.
 
-The frame loop draws on every animation frame while the p95 cost of the last
+The frame loop draws at up to 60 fps while the p95 cost of the last
 60 frames stays under 10 ms (60 % of 16.7 ms), caps itself to 30 fps above it,
 and draws at full rate again below 6.7 ms (`rendering/frame-pacer.ts`; it
 times its own frames, with tracing on or off). `?fps=30` forces the cap and

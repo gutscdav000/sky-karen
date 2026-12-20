@@ -31,11 +31,13 @@ test("the URL picks the mode", () => {
   assert.equal(rateMode("?fps=45"), "auto");
 });
 
-test("frames inside the budget draw on every animation frame", () => {
+test("frames inside the budget draw at up to 60 fps", () => {
   const { p, frames } = pacer();
   frames(3 * WINDOW_FRAMES, CAP_ABOVE_MS / 2);
   assert.equal(p.rate.capped, false);
   assert.ok(p.due(16.7, 0));
+  // A 120 Hz display: skip every second animation frame.
+  assert.equal(p.due(8.3, 0), false);
 });
 
 test("a window over budget caps the loop to 30 fps", () => {

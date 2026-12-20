@@ -1,6 +1,6 @@
-// How often the render loop draws: the one place that decides. It draws on
-// every animation frame (the display rate) while the recent frames fit the
-// budget, and falls back to about 30 fps when they do not. `?fps=30` forces
+// How often the render loop draws: the one place that decides. It draws at
+// up to 60 fps (every animation frame on a 60 Hz display, every second one on
+// a 120 Hz display) while the recent frames fit the budget, and falls back to about 30 fps when they do not. `?fps=30` forces
 // the cap and `?fps=60` removes it, for benchmarks and for testing a device.
 
 export type RateMode = "auto" | "30" | "60";
@@ -15,6 +15,11 @@ export const UNCAP_BELOW_MS = 0.4 * FRAME_BUDGET_MS;
 export const WINDOW_FRAMES = 60;
 /** A capped loop draws once at least this long after its last frame. */
 export const CAPPED_GAP_MS = 30;
+/**
+ * An uncapped loop waits at least this long, so a 120 Hz display draws at
+ * 60 fps. It is below 16.7 ms because animation frame times jitter.
+ */
+export const FULL_GAP_MS = 12;
 
 /** `?fps=30` and `?fps=60` override the choice; anything else is automatic. */
 export function rateMode(search: string | URLSearchParams): RateMode {
@@ -39,7 +44,7 @@ export class FramePacer {
 
   /** Whether to draw at animation frame time `now`, `last` being the last draw. */
   due(now: number, last: number): boolean {
-    return !this.rate.capped || now - last >= CAPPED_GAP_MS;
+    return now - last >= (this.rate.capped ? CAPPED_GAP_MS : FULL_GAP_MS);
   }
 
   /** Call before drawing a frame. */
