@@ -12,16 +12,19 @@ not inside the request. The request's store read links to that trace.
 
 ```text
 Trace A: one client poll                       Trace B: one OpenSky poll
-browser  poll                                  live.poll       lane, kind, cost
-└ browser  HTTP GET /api/v1/live               ├ opensky.states  rows, credits_remaining
-  └ server GET /api/v1/live  status, live.*    └ store.ingest    epoch, accepted, stale
-    ├ live.wait_for_current                          ▲
-    └ store.read  epoch ── span link ────────────────┘
+browser live.poll  bbox, result, epoch, rows   live.poll       lane, kind, cost
+├ browser GET /api/v1/live  status             ├ opensky.states  rows, credits_remaining
+│ └ server GET /api/v1/live  status, live.*    └ store.ingest    epoch, accepted, stale
+│   ├ live.wait_for_current                          ▲
+│   └ store.read  epoch ── span link ────────────────┘
+├ clock.observe
+├ store.apply  upserted, removed
+├ model.ingest
+└ rebuild
 ```
 
-The browser spans arrive with the client tracing PR (see [Browser](#browser)).
-Until then, the server span is a trace root, or a child of any caller that
-sends a W3C `traceparent` header.
+Without browser tracing, the server span is a trace root, or a child of any
+caller that sends a W3C `traceparent` header.
 
 ## Design: traced adapters, no span code in the logic
 
@@ -122,9 +125,10 @@ How the browser side works:
 
 - **SDK.** The OpenTelemetry JS web SDK runs in the page and creates spans
   just like the server SDK does. A batch processor exports them as OTLP/HTTP.
-- **Fetch instrumentation.** It wraps `window.fetch`. Every request gets a
-  client span, and requests to `/api/v1/*` carry a `traceparent` header:
-  `00-<trace id>-<span id of the fetch span>-<flags>`.
+- **Traced fetch.** The API client takes a `Fetch` port; the traced one
+  gives every request a client span, and requests to `/api/v1/*` carry a
+  `traceparent` header: `00-<trace id>-<span id of the fetch span>-<flags>`.
+  `window.fetch` itself is not patched.
 - **Propagation.** The server's request span reads that header and becomes a
   child of the browser's fetch span. That header is the only link between
   the two sides.
@@ -132,8 +136,34 @@ How the browser side works:
   sampler is parent-based: a trace the browser started keeps the browser's
   decision, whatever `OTEL_TRACES_SAMPLER_ARG` says.
 
-The client implementation, with its `?trace=1` switch and its traced
-adapters, is described here once it lands.
+### Turning it on in the browser
+
+Add `?trace=1` (or `?trace`) to the page URL, with server tracing on. Without
+it, `client/src/main.ts` loads nothing: the SDK and the traced adapters sit in
+a separate chunk (`telemetry/otel.ts`, about 17 KB gzipped) that is imported
+only when the flag is set, before the app mounts, so the first poll is traced
+too. The page posts its spans to the relay, never to Grafana.
+
+### Browser ports and their traced adapters
+
+The same design as the server: `client/src/data/select.ts` passes traced
+adapters in place of the real ones, and the logic has no span code.
+
+| Port | Real adapter | Traced adapter | Span |
+| --- | --- | --- | --- |
+| `Fetch` (the `ApiClient`'s) | `window.fetch`, or the mock | `tracedFetch` | `GET /api/v1/live`, `GET /api/v1/aircraft/{icao24}/…` |
+| `LiveApi` (`live`) | `ApiClient` | `tracedLivePorts` | `live.poll` (root) |
+| `onPoll` | `LiveSource` | `tracedLivePorts` | ends `live.poll`: result, epoch, full, rows |
+| `PollSteps` | `LiveSource` | `tracedLivePorts` | `clock.observe`, `store.apply`, `model.ingest`, `rebuild` |
+
+`LiveSource` builds its ports (`LivePorts`) and passes them through the
+`wrap` option before the poller gets them. A poll is two port calls, as on
+the server: `live` sends the request and `onPoll` receives the result, so the
+traced adapter keeps `live.poll` open between them (the poller has one
+request in flight at a time). The context is passed explicitly with
+`context.with` and a `StackContextManager`; there is no zone.js. That is
+enough because the API client calls `fetch` before its first `await`, and
+`onPoll` runs the steps synchronously.
 
 ## Sampling and cost
 
@@ -165,3 +195,7 @@ exports to an in-memory exporter. It checks that a `/live` request with a
 `traceparent` continues that trace, that the poll is its own trace with
 `opensky.states` and `store.ingest` under `live.poll`, and that `store.read`
 links to that poll.
+
+`client/tests/telemetry.test.ts` does the same in the browser code with an
+in-memory exporter: `traceparent` only on `/api/v1/*`, span names, and the
+fetch and the poll steps as children of `live.poll`.

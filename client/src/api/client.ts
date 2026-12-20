@@ -9,6 +9,9 @@ import type {
 /** A fetch function; tests and the mock-live source pass their own. */
 export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 
+/** What the live poller needs from the API: one GET /api/v1/live. */
+export type LiveApi = Pick<ApiClient, "live">;
+
 /** One request to GET /api/v1/live. */
 export interface LiveRequest extends LiveQuery {
   /** The ETag of the last 200 response, sent as If-None-Match. */

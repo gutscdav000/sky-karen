@@ -1,8 +1,8 @@
 // The live flight source: polls /api/v1/live, merges deltas, feeds the motion
 // model, and exposes each aircraft as a Flight whose position(t) comes from
 // the model.
-import type { ApiClient } from "../../api/client.ts";
-import type { LiveMeta } from "../../api/types.ts";
+import type { ApiClient, LiveApi } from "../../api/client.ts";
+import type { LiveMeta, LiveResponse } from "../../api/types.ts";
 import type {
   AircraftDetails,
   DetailsResult,
@@ -30,7 +30,7 @@ import {
   type PollerTiming,
   type Timer,
 } from "./poller.ts";
-import { LiveStore, toSample, type LiveRow } from "./store.ts";
+import { LiveStore, toSample, type LiveChange, type LiveRow } from "./store.ts";
 import { AircraftDetailsCache } from "./aircraft.ts";
 import { loadTrace } from "./trace.ts";
 import type { TraceResult } from "../../domain/trace.ts";
@@ -61,6 +61,33 @@ export interface LiveSourceOptions {
   timer?: Timer;
   /** Client wall clock, seconds. */
   now?: () => number;
+  /**
+   * Replaces the ports one poll goes through with other adapters, for
+   * example ones that trace each call. Default: unchanged.
+   */
+  wrap?: (ports: LivePorts) => LivePorts;
+}
+
+/**
+ * The stages that apply one poll's data, in this order. `LiveSource`
+ * implements them; a wrapper can time each.
+ */
+export interface PollSteps {
+  /** Updates the client-to-server clock offset. */
+  observeClock(body: LiveResponse, sentS: number, receivedS: number): void;
+  /** Merges the response into the rows and metadata. */
+  applyStore(body: LiveResponse): LiveChange;
+  /** Feeds the changed rows to the motion model. */
+  ingestModel(change: LiveChange, serverTime: number): void;
+  /** Rebuilds the flight list and tells the listeners. */
+  rebuild(): void;
+}
+
+/** The ports one poll goes through: the request, the handler of its result, and that handler's stages. */
+export interface LivePorts {
+  api: LiveApi;
+  onPoll: (e: PollEvent) => void;
+  steps: PollSteps;
 }
 
 /** One live aircraft. Immutable: a new object replaces it when its callsign or metadata changes. */
@@ -116,6 +143,7 @@ export class LiveSource implements FlightSource {
   private readonly fixedPollS: boolean;
   private frameT: number | undefined;
   private states = new Map<string, DrawState>();
+  private readonly steps: PollSteps;
 
   constructor(options: LiveSourceOptions) {
     this.label = options.label;
@@ -124,19 +152,30 @@ export class LiveSource implements FlightSource {
     this.fixedPollS = options.fixedPollS ?? false;
     this.client = options.client;
     this.aircraft = new AircraftDetailsCache(options.client);
-    this.poller = new LivePoller(
-      options.client,
-      () => this.wanted,
-      (e) => this.onPoll(e),
-      {
-        timing: {
-          initialPollS: this.model.config.nextPollS,
-          ...options.poller,
+    const ports = (options.wrap ?? ((p) => p))({
+      api: options.client,
+      onPoll: (e) => this.onPoll(e),
+      steps: {
+        observeClock: (body, sentS, receivedS) =>
+          this.clock.observe(body.server_time, receivedS, sentS),
+        applyStore: (body) => this.store.apply(body),
+        ingestModel: (change, serverTime) => {
+          for (const id of change.removed) this.model.remove(id);
+          for (const row of change.upserted)
+            this.model.ingest(row.id, toSample(row), serverTime);
         },
-        timer: options.timer,
-        now: options.now,
+        rebuild: () => this.rebuild(),
       },
-    );
+    });
+    this.steps = ports.steps;
+    this.poller = new LivePoller(ports.api, () => this.wanted, ports.onPoll, {
+      timing: {
+        initialPollS: this.model.config.nextPollS,
+        ...options.poller,
+      },
+      timer: options.timer,
+      now: options.now,
+    });
   }
 
   flights(): readonly Flight[] {
@@ -210,12 +249,10 @@ export class LiveSource implements FlightSource {
       return;
     }
     const body = e.body;
-    this.clock.observe(body.server_time, e.receivedS, e.sentS);
+    this.steps.observeClock(body, e.sentS, e.receivedS);
     if (!this.fixedPollS) this.model.setNextPollS(body.next_poll_s);
-    const change = this.store.apply(body);
-    for (const id of change.removed) this.model.remove(id);
-    for (const row of change.upserted)
-      this.model.ingest(row.id, toSample(row), body.server_time);
+    const change = this.steps.applyStore(body);
+    this.steps.ingestModel(change, body.server_time);
     this.frameT = undefined;
     this.serverStatus = body.status;
     this.state = {
@@ -225,7 +262,7 @@ export class LiveSource implements FlightSource {
         : this.state.attribution,
       ready: this.state.ready,
     };
-    this.rebuild();
+    this.steps.rebuild();
     this.updateReady();
   }
 

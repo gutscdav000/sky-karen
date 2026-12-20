@@ -82,10 +82,15 @@ test("the query string selects the dev-only stub live source", () => {
 });
 
 test("a build default of live applies only without a source parameter", () => {
-  assert.ok(!(sourceFor("", "live") instanceof SimSource));
-  assert.ok(sourceFor("?source=sim", "live") instanceof SimSource);
-  assert.ok(sourceFor("?source=stub-live", "live") instanceof StubLiveSource);
-  assert.ok(sourceFor("", undefined) instanceof SimSource);
+  assert.ok(!(sourceFor("", { defaultSource: "live" }) instanceof SimSource));
+  assert.ok(
+    sourceFor("?source=sim", { defaultSource: "live" }) instanceof SimSource,
+  );
+  assert.ok(
+    sourceFor("?source=stub-live", { defaultSource: "live" }) instanceof
+      StubLiveSource,
+  );
+  assert.ok(sourceFor("", { defaultSource: undefined }) instanceof SimSource);
 });
 
 test("flight mode is entered from live only and leaves back to live", () => {
