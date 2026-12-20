@@ -17,8 +17,8 @@
 // The stages come from measured adapters of the ports the frame goes
 // through, as with every span here: `LivePorts.drawStates` (the motion
 // model) and the `SceneSteps` of `rendering/scene.ts`. A stage's time is its
-// own: `convert` excludes the motion model run inside its first position
-// call. `other` is the frame's time outside every stage.
+// own: `convert` excludes the motion model run inside its first
+// `fleetFrame` or position call. `other` is the frame's time outside every stage.
 import type { Tracer } from "@opentelemetry/api";
 import type { LivePorts } from "../data/live/source.ts";
 import type { SceneSteps } from "../rendering/scene.ts";

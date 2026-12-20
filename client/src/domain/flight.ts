@@ -127,6 +127,27 @@ export interface Flight {
   telemetry?(t: number): Telemetry;
 }
 
+/**
+ * Live sources only: every drawn aircraft at one time as flat arrays, one
+ * slot per aircraft, so a renderer can place thousands of aircraft without a
+ * `Position` object each. The source reuses it: read it before the next frame.
+ */
+export interface FleetFrame {
+  /**
+   * The slot of flight f; -1 when f belongs to this source but is not drawn
+   * at this time; undefined when f does not belong to this source.
+   */
+  slotOf(f: Flight): number | undefined;
+  /** As `Position.unit`: x, y, z per slot. */
+  readonly unit: Float64Array;
+  /** Metres above mean sea level. */
+  readonly altitudeM: Float64Array;
+  /** As `Position.heading`, in degrees. */
+  readonly heading: Float64Array;
+  /** As `Position.opacity`. */
+  readonly opacity: Float64Array;
+}
+
 /** Sample a plan with n + 1 evenly spaced points, both endpoints included. */
 export function samplePlan(plan: FlightPlan, n: number): AirPoint[] {
   return Array.from({ length: n + 1 }, (_, i) => plan.at(i / n));

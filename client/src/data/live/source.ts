@@ -6,6 +6,7 @@ import type { LiveMeta, LiveResponse } from "../../api/types.ts";
 import type {
   AircraftDetails,
   DetailsResult,
+  FleetFrame,
   Flight,
   FlightMeta,
   Position,
@@ -105,14 +106,19 @@ export interface LivePorts {
   drawStates: (serverNow: number) => MotionFrame;
 }
 
-/** One live aircraft. Immutable: a new object replaces it when its callsign or metadata changes. */
+/**
+ * One live aircraft. A new object replaces it when its callsign or metadata
+ * changes; only its cached `slot` changes in place.
+ */
 class LiveFlight implements Flight {
   readonly route = null;
+  /** Its last known MotionFrame slot, or -1; see `LiveFleetFrame.slotOf`. */
+  slot = -1;
   constructor(
     readonly icao24: string,
     readonly callsign: string,
     readonly meta: FlightMeta | undefined,
-    private readonly source: LiveSource,
+    readonly source: LiveSource,
   ) {}
   position(t: number): Position {
     return this.source.positionOf(this.icao24, t);
@@ -171,6 +177,48 @@ class LivePosition implements Position {
   }
 }
 
+/**
+ * The FleetFrame of a live source: the model's MotionFrame arrays, and a slot
+ * lookup that skips the id map while an aircraft keeps its slot.
+ */
+class LiveFleetFrame implements FleetFrame {
+  private frame = new MotionFrame(new Map());
+  constructor(private readonly source: LiveSource) {}
+
+  get unit(): Float64Array {
+    return this.frame.pos;
+  }
+  get altitudeM(): Float64Array {
+    return this.frame.alt;
+  }
+  get heading(): Float64Array {
+    return this.frame.heading;
+  }
+  get opacity(): Float64Array {
+    return this.frame.opacity;
+  }
+
+  /** Points at this frame's buffers; they move when the fleet grows. */
+  use(frame: MotionFrame): this {
+    this.frame = frame;
+    return this;
+  }
+
+  slotOf(flight: Flight): number | undefined {
+    if (!(flight instanceof LiveFlight) || flight.source !== this.source)
+      return undefined;
+    const f = this.frame;
+    let slot = flight.slot;
+    // An id owns one slot while its track lives, so a match is current.
+    if (slot < 0 || f.ids[slot] !== flight.icao24) {
+      slot = f.indexOf(flight.icao24);
+      if (slot < 0) return -1;
+      flight.slot = slot;
+    }
+    return f.drawn[slot] === 1 ? slot : -1;
+  }
+}
+
 export class LiveSource implements FlightSource {
   readonly label: string;
   readonly capabilities = { seek: false, speed: false };
@@ -198,6 +246,7 @@ export class LiveSource implements FlightSource {
   private readonly steps: PollSteps;
   private readonly publish: (state: FeedState) => void;
   private readonly drawStates: LivePorts["drawStates"];
+  private readonly bulk = new LiveFleetFrame(this);
 
   constructor(options: LiveSourceOptions) {
     this.label = options.label;
@@ -346,6 +395,11 @@ export class LiveSource implements FlightSource {
       speed: row?.gs == null ? undefined : row.gs * KNOTS_PER_MPS,
       opacity: 0,
     };
+  }
+
+  /** Every aircraft at time t in bulk; see `FlightSource.fleetFrame`. */
+  fleetFrame(t: number): FleetFrame {
+    return this.bulk.use(this.frame(t));
   }
 
   /** What the feed reports about aircraft `id` at time t; missing values stay undefined. */

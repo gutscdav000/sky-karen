@@ -2,47 +2,68 @@ import * as T from "three";
 
 import { jetGeometry } from "./jet.ts";
 
-const up = new T.Vector3(),
-  nose = new T.Vector3(),
-  right = new T.Vector3();
-
 /**
  * Write a column-major matrix that lays a unit quad on the tangent plane at
- * `position`: local +Y points toward `ahead`, local +Z points away from the globe.
+ * the globe point (x, y, z): local +Y points along `heading` (radians
+ * clockwise from north), local +Z points away from the globe. East is
+ * up × the polar axis (world +y), so no latitude or longitude is needed; at a
+ * pole it falls back to -z, the east of longitude 0. A heading that is not
+ * finite points north.
  */
 export function writePose(
   out: Float32Array,
   index: number,
-  position: T.Vector3,
-  ahead: T.Vector3,
+  x: number,
+  y: number,
+  z: number,
+  heading: number,
   scale: number,
 ) {
-  up.copy(position).normalize();
-  nose.subVectors(ahead, position);
-  nose.addScaledVector(up, -nose.dot(up));
-  // A missing heading falls back to any tangent direction.
-  if (nose.lengthSq() < 1e-24) {
-    nose.set(0, 1, 0).addScaledVector(up, -up.y);
-    if (nose.lengthSq() < 1e-12) nose.set(1, 0, 0).addScaledVector(up, -up.x);
+  const r = Math.sqrt(x * x + y * y + z * z);
+  const ux = x / r,
+    uy = y / r,
+    uz = z / r;
+  let ex = z,
+    ez = -x;
+  const e = Math.sqrt(ex * ex + ez * ez);
+  if (e === 0) {
+    ex = 0;
+    ez = -1;
+  } else {
+    ex /= e;
+    ez /= e;
   }
-  nose.normalize();
-  right.crossVectors(nose, up);
+  // north = up × east; east has no y.
+  const nx = uy * ez,
+    ny = uz * ex - ux * ez,
+    nz = -uy * ex;
+  const finite = Number.isFinite(heading);
+  const c = finite ? Math.cos(heading) : 1,
+    s = finite ? Math.sin(heading) : 0;
+  // The nose: north and east are orthonormal, so it is a unit vector.
+  const fx = nx * c + ex * s,
+    fy = ny * c,
+    fz = nz * c + ez * s;
+  // right = nose × up.
+  const rx = fy * uz - fz * uy,
+    ry = fz * ux - fx * uz,
+    rz = fx * uy - fy * ux;
   const o = index * 16;
-  out[o] = right.x * scale;
-  out[o + 1] = right.y * scale;
-  out[o + 2] = right.z * scale;
+  out[o] = rx * scale;
+  out[o + 1] = ry * scale;
+  out[o + 2] = rz * scale;
   out[o + 3] = 0;
-  out[o + 4] = nose.x * scale;
-  out[o + 5] = nose.y * scale;
-  out[o + 6] = nose.z * scale;
+  out[o + 4] = fx * scale;
+  out[o + 5] = fy * scale;
+  out[o + 6] = fz * scale;
   out[o + 7] = 0;
-  out[o + 8] = up.x * scale;
-  out[o + 9] = up.y * scale;
-  out[o + 10] = up.z * scale;
+  out[o + 8] = ux * scale;
+  out[o + 9] = uy * scale;
+  out[o + 10] = uz * scale;
   out[o + 11] = 0;
-  out[o + 12] = position.x;
-  out[o + 13] = position.y;
-  out[o + 14] = position.z;
+  out[o + 12] = x;
+  out[o + 13] = y;
+  out[o + 14] = z;
   out[o + 15] = 1;
 }
 
@@ -94,20 +115,29 @@ export function createFleet(capacity: number, detailed = false) {
     capacity,
     mesh,
     material,
-    place(i: number, position: T.Vector3, ahead: T.Vector3, scale: number) {
-      writePose(matrices, i, position, ahead, scale);
-    },
-    hide(i: number) {
-      matrices.fill(0, i * 16, i * 16 + 16);
+    /** Pose instance i at a globe point; see `writePose`. */
+    place(
+      i: number,
+      x: number,
+      y: number,
+      z: number,
+      heading: number,
+      scale: number,
+    ) {
+      writePose(matrices, i, x, y, z, heading, scale);
     },
     fade(i: number, opacity: number) {
       if (alphas[i] === opacity) return;
       alphas[i] = opacity;
       faded = true;
     },
+    /** Upload the first `mesh.count` instances: only those are drawn. */
     commit() {
-      mesh.instanceMatrix.needsUpdate = true;
-      if (faded) alpha.needsUpdate = true;
+      const n = mesh.count;
+      // A zero-length range would upload the whole buffer; nothing is drawn.
+      if (n === 0) return;
+      upload(mesh.instanceMatrix, n * 16);
+      if (faded) upload(alpha, n);
       faded = false;
     },
     dispose() {
@@ -118,6 +148,13 @@ export function createFleet(capacity: number, detailed = false) {
   };
 }
 export type Fleet = ReturnType<typeof createFleet>;
+
+/** Mark the first `count` values of an attribute for upload, and only those. */
+function upload(attribute: T.BufferAttribute, count: number) {
+  attribute.clearUpdateRanges();
+  attribute.addUpdateRange(0, count);
+  attribute.needsUpdate = true;
+}
 
 // The globe and map share jet buffer management. Each camera supplies
 // its own pose because the globe uses world units and the map uses CSS pixels.

@@ -1,4 +1,9 @@
-import type { AircraftDetails, DetailsResult, Flight } from "./flight.ts";
+import type {
+  AircraftDetails,
+  DetailsResult,
+  FleetFrame,
+  Flight,
+} from "./flight.ts";
 import type { TraceResult } from "./trace.ts";
 
 /** What the playback controls may do with a source. */
@@ -86,6 +91,11 @@ export interface FlightSource {
   trace?(icao24: string): Promise<TraceResult>;
   /** Live sources only: details already loaded, without a request. */
   loadedDetails?(icao24: string): AircraftDetails | undefined;
+  /**
+   * Live sources only: every aircraft at time t in bulk, for the globe's
+   * markers. Same values as `position(t)` of each flight.
+   */
+  fleetFrame?(t: number): FleetFrame;
   /** The current flights. The array is replaced, not mutated, on update. */
   flights(): readonly Flight[];
   /**
