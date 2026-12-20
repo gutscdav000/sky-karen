@@ -93,6 +93,11 @@ export interface LivePorts {
   steps: PollSteps;
   /** Sets the feed state (status, `ready`) and tells the listeners. */
   publish: (state: FeedState) => void;
+  /**
+   * The motion model's draw state of every aircraft at server time
+   * `serverNow`. Runs once per rendered frame: the per-frame motion math.
+   */
+  drawStates: (serverNow: number) => Map<string, DrawState>;
 }
 
 /** One live aircraft. Immutable: a new object replaces it when its callsign or metadata changes. */
@@ -150,6 +155,7 @@ export class LiveSource implements FlightSource {
   private states = new Map<string, DrawState>();
   private readonly steps: PollSteps;
   private readonly publish: (state: FeedState) => void;
+  private readonly drawStates: LivePorts["drawStates"];
 
   constructor(options: LiveSourceOptions) {
     this.label = options.label;
@@ -176,9 +182,12 @@ export class LiveSource implements FlightSource {
         this.state = state;
         this.emit();
       },
+      drawStates: (serverNow) =>
+        new Map(this.model.frame(serverNow).map((s) => [s.id, s])),
     });
     this.steps = ports.steps;
     this.publish = ports.publish;
+    this.drawStates = ports.drawStates;
     this.poller = new LivePoller(ports.api, () => this.wanted, ports.onPoll, {
       timing: {
         initialPollS: this.model.config.nextPollS,
@@ -333,7 +342,7 @@ export class LiveSource implements FlightSource {
     if (t === this.frameT) return this.states;
     this.frameT = t;
     const serverNow = this.clock.serverNow(t + this.model.delayS);
-    this.states = new Map(this.model.frame(serverNow).map((s) => [s.id, s]));
+    this.states = this.drawStates(serverNow);
     // The model drops an aircraft once its stale fade ends.
     let dropped = false;
     for (const id of this.byId.keys())

@@ -50,6 +50,8 @@ jobs:
         working-directory: client
         env:
           VITE_DEFAULT_SOURCE: live
+          # Sent as service.version on browser spans (docs/opentelemetry.md).
+          VITE_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           npm ci
           npm run build

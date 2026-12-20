@@ -4,14 +4,18 @@
   import type { Explorer } from "../state/explorer.svelte";
   import { gestures } from "./gestures.ts";
   import { frameProbe } from "./bench.ts";
+  import type { Tracing } from "../telemetry/index.ts";
   let {
     app,
     controls,
     searchPanel,
+    tracing,
   }: {
     app: Explorer;
     controls?: HTMLDivElement;
     searchPanel?: HTMLDivElement;
+    /** With `?trace=1`: times each frame and its stages. */
+    tracing?: Tracing;
   } = $props();
   import type { Status } from "./basemap/local.ts";
   let status = $state<Status>("loading");
@@ -55,7 +59,15 @@
           (value) => (status = value),
           () => app.shownFlights,
           () => app.source.chaseDamping?.(),
+          tracing && ((steps) => tracing.scene(steps)),
         );
+        const frames = tracing?.frames({
+          view: () => scene.view(),
+          aircraft: () => app.shownFlights.length,
+        });
+        const run = frames
+          ? <R,>(now: number, draw: () => R) => frames.frame(now, draw)
+          : <R,>(_now: number, draw: () => R) => draw();
         app.scene = scene;
         scene.resize();
         scene.reset(app.chasing, app.selected, app.now);
@@ -89,22 +101,25 @@
         function frame(now: number) {
           handle = requestAnimationFrame(frame);
           if (now - last < 30) return;
-          const draw = () =>
-            scene.render(
-              app.tick((now - last) / 1000),
-              app.drawnSelected,
-              app.join,
-              app.routeLine,
-            );
-          const angle = measure ? measure(draw) : draw();
-          app.syncFocus();
-          app.local = !app.chasing && scene.orbit.local;
-          last = now;
-          if (!app.chasing) app.tilt = Math.round(angle);
+          run(now, () => {
+            const draw = () =>
+              scene.render(
+                app.tick((now - last) / 1000),
+                app.drawnSelected,
+                app.join,
+                app.routeLine,
+              );
+            const angle = measure ? measure(draw) : draw();
+            app.syncFocus();
+            app.local = !app.chasing && scene.orbit.local;
+            last = now;
+            if (!app.chasing) app.tilt = Math.round(angle);
+          });
         }
         handle = requestAnimationFrame(frame);
         cleanup = () => {
           cancelAnimationFrame(handle);
+          frames?.stop();
           observer.disconnect();
           detach();
           scene.dispose();
