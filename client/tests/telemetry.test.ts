@@ -75,6 +75,35 @@ test("tracedFetch sends traceparent to the API only", async () => {
   assert.equal(sent[1]!.traceparent, undefined);
 });
 
+test("json() reads and parses the body in spans beside the request", async () => {
+  const body = JSON.stringify({ epoch: 3, rows: [1, 2] });
+  const inner: Fetch = () =>
+    Promise.resolve(
+      new Response(body, { headers: { ETag: '"e3"' }, status: 200 }),
+    );
+  const response = await tracer.startActiveSpan("live.poll", async (poll) => {
+    const r = await tracedFetch(tracer, inner)("/api/v1/live");
+    const parsed = await r.json();
+    poll.end();
+    return { r, parsed };
+  });
+  assert.deepEqual(response.parsed, { epoch: 3, rows: [1, 2] });
+  assert.equal(response.r.status, 200);
+  assert.equal(response.r.ok, true);
+  assert.equal(response.r.headers.get("ETag"), '"e3"');
+  const poll = named("live.poll").spanContext().spanId;
+  for (const name of ["GET /api/v1/live", "body.read", "body.parse"])
+    assert.equal(named(name).parentSpanContext?.spanId, poll, name);
+  assert.equal(named("body.read").attributes["body.chars"], body.length);
+});
+
+test("a body that is not JSON marks body.parse an error and still throws", async () => {
+  const inner: Fetch = () => Promise.resolve(new Response("<html>"));
+  const r = await tracedFetch(tracer, inner)("/api/v1/live");
+  await assert.rejects(() => r.json(), SyntaxError);
+  assert.equal(named("body.parse").status.code, 2);
+});
+
 test("tracedFetch marks a 5xx as an error", async () => {
   await tracedFetch(tracer, recordingFetch(503).fetch)("/api/v1/live");
   assert.equal(named("GET /api/v1/live").status.code, 2);
