@@ -89,11 +89,10 @@ jobs:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           SOPS_AGE_KEY: ${{ secrets.SOPS_AGE_KEY }}
-          APP_CLIENT_ID: ${{ secrets.INFRA_CHECKOUT_APP_CLIENT_ID }}
-          APP_PRIVATE_KEY: ${{ secrets.INFRA_CHECKOUT_APP_PRIVATE_KEY }}
+          INFRA_DEPLOY_KEY: ${{ secrets.INFRA_DEPLOY_KEY }}
         run: |
           missing=()
-          for name in DEPLOY_HOST DEPLOY_SSH_KEY SOPS_AGE_KEY APP_CLIENT_ID APP_PRIVATE_KEY; do
+          for name in DEPLOY_HOST DEPLOY_SSH_KEY SOPS_AGE_KEY INFRA_DEPLOY_KEY; do
             [[ -n "${!name}" ]] || missing+=("$name")
           done
           if (( ${#missing[@]} )); then
@@ -112,21 +111,14 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
-      - name: Create the infra checkout token
-        id: infra_token
-        uses: actions/create-github-app-token@v3
-        with:
-          client-id: ${{ secrets.INFRA_CHECKOUT_APP_CLIENT_ID }}
-          private-key: ${{ secrets.INFRA_CHECKOUT_APP_PRIVATE_KEY }}
-          owner: aipathway-co
-          repositories: aipathway-infra
-
+      # aipathway-infra is private and in another account. INFRA_DEPLOY_KEY is
+      # a read-only deploy key on that one repository ("sky-karen CI (read)").
       - name: Check out aipathway-infra
         uses: actions/checkout@v6
         with:
           repository: aipathway-co/aipathway-infra
           ref: main
-          token: ${{ steps.infra_token.outputs.token }}
+          ssh-key: ${{ secrets.INFRA_DEPLOY_KEY }}
           path: infra
           persist-credentials: false
 
