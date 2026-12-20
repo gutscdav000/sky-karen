@@ -20,8 +20,9 @@ use url::Url;
 use super::ExportSettings;
 
 /// Where the browser posts its spans. Same origin as the API, outside the
-/// versioned `/api/v1` contract.
-pub const RELAY_PATH: &str = "/api/otel/v1/traces";
+/// versioned `/api/v1` contract. A neutral name on purpose: ad and tracker
+/// blockers drop requests to paths like `/otel/` and `/v1/traces`.
+pub const RELAY_PATH: &str = "/api/relay";
 
 /// The largest export the relay accepts.
 const MAX_BODY_BYTES: usize = 1024 * 1024;
