@@ -2,10 +2,10 @@ name: Release bundle
 
 # Builds what the production droplet runs: the server binary, the client built
 # with live data as its default, and the enrichment data, in one tarball.
-# The droplet never compiles anything (512 MB of RAM). The deploy lives in
-# aipathway-infra (`just sky-karen-deploy`): it downloads this run's artifact
-# and installs it. Runs on pull requests too, so a branch can be deployed and
-# checked before it merges.
+# The droplet never compiles anything (512 MB of RAM). deploy.yml installs
+# each successful main run; a pull request run deploys only by hand, with
+# `just sky-karen-deploy <run-id>` in aipathway-infra. Runs on pull requests
+# too, so a branch can be deployed and checked before it merges.
 on:
   pull_request:
     paths: ['server/**', 'client/**', 'contracts/**', '.github/workflows/release.yml']

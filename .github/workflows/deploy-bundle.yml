@@ -1,0 +1,223 @@
+name: Deploy bundle
+
+# Installs one `Release bundle` run on the production droplet with
+# aipathway-infra's sky-karen playbook, the same play that
+# `just sky-karen-deploy` runs. Called by deploy.yml and deploy-version.yml;
+# it has no trigger of its own.
+#
+# This repository is public and its Actions logs are public: no step prints a
+# secret, and DEPLOY_HOST is a secret so that the droplet's IP (the origin
+# behind Cloudflare) is masked in the Ansible output.
+on:
+  workflow_call:
+    inputs:
+      run_id:
+        description: The id of a successful `Release bundle` run on main.
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  check:
+    # No environment and no secrets: prove that the run is a bundle that passed
+    # on main before any job can read production secrets.
+    name: Check the bundle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      commit: ${{ steps.run.outputs.commit }}
+    steps:
+      - name: Check the Release bundle run
+        id: run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]] || fail "run_id must be a number"
+
+          release_id=$(gh api "repos/$REPO/actions/workflows/release.yml" --jq .id)
+          gh api "repos/$REPO/actions/runs/$RUN_ID" > "$RUNNER_TEMP/run.json"
+          field() { jq -r "$1" "$RUNNER_TEMP/run.json"; }
+
+          [[ "$(field .workflow_id)" == "$release_id" ]] || fail "run $RUN_ID is not a Release bundle run"
+          [[ "$(field .conclusion)" == success ]] || fail "run $RUN_ID did not succeed"
+          [[ "$(field .head_repository.full_name)" == "$REPO" ]] || fail "run $RUN_ID built code from a fork"
+          [[ "$(field .head_branch)" == main ]] || fail "run $RUN_ID did not build main"
+          case "$(field .event)" in
+            push|workflow_dispatch) ;;
+            *) fail "run $RUN_ID was started by '$(field .event)', not by a push to main" ;;
+          esac
+
+          # main must still contain the commit (a force-push can orphan it).
+          sha=$(field .head_sha)
+          status=$(gh api "repos/$REPO/compare/$sha...main" --jq .status)
+          [[ "$status" == identical || "$status" == ahead ]] || fail "main does not contain $sha"
+
+          expired=$(gh api "repos/$REPO/actions/runs/$RUN_ID/artifacts" \
+            --jq '[.artifacts[] | select(.name == "sky-karen-linux-x86_64")][0] | if . == null then "missing" else (.expired | tostring) end')
+          [[ "$expired" == false ]] || fail "run $RUN_ID has no bundle artifact (state: $expired). Artifacts expire after 90 days."
+
+          echo "commit=$sha" >> "$GITHUB_OUTPUT"
+          echo "Deploying run $RUN_ID, commit $sha" >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: Deploy to production
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment:
+      name: production
+      url: https://sky.fieldreport.dev
+    # One deploy at a time, across deploy.yml and deploy-version.yml.
+    # A running deploy always finishes; a newer one waits for it.
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    env:
+      COMMIT: ${{ needs.check.outputs.commit }}
+      RUN_ID: ${{ inputs.run_id }}
+      SITE: https://sky.fieldreport.dev
+    steps:
+      - name: Require the deploy secrets
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          SOPS_AGE_KEY: ${{ secrets.SOPS_AGE_KEY }}
+          APP_CLIENT_ID: ${{ secrets.INFRA_CHECKOUT_APP_CLIENT_ID }}
+          APP_PRIVATE_KEY: ${{ secrets.INFRA_CHECKOUT_APP_PRIVATE_KEY }}
+        run: |
+          missing=()
+          for name in DEPLOY_HOST DEPLOY_SSH_KEY SOPS_AGE_KEY APP_CLIENT_ID APP_PRIVATE_KEY; do
+            [[ -n "${!name}" ]] || missing+=("$name")
+          done
+          if (( ${#missing[@]} )); then
+            echo "::error::Missing secrets in the production environment: ${missing[*]}"
+            exit 1
+          fi
+
+      # Only the encrypted secrets file, from main: a rollback keeps today's
+      # credentials, it does not restore old ones.
+      - name: Check out the encrypted secrets
+        uses: actions/checkout@v6
+        with:
+          ref: main
+          path: app
+          sparse-checkout: server/.env.prd.enc
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Create the infra checkout token
+        id: infra_token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.INFRA_CHECKOUT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.INFRA_CHECKOUT_APP_PRIVATE_KEY }}
+          owner: aipathway-co
+          repositories: aipathway-infra
+
+      - name: Check out aipathway-infra
+        uses: actions/checkout@v6
+        with:
+          repository: aipathway-co/aipathway-infra
+          ref: main
+          token: ${{ steps.infra_token.outputs.token }}
+          path: infra
+          persist-credentials: false
+
+      - name: Download the bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/bundle"
+          gh run download "$RUN_ID" -R "$REPO" -n sky-karen-linux-x86_64 -D "$dir"
+          bundled=$(tar -xzOf "$dir/sky-karen-linux-x86_64.tar.gz" sky-karen/COMMIT | tr -d '[:space:]')
+          if [[ "$bundled" != "$COMMIT" ]]; then
+            echo "::error::The bundle says commit $bundled, the run says $COMMIT"
+            exit 1
+          fi
+
+      # Pinned version and digest, as in the aipathway repos' install-sops.sh.
+      - name: Install sops
+        env:
+          SOPS_VERSION: v3.13.3
+          SOPS_SHA256: e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/bin"
+          mkdir -p "$bin"
+          curl --fail --location --retry 3 --silent --show-error --output "$bin/sops" \
+            "https://github.com/getsops/sops/releases/download/${SOPS_VERSION}/sops-${SOPS_VERSION}.linux.amd64"
+          printf '%s  %s\n' "$SOPS_SHA256" "$bin/sops" | sha256sum --check --status
+          chmod 0755 "$bin/sops"
+          echo "$bin" >> "$GITHUB_PATH"
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      # The full `ansible` package: the common role uses ufw, timezone and
+      # sysctl from community.general and ansible.posix.
+      - name: Install Ansible
+        run: pip install 'ansible~=15.1'
+
+      - name: Write the SSH key and the inventory
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/sky_karen_deploy
+          # The droplet's inventory in aipathway-infra is generated by
+          # Terraform and gitignored, so a CI checkout has none.
+          {
+            echo "[sky_karen]"
+            echo "$DEPLOY_HOST ansible_user=root ansible_ssh_private_key_file=$HOME/.ssh/sky_karen_deploy"
+            echo
+            echo "[all:vars]"
+            echo "ansible_ssh_common_args='-o StrictHostKeyChecking=accept-new'"
+          } > "$RUNNER_TEMP/inventory.ini"
+
+      - name: Deploy
+        working-directory: infra/ansible
+        env:
+          SOPS_AGE_KEY: ${{ secrets.SOPS_AGE_KEY }}
+        run: |
+          set -euo pipefail
+          source ../scripts/sops-helpers.sh
+          SKY_KAREN_SECRETS="$(sops_decrypt_env "$GITHUB_WORKSPACE/app/server/.env.prd.enc")"
+          export SKY_KAREN_SECRETS
+          ansible-playbook sky-karen-playbook.yml \
+            -i "$RUNNER_TEMP/inventory.ini" \
+            -e @../environments/sky-karen/production/ansible_vars.yml \
+            -e "sky_karen_bundle=$RUNNER_TEMP/bundle/sky-karen-linux-x86_64.tar.gz" \
+            -e "sky_karen_commit=${COMMIT:0:12}" \
+            -e "ansible_python_interpreter=/usr/bin/python3"
+
+      # Through Cloudflare, as a visitor sees it. /api/* is never cached.
+      - name: Check the live site
+        run: |
+          set -euo pipefail
+          for _ in $(seq 20); do
+            live=$(curl -fsS --max-time 10 "$SITE/api/v1/status" | jq -r '.build.commit // empty') || live=
+            if [[ "$live" == "$COMMIT" ]]; then
+              echo "$SITE serves $COMMIT" | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "::error::$SITE/api/v1/status reports commit '${live:-none}', expected $COMMIT"
+          exit 1
+
+      - name: Remove the SSH key
+        if: always()
+        run: rm -f ~/.ssh/sky_karen_deploy
