@@ -1,0 +1,56 @@
+name: Deploy
+
+# Continuous deployment: when `Release bundle` succeeds for a push to main,
+# install that bundle on the production droplet. Run it by hand to redeploy
+# the newest bundle from main. For an older bundle, use deploy-version.yml.
+#
+# workflow_run also fires for pull request runs, including runs from forks,
+# and it runs here with this repository's secrets. The `if` below accepts only
+# runs of main in this repository, and no job checks out code from the run.
+on:
+  workflow_run:
+    workflows: [Release bundle]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  resolve:
+    name: Pick the bundle
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       contains(fromJSON('["push", "workflow_dispatch"]'), github.event.workflow_run.event))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run_id: ${{ steps.pick.outputs.run_id }}
+    steps:
+      - name: Pick the run
+        id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TRIGGER_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          run_id="$TRIGGER_RUN_ID"
+          if [[ -z "$run_id" ]]; then
+            run_id=$(gh api "repos/$REPO/actions/workflows/release.yml/runs?branch=main&status=success&per_page=50" \
+              --jq "[.workflow_runs[] | select((.event == \"push\" or .event == \"workflow_dispatch\") and .head_repository.full_name == \"$REPO\")][0].id // empty")
+            [[ -n "$run_id" ]] || { echo "::error::No successful Release bundle run on main"; exit 1; }
+          fi
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: resolve
+    uses: ./.github/workflows/deploy-bundle.yml
+    with:
+      run_id: ${{ needs.resolve.outputs.run_id }}
+    secrets: inherit

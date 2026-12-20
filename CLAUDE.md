@@ -36,7 +36,7 @@ before adding one.
 - Root: `README.md` (overview, formulas; figures in `assets/readme/`),
   `justfile` (runs `server/justfile` recipes; the client has npm scripts
   instead), `flake.nix` and `.envrc` (Nix dev shell), `.githooks/`
-  (pre-commit checks), `.github/` (CI, which covers the server only).
+  (pre-commit checks), `.github/` (CI, the release bundle and the production deploy).
 
 ## Every pull request
 

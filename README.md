@@ -121,4 +121,4 @@ Controls and live behaviour: [client/README.md](client/README.md).
 
 ## Deploy
 
-Production runs on one small DigitalOcean droplet. The `Release bundle` workflow builds the server, the client (live by default; `?source=sim` for the simulator) and the enrichment data into one tarball. From `aipathway-infra`, `just sky-karen-deploy` installs the newest bundle from `main` with the secrets in `server/.env.prd.enc`. `just sky-karen-deploy <run-id>` installs another run, and `just sky-karen-rollback` returns to the previous release. Health: `GET /api/v1/status`.
+Production runs on one small DigitalOcean droplet. The `Release bundle` workflow builds the server, the client (live by default; `?source=sim` for the simulator) and the enrichment data into one tarball. The `Deploy` workflow installs each bundle from `main` with the secrets in `server/.env.prd.enc`, using the playbook in `aipathway-infra`. `Deploy version` installs an older bundle by run id or commit; `just sky-karen-deploy` there still deploys by hand. Health: `GET /api/v1/status`.
