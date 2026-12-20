@@ -1,0 +1,106 @@
+name: Release bundle
+
+# Builds what the production droplet runs: the server binary, the client built
+# with live data as its default, and the enrichment data, in one tarball.
+# The droplet never compiles anything (512 MB of RAM). The deploy lives in
+# aipathway-infra (`just sky-karen-deploy`): it downloads this run's artifact
+# and installs it. Runs on pull requests too, so a branch can be deployed and
+# checked before it merges.
+on:
+  pull_request:
+    paths: ['server/**', 'client/**', 'contracts/**', '.github/workflows/release.yml']
+  push:
+    branches: [main]
+    paths: ['server/**', 'client/**', 'contracts/**', '.github/workflows/release.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bundle:
+    # The droplet runs Ubuntu 24.04: build against the same glibc.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+
+      # rustup reads server/rust-toolchain.toml and installs the pinned rustc.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server
+
+      - name: Build the server
+        working-directory: server
+        env:
+          SKY_KAREN_GIT_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: cargo build --release --locked
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+
+      - name: Build the client (live by default)
+        working-directory: client
+        env:
+          VITE_DEFAULT_SOURCE: live
+        run: |
+          npm ci
+          npm run build
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just
+
+      - name: Download the enrichment data
+        working-directory: server
+        run: just enrichment-data "$RUNNER_TEMP/bundle/sky-karen/data"
+
+      - name: Assemble the bundle
+        env:
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          out="$RUNNER_TEMP/bundle/sky-karen"
+          mkdir -p "$out/bin"
+          cp server/target/release/sky-karen "$out/bin/"
+          cp -r client/dist "$out/client"
+          echo "$COMMIT" > "$out/COMMIT"
+          tar -C "$RUNNER_TEMP/bundle" -czf sky-karen-linux-x86_64.tar.gz sky-karen
+          ls -l sky-karen-linux-x86_64.tar.gz
+
+      # Start the bundled binary as the droplet will, with dummy credentials:
+      # it must start, load the enrichment data and answer /api/v1/status.
+      # It polls OpenSky only for viewers, so no request leaves the runner.
+      - name: Smoke test the bundle
+        run: |
+          dir="$RUNNER_TEMP/smoke"
+          mkdir -p "$dir"
+          tar -C "$dir" -xzf sky-karen-linux-x86_64.tar.gz
+          OPENSKY_CLIENT_ID=smoke OPENSKY_CLIENT_SECRET=smoke \
+            ENRICHMENT_DATA_DIR="$dir/sky-karen/data" \
+            HTTP_BIND_ADDR=127.0.0.1:18080 LOG_FORMAT=json RUST_LOG=info \
+            "$dir/sky-karen/bin/sky-karen" > "$dir/server.log" 2>&1 &
+          pid=$!
+          ok=
+          for _ in $(seq 30); do
+            if curl -fsS http://127.0.0.1:18080/api/v1/status > "$dir/status.json"; then ok=1; break; fi
+            sleep 1
+          done
+          kill "$pid" || true
+          cat "$dir/server.log"
+          [ -n "$ok" ] || { echo "the server never answered /api/v1/status" >&2; exit 1; }
+          cat "$dir/status.json"; echo
+          test -f "$dir/sky-karen/client/index.html"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sky-karen-linux-x86_64
+          path: sky-karen-linux-x86_64.tar.gz
+          retention-days: 90
+          if-no-files-found: error
