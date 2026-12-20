@@ -152,10 +152,15 @@ fn is_otlp(content_type: &HeaderValue) -> bool {
         || essence.eq_ignore_ascii_case("application/json")
 }
 
-/// A browser names the page's origin in `Origin`; it must be this server's
-/// own `Host`, so another site cannot post through the relay. A request
-/// without `Origin` is not from a cross-site page and passes.
+/// Whether the post comes from the page itself, so another site cannot post
+/// through the relay. A browser says so in `Sec-Fetch-Site`, which a page
+/// cannot set, and which stays `same-origin` behind a dev proxy that rewrites
+/// `Host`. Without it (an older browser), `Origin` must be this server's own
+/// `Host`. A request with neither is not from a cross-site page and passes.
 fn same_origin(headers: &HeaderMap) -> bool {
+    if let Some(site) = headers.get("sec-fetch-site") {
+        return site.as_bytes().eq_ignore_ascii_case(b"same-origin");
+    }
     let Some(origin) = headers.get(header::ORIGIN) else {
         return true;
     };
@@ -200,6 +205,24 @@ mod tests {
             header::ORIGIN,
             "http://localhost:5173"
         )])));
+    }
+
+    #[test]
+    fn sec_fetch_site_decides_when_the_browser_sends_it() {
+        let site = HeaderName::from_static("sec-fetch-site");
+        // Behind the Vite proxy: Host is the server's, Origin the page's.
+        assert!(same_origin(&headers(&[
+            (header::HOST, "127.0.0.1:8080"),
+            (header::ORIGIN, "http://localhost:5173"),
+            (site.clone(), "same-origin"),
+        ])));
+        for other in ["same-site", "cross-site", "none"] {
+            assert!(!same_origin(&headers(&[
+                (header::HOST, "localhost:5173"),
+                (header::ORIGIN, "http://localhost:5173"),
+                (site.clone(), other),
+            ])));
+        }
     }
 
     #[test]

@@ -112,7 +112,8 @@ headers itself. The relay:
 
 - exists only while server tracing is on;
 - accepts OTLP/HTTP protobuf or JSON bodies up to 1 MiB;
-- refuses posts whose `Origin` is another site;
+- refuses posts from another site: `Sec-Fetch-Site` must be `same-origin`,
+  or, from a browser that does not send it, `Origin` must match `Host`;
 - forwards at most 120 exports a minute in total;
 - gets no request span of its own.
 
