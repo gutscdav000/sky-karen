@@ -1,6 +1,7 @@
 // Flight mode scrubbing: where the tracked aircraft is at a time along its
 // trace, and how the playback bar maps to time. Pure: no DOM, no rendering.
 import type { Position } from "../../domain/flight.ts";
+import { FEET_PER_METRE } from "../../domain/earth.ts";
 import type { Trace, TraceLeg } from "../../domain/trace.ts";
 import { DEFAULT_MOTION_CONFIG } from "../../motion/config.ts";
 import {
@@ -11,7 +12,6 @@ import {
 } from "../../motion/curve.ts";
 import { norm, toLatLon, track, type Vec3 } from "../../motion/geo.ts";
 
-const FEET_PER_M = 1 / 0.3048;
 const KNOTS_PER_MPS = 3600 / 1852;
 
 /**
@@ -155,7 +155,7 @@ function pose(pos: Vec3, vel: Vec3, altM: number, heading: number): Position {
   return {
     lat,
     lon,
-    altitude: altM * FEET_PER_M,
+    altitude: altM * FEET_PER_METRE,
     heading: speed > 1e-3 ? track(pos, vel) : heading,
     speed: speed * KNOTS_PER_MPS,
   };
@@ -177,7 +177,7 @@ function hold(leg: TraceLeg, i: number, phase: ScrubPhase): ScrubSample {
     position: {
       lat,
       lon,
-      altitude: k.alt * FEET_PER_M,
+      altitude: k.alt * FEET_PER_METRE,
       heading,
       ...(gs === null ? {} : { speed: gs * KNOTS_PER_MPS }),
     },
@@ -246,7 +246,7 @@ export function sampleTrace(
         t: live.t,
         lat: p.lat,
         lon: p.lon,
-        alt: p.altitude / FEET_PER_M,
+        alt: p.altitude / FEET_PER_METRE,
         gs: null,
         trk: null,
         vr: null,

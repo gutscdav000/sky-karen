@@ -4,10 +4,7 @@
 //! callsigns and the data goes stale. If the aircraft is far from every leg of
 //! the route, the route is probably wrong for this flight and should not show.
 
-use crate::domain::{Meters, Position};
-
-/// The mean earth radius in meters (IUGG).
-const EARTH_RADIUS_M: f64 = 6_371_008.8;
+use crate::domain::{EARTH_RADIUS_M, Meters, Position};
 
 /// The distance check applied to a route before it is shown.
 #[derive(Debug, Clone, Copy, PartialEq)]

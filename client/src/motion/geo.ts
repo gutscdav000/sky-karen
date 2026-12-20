@@ -1,7 +1,9 @@
 // Unit-vector geometry on a spherical Earth. Working in 3D unit vectors avoids
 // special cases at the ±180° longitude line; the poles need only a fallback east axis.
 
-export const EARTH_RADIUS_M = 6_371_000;
+import { EARTH_RADIUS_M } from "../domain/earth.ts";
+
+export { EARTH_RADIUS_M };
 const D2R = Math.PI / 180;
 
 export type Vec3 = readonly [number, number, number];

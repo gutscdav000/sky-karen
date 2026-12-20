@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { EARTH_RADIUS_M } from "../src/domain/earth.ts";
 import {
   ChaseSmoother,
   DEFAULT_MOTION_CONFIG,
@@ -16,7 +17,7 @@ import {
 } from "../src/motion/synthetic.ts";
 import { parseMotionOverrides } from "../src/motion/params.ts";
 
-const R = 6_371_000;
+const R = EARTH_RADIUS_M;
 const FPS = 60;
 const FT = 0.3048;
 

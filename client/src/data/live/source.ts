@@ -33,11 +33,11 @@ import {
 import { LiveStore, toSample, type LiveChange, type LiveRow } from "./store.ts";
 import { AircraftDetailsCache } from "./aircraft.ts";
 import { loadTrace } from "./trace.ts";
+import { FEET_PER_METRE } from "../../domain/earth.ts";
 import type { TraceResult } from "../../domain/trace.ts";
 
-const FEET_PER_M = 1 / 0.3048;
 const KNOTS_PER_MPS = 3600 / 1852;
-const FPM_PER_MPS = 60 * FEET_PER_M;
+const FPM_PER_MPS = 60 * FEET_PER_METRE;
 /** OpenSky `position_source` codes (contract column `src`). */
 const POSITION_SOURCES: readonly PositionSource[] = [
   "ADS-B",
@@ -297,7 +297,8 @@ export class LiveSource implements FlightSource {
       return {
         lon: s.lon,
         lat: s.lat,
-        altitude: Math.round(s.alt * FEET_PER_M),
+        unit: s.pos,
+        altitude: Math.round(s.alt * FEET_PER_METRE),
         heading: s.heading,
         speed: s.speed * KNOTS_PER_MPS,
         opacity: s.opacity,
@@ -309,7 +310,7 @@ export class LiveSource implements FlightSource {
     return {
       lon: row?.lon ?? 0,
       lat: row?.lat ?? 0,
-      altitude: Math.round((row?.alt ?? 0) * FEET_PER_M),
+      altitude: Math.round((row?.alt ?? 0) * FEET_PER_METRE),
       heading: row?.trk ?? 0,
       speed: row?.gs == null ? undefined : row.gs * KNOTS_PER_MPS,
       opacity: 0,
@@ -325,7 +326,7 @@ export class LiveSource implements FlightSource {
       altitude:
         row.alt === null
           ? undefined
-          : Math.round((s?.alt ?? row.alt) * FEET_PER_M),
+          : Math.round((s?.alt ?? row.alt) * FEET_PER_METRE),
       onGround: row.gnd,
       speed:
         row.gs === null ? undefined : (s ? s.speed : row.gs) * KNOTS_PER_MPS,

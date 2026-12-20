@@ -1,4 +1,5 @@
 // Flight mode scrubbing: the bar ↔ time mapping, the trace curve, gaps, the
+import { EARTH_RADIUS_M } from "../src/domain/earth.ts";
 // join to live, the Explorer's scrub state and the trace refresh.
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { toTrace } from "../src/data/live/trace.ts";
@@ -32,7 +33,7 @@ import type { TraceResponse } from "../src/api/types.ts";
 
 const FT = 1 / 0.3048;
 const KT = 3600 / 1852;
-const R = 6_371_000;
+const R = EARTH_RADIUS_M;
 const metres = (
   a: { lat: number; lon: number },
   b: { lat: number; lon: number },

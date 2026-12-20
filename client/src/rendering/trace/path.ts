@@ -1,8 +1,14 @@
 // Pure geometry and colour of a trace path (flight mode). No three.js, no DOM.
 import type { AirPoint, Point } from "../../domain/flight.ts";
 import type { Trace, TraceLeg } from "../../domain/trace.ts";
+import { FEET_PER_METRE } from "../../domain/earth.ts";
+import {
+  angularDistance,
+  fromLatLon,
+  toLatLon,
+  type Vec3,
+} from "../../motion/geo.ts";
 
-const FEET_PER_M = 1 / 0.3048;
 const rad = Math.PI / 180;
 
 /** One drawn point of a trace: degrees and feet, like AirPoint. */
@@ -22,40 +28,28 @@ export function legPoints(leg: TraceLeg): PathPoint[] {
     return {
       lon: leg.lon[i],
       lat: leg.lat[i],
-      altitude: ground ? 0 : Math.max(0, alt * FEET_PER_M),
+      altitude: ground ? 0 : Math.max(0, alt * FEET_PER_METRE),
       ground,
     };
   });
 }
 
-type Vec = [number, number, number];
-const unit = (lon: number, lat: number): Vec => [
-  Math.cos(lat * rad) * Math.cos(lon * rad),
-  Math.cos(lat * rad) * Math.sin(lon * rad),
-  Math.sin(lat * rad),
-];
-const lonLat = ([x, y, z]: Vec): Point => [
-  Math.atan2(y, x) / rad,
-  Math.atan2(z, Math.hypot(x, y)) / rad,
-];
+const unit = ([lon, lat]: Point): Vec3 => fromLatLon(lat, lon);
+const lonLat = (v: Vec3): Point => {
+  const [lat, lon] = toLatLon(v);
+  return [lon, lat];
+};
 
 /** Great-circle distance between two points, degrees. */
 export function arcDeg(a: Point, b: Point): number {
-  const [ax, ay, az] = unit(a[0], a[1]);
-  const [bx, by, bz] = unit(b[0], b[1]);
-  const cross = Math.hypot(
-    ay * bz - az * by,
-    az * bx - ax * bz,
-    ax * by - ay * bx,
-  );
-  return Math.atan2(cross, ax * bx + ay * by + az * bz) / rad;
+  return angularDistance(unit(a), unit(b)) / rad;
 }
 
 /** The point a fraction f along the great circle from a to b. */
 export function slerp(a: Point, b: Point, f: number): Point {
-  const u = unit(a[0], a[1]),
-    v = unit(b[0], b[1]);
-  const omega = arcDeg(a, b) * rad;
+  const u = unit(a),
+    v = unit(b);
+  const omega = angularDistance(u, v);
   if (omega < 1e-9) return a;
   const s = Math.sin(omega);
   const ka = Math.sin((1 - f) * omega) / s,
@@ -213,9 +207,9 @@ export function pathFrame(
   max = 256,
 ): PathFrame {
   const all = paths.flat();
-  const sum: Vec = [0, 0, 0];
+  const sum: [number, number, number] = [0, 0, 0];
   for (const p of all) {
-    const u = unit(p.lon, p.lat);
+    const u = unit([p.lon, p.lat]);
     sum[0] += u[0];
     sum[1] += u[1];
     sum[2] += u[2];
