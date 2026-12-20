@@ -1,0 +1,171 @@
+import { afterEach, test } from "vitest";
+import assert from "node:assert/strict";
+import {
+  InMemorySpanExporter,
+  SimpleSpanProcessor,
+  TracerProvider,
+} from "@opentelemetry/sdk-trace";
+import {
+  bucketOf,
+  bucketRange,
+  Histogram,
+} from "../src/telemetry/histogram.ts";
+import {
+  DROPPED_MS,
+  FrameRecorder,
+  frameWindows,
+  measuredDrawStates,
+  measuredSceneSteps,
+} from "../src/telemetry/frames.ts";
+import { clientResource } from "../src/telemetry/otel.ts";
+import type { SceneSteps } from "../src/rendering/scene.ts";
+
+const exporter = new InMemorySpanExporter();
+const tracer = new TracerProvider({
+  spanProcessors: [new SimpleSpanProcessor({ exporter })],
+}).getTracer("test");
+afterEach(() => exporter.reset());
+
+/** A clock the test moves by hand, in ms. */
+function manualClock() {
+  let now = 0;
+  return { now: () => now, advance: (ms: number) => void (now += ms) };
+}
+
+test("every value falls in a bucket that contains it", () => {
+  for (const us of [0, 1, 15, 16, 17, 31, 32, 1000, 33_333, 2 ** 24 - 1]) {
+    const { low, width } = bucketRange(bucketOf(us));
+    assert.ok(low <= us && us < low + width, `${us} in [${low}, +${width})`);
+    assert.ok(width === 1 || width / low <= 1 / 16, `bucket too wide at ${us}`);
+  }
+});
+
+test("percentiles are within the bucket error", () => {
+  const h = new Histogram();
+  for (let i = 1; i <= 1000; i++) h.add(i / 10); // 0.1 … 100 ms
+  for (const [q, exact] of [
+    [0.5, 50],
+    [0.95, 95],
+    [0.99, 99],
+  ]) {
+    const got = h.quantile(q);
+    assert.ok(Math.abs(got - exact) / exact <= 0.0625, `p${q * 100}: ${got}`);
+  }
+  assert.equal(h.max, 100);
+  assert.equal(h.count, 1000);
+  h.reset();
+  assert.equal(h.quantile(0.5), 0);
+});
+
+test("a stage records its own time, without the stages inside it", () => {
+  const clock = manualClock();
+  const rec = new FrameRecorder(clock.now);
+  const steps = measuredSceneSteps(rec, {
+    convert: () => {
+      clock.advance(2);
+      // The first position call runs the motion model: 3 ms of it.
+      measuredDrawStates(rec, () => (clock.advance(3), new Map()))(0);
+      clock.advance(1);
+    },
+    instances: () => clock.advance(4),
+    overlay: () => clock.advance(0.5),
+    map: () => clock.advance(7),
+    render: () => clock.advance(6),
+  } as unknown as SceneSteps);
+  const loop = frameWindows(tracer, rec, {
+    view: () => "globe",
+    aircraft: () => 9,
+  });
+  loop.frame(100, () => {
+    clock.advance(1); // outside every stage: "other"
+    steps.convert([], undefined, 0);
+    steps.instances(0);
+    steps.render();
+  });
+  const [frame, model, convert, instances, , , render, other] = rec.phases;
+  assert.equal(frame.max, 17);
+  assert.equal(model.max, 3);
+  assert.equal(convert.max, 3);
+  assert.equal(instances.max, 4);
+  assert.equal(render.max, 6);
+  assert.equal(other.max, 1);
+});
+
+test("measured adapters forward arguments and results unchanged", () => {
+  const rec = new FrameRecorder();
+  const calls: unknown[][] = [];
+  const inner = {
+    convert: (...a: unknown[]) => void calls.push(["convert", ...a]),
+    instances: (...a: unknown[]) => void calls.push(["instances", ...a]),
+    overlay: (...a: unknown[]) => (calls.push(["overlay", ...a]), undefined),
+    map: (...a: unknown[]) => (calls.push(["map", ...a]), "drawn"),
+    render: () => void calls.push(["render"]),
+  } as unknown as SceneSteps;
+  const steps = measuredSceneSteps(rec, inner);
+  const list = [] as never[];
+  steps.convert(list, undefined, 5);
+  steps.instances(3);
+  const local = {} as never;
+  assert.equal(
+    (steps.map as (...a: unknown[]) => unknown)(local, "ctx", 7),
+    "drawn",
+  );
+  steps.render();
+  assert.deepEqual(calls, [
+    ["convert", list, undefined, 5],
+    ["instances", 3],
+    ["map", local, "ctx", 7],
+    ["render"],
+  ]);
+  const states = new Map([["a", {}]]);
+  assert.equal(measuredDrawStates(rec, () => states as never)(1), states);
+});
+
+test("a window becomes one frame.window span, ended early by a view change", () => {
+  const clock = manualClock();
+  const rec = new FrameRecorder(clock.now);
+  let view = "globe";
+  const loop = frameWindows(
+    tracer,
+    rec,
+    { view: () => view, aircraft: () => 120 },
+    10_000,
+  );
+  const draw = (ms: number) => () => clock.advance(ms);
+  clock.advance(1000);
+  loop.frame(1000, draw(5));
+  loop.frame(1033, draw(5));
+  loop.frame(1033 + DROPPED_MS + 10, draw(20)); // a late frame
+  view = "map";
+  loop.frame(1200, draw(8)); // ends the globe window
+  assert.equal(exporter.getFinishedSpans().length, 1);
+  const globe = exporter.getFinishedSpans()[0];
+  assert.equal(globe.name, "frame.window");
+  assert.equal(globe.parentSpanContext, undefined);
+  assert.equal(globe.attributes.view, "globe");
+  assert.equal(globe.attributes.frames, 3);
+  assert.equal(globe.attributes["frames.dropped"], 1);
+  assert.equal(globe.attributes.aircraft, 120);
+  assert.equal(globe.attributes["frame.max_ms"], 20);
+  assert.equal(globe.attributes["frame.interval.count"], 2);
+  assert.equal(
+    globe.attributes["render.count"],
+    undefined,
+    "no render stage ran",
+  );
+
+  loop.frame(1200 + 10_000, draw(8)); // the map window is 10 s old
+  const map = exporter.getFinishedSpans()[1];
+  assert.equal(map.attributes.view, "map");
+  assert.equal(map.attributes.frames, 1);
+  loop.stop();
+  assert.equal(exporter.getFinishedSpans().length, 3);
+});
+
+test("the resource names the build, the label and the browser", () => {
+  const r = clientResource("?trace=1&label=pixel-worker");
+  assert.equal(r["service.name"], "sky-karen-client");
+  assert.equal(r["service.version"], "dev");
+  assert.equal(r["app.label"], "pixel-worker");
+  assert.equal(clientResource("?trace=1")["app.label"], undefined);
+});

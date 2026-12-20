@@ -3,6 +3,23 @@
 // loads only when tracing is on. See docs/opentelemetry.md.
 import type { Fetch } from "../api/client.ts";
 import type { LivePorts } from "../data/live/source.ts";
+import type { SceneSteps } from "../rendering/scene.ts";
+
+/** What the frame telemetry reads from the app each frame. */
+export interface FrameContext {
+  /** What the camera shows: globe, region, map or chase. */
+  view(): string;
+  /** How many aircraft the scene draws from. */
+  aircraft(): number;
+}
+
+/** The frame loop's adapter: times each drawn frame (see frames.ts). */
+export interface FrameTelemetry {
+  /** Runs `draw`, one drawn frame at rAF time `now`, and returns its result. */
+  frame<R>(now: number, draw: () => R): R;
+  /** Sends the last window and stops observing. */
+  stop(): void;
+}
 
 /**
  * The traced adapters. Each takes a port's real adapter and returns one that
@@ -14,9 +31,14 @@ export interface Tracing {
   /**
    * One trace per live poll: the request, then each stage of applying it.
    * The first live source also traces the first load, from the navigation
-   * to the first up-to-date aircraft drawn.
+   * to the first up-to-date aircraft drawn. The motion model's per-frame
+   * run (`drawStates`) is measured with the frame stages.
    */
   live(ports: LivePorts): LivePorts;
+  /** Times each stage of drawing a frame. */
+  scene(steps: SceneSteps): SceneSteps;
+  /** Times each drawn frame and sends a `frame.window` span per window. */
+  frames(context: FrameContext): FrameTelemetry;
 }
 
 /** `?trace=1` (or a bare `?trace`) turns tracing on; `?trace=0` leaves it off. */

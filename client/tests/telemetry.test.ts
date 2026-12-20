@@ -126,6 +126,7 @@ function fakePorts(fetch: Fetch, calls: string[]): LivePorts {
       rebuild: () => void calls.push("rebuild"),
     },
     publish: (state) => void calls.push(`publish ready=${state.ready}`),
+    drawStates: () => new Map(),
   };
 }
 

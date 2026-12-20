@@ -99,7 +99,7 @@
 </script>
 
 <svelte:window onkeydown={key} />
-<MapViewport {app} {searchPanel} {controls} />
+<MapViewport {app} {searchPanel} {controls} {tracing} />
 <LiveLoading {app} />
 <header>
   <strong>

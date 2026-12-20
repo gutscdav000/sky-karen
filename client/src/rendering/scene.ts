@@ -54,6 +54,35 @@ export type Bounds = {
   bottom: number;
 };
 export type Scene = ReturnType<typeof createScene>;
+type LocalMap = ReturnType<typeof createLocal>;
+
+/**
+ * The stages of drawing one frame, in this order. `createScene` implements
+ * them; the `wrap` option can swap in adapters that time each one.
+ */
+export interface SceneSteps {
+  /**
+   * Pass 1 over the aircraft: each one's position at t (for a live source
+   * the first call also runs the motion model) as a point on the globe.
+   */
+  convert(list: readonly Flight[], f: Flight | undefined, t: number): void;
+  /**
+   * Pass 2 over what `convert` kept: cull off-screen aircraft, keep one per
+   * screen cell, pose each jet and upload the instances. `total` is the
+   * fleet size to reserve.
+   */
+  instances(total: number): void;
+  /** The 2D overlay drawn over the globe: labels, altitude marks. */
+  overlay: typeof annotate;
+  /** The close-up map view, which positions and draws every aircraft itself. */
+  map(
+    local: LocalMap,
+    ...args: Parameters<LocalMap["draw"]>
+  ): ReturnType<LocalMap["draw"]>;
+  /** three.js draws the globe scene. */
+  render(): void;
+}
+
 const FOOT = 0.3048;
 const KNOTS_PER_MPS = 3600 / 1852;
 export function createScene(
@@ -64,6 +93,7 @@ export function createScene(
   report: (status: Status) => void,
   flights: () => readonly Flight[],
   damping: () => ChaseDamping | undefined = () => undefined,
+  wrap: (steps: SceneSteps) => SceneSteps = (steps) => steps,
 ) {
   const orbit = new OrbitCamera();
   let local: ReturnType<typeof createLocal> | undefined;
@@ -145,6 +175,11 @@ export function createScene(
   const visibleJets: Flight[] = [];
   const pool = sceneFleet(scene);
   let fleet = pool.reserve(0);
+  // Between the two passes over the aircraft: the ones `convert` kept, their
+  // positions, and their globe points (x, y, z each). Reused every frame.
+  const kept: Flight[] = [];
+  const keptAt: Position[] = [];
+  let keptPoints = new Float64Array(0);
   const position = new T.Vector3(),
     ahead = new T.Vector3(),
     up = new T.Vector3(),
@@ -515,7 +550,8 @@ export function createScene(
     if (mapVisible && local) {
       container.dataset.mode = "map";
       mapJets ??= localJets(renderer);
-      local.draw(
+      steps.map(
+        local,
         context,
         t,
         f,
@@ -552,12 +588,21 @@ export function createScene(
         .addScaledVector(camera.up, 0.7);
       container.dataset.mode = "hidden";
       earth.visible = atmosphere.visible = true;
-      drawMarkers(list, undefined, t);
+      steps.convert(list, undefined, t);
+      steps.instances(list.length);
       routeProgress.value = 1;
       if (style !== "orbit") earth.material = globeMaterial(style) ?? night;
       regionalSurface(orbit.regionBlend);
-      annotate(context, camera, style, undefined, list, t, orbit.regionBlend);
-      renderer.render(scene, camera);
+      steps.overlay(
+        context,
+        camera,
+        style,
+        undefined,
+        list,
+        t,
+        orbit.regionBlend,
+      );
+      steps.render();
       return tilt;
     }
     const { now, cameraHeading } = chasePose(f, t);
@@ -654,13 +699,14 @@ export function createScene(
     earth.visible = atmosphere.visible = !chaseGround;
     const ribs = route.children[1];
     if (ribs) ribs.visible = !chase || style === "altitude";
-    drawMarkers(list, f, t);
+    steps.convert(list, f, t);
+    steps.instances(list.length);
     routeProgress.value =
       style === "blue-hour" && f.plan ? f.plan.progress(t) : 1;
     if (style !== "orbit") earth.material = globeMaterial(style) ?? night;
     regionalSurface(chase ? 0 : orbit.regionBlend);
     if (!chase)
-      annotate(
+      steps.overlay(
         context,
         camera,
         style,
@@ -670,7 +716,7 @@ export function createScene(
         orbit.regionBlend,
         routeEnds,
       );
-    renderer.render(scene, camera);
+    steps.render();
     return tilt;
   }
   /**
@@ -746,13 +792,34 @@ export function createScene(
     camera.near = exit.near * (near / exit.near) ** k;
     camera.updateProjectionMatrix();
   }
-  function drawMarkers(
-    list: readonly Flight[],
-    f: Flight | undefined,
-    t: number,
-  ) {
+  /** Pass 1: see `SceneSteps.convert`. */
+  function convert(list: readonly Flight[], f: Flight | undefined, t: number) {
+    kept.length = keptAt.length = 0;
+    if (chase) return;
+    if (keptPoints.length < list.length * 3)
+      keptPoints = new Float64Array(
+        Math.max(list.length * 3, keptPoints.length * 2),
+      );
+    for (let i = 0; i < list.length; i++) {
+      const other = list[i];
+      if (other === f) continue;
+      const there = other.position(t);
+      // Live aircraft fade in when they appear and out when their data is stale.
+      if ((there.opacity ?? 1) <= 0) continue;
+      airPoint(there, globeHeight, position);
+      const k = kept.length * 3;
+      keptPoints[k] = position.x;
+      keptPoints[k + 1] = position.y;
+      keptPoints[k + 2] = position.z;
+      kept.push(other);
+      keptAt.push(there);
+    }
+  }
+
+  /** Pass 2: see `SceneSteps.instances`. */
+  function instances(total: number) {
     camera.updateMatrixWorld();
-    fleet = pool.reserve(list.length);
+    fleet = pool.reserve(total);
     cells.clear();
     visibleJets.length = 0;
 
@@ -762,15 +829,14 @@ export function createScene(
     fleet.mesh.visible = !chase;
 
     if (!chase) {
-      for (let i = 0; i < list.length; i++) {
-        const other = list[i];
-        if (other === f) continue;
-        const there = other.position(t);
-        // Live aircraft fade in when they appear and out when their data is stale.
-        const opacity = there.opacity ?? 1;
-        if (opacity <= 0) continue;
-
-        airPoint(there, globeHeight, position);
+      for (let i = 0; i < kept.length; i++) {
+        const other = kept[i];
+        const there = keptAt[i];
+        position.set(
+          keptPoints[i * 3],
+          keptPoints[i * 3 + 1],
+          keptPoints[i * 3 + 2],
+        );
         const distance = camera.position.distanceTo(position);
 
         // Keep one representative per screen cell, in stable source order.
@@ -788,7 +854,7 @@ export function createScene(
         if (cells.has(cell)) continue;
         cells.add(cell);
         const index = visibleJets.push(other) - 1;
-        fleet.fade(index, opacity);
+        fleet.fade(index, there.opacity ?? 1);
         // A point just ahead along the heading, on the local tangent plane.
         const lon = there.lon * (Math.PI / 180),
           heading = there.heading * (Math.PI / 180);
@@ -805,6 +871,21 @@ export function createScene(
       fleet.mesh.count = visibleJets.length;
       fleet.commit();
     }
+  }
+
+  const steps = wrap({
+    convert,
+    instances,
+    overlay: annotate,
+    map: (local, ...args) => local.draw(...args),
+    render: () => renderer.render(scene, camera),
+  });
+
+  /** What the camera shows: the globe, a region, the close-up map or a chase. */
+  function view(): "globe" | "region" | "map" | "chase" {
+    if (chase) return "chase";
+    if (mapVisible) return "map";
+    return orbit.regionBlend > 0 ? "region" : "globe";
   }
 
   function dispose() {
@@ -842,6 +923,7 @@ export function createScene(
     reset,
     hit,
     render,
+    view,
     viewBox,
     setTrace,
     frameTrace,

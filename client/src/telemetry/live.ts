@@ -108,6 +108,7 @@ export function tracedLivePorts(
       }
     },
     steps,
+    drawStates: ports.drawStates, // Per frame: measured, not traced (frames.ts).
     publish: (state) => {
       ports.publish(state);
       if (state.ready) pageLoad?.end(true);
