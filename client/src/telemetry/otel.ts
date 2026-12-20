@@ -16,7 +16,7 @@ import { startPageLoad, type Interval } from "./firstload.ts";
  * The server relays these to the OTLP endpoint with its own credentials:
  * nothing secret is in the page.
  */
-const RELAY_URL = "/api/otel/v1/traces";
+const RELAY_URL = "/api/relay"; // RELAY_PATH in server/src/telemetry/relay.rs
 
 /**
  * Starts a provider that batches spans to the relay; returns the traced

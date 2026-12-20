@@ -127,10 +127,13 @@ never traces its own requests.
 
 The browser cannot hold the Grafana token: anything in the JavaScript bundle
 is public. So the browser posts its spans to the server instead, at
-`POST /api/otel/v1/traces` (same origin, outside the `/api/v1` contract). The
+`POST /api/relay` (same origin, outside the `/api/v1` contract). The
 server forwards each export to the same OTLP endpoint and adds the secret
 headers itself. The relay:
 
+- has a neutral path, because ad and tracker blockers drop requests to
+  paths like `/otel/` or `/v1/traces` (the page then shows
+  `ERR_BLOCKED_BY_CLIENT` and no browser spans arrive);
 - exists only while server tracing is on;
 - accepts OTLP/HTTP protobuf or JSON bodies up to 1 MiB;
 - refuses posts from another site: `Sec-Fetch-Site` must be `same-origin`,
