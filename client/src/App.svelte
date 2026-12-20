@@ -13,7 +13,9 @@
   import PlaybackBar from "./features/playback/PlaybackBar.svelte";
   import LiveLoading from "./features/live-loading/LiveLoading.svelte";
   import { sourceFor } from "./data.ts";
-  const app = new Explorer(sourceFor(location.search));
+  import type { Tracing } from "./telemetry/index.ts";
+  let { tracing }: { tracing?: Tracing } = $props();
+  const app = new Explorer(sourceFor(location.search, tracing));
   // ?probe: a read-only hook for the end-to-end check (tests/e2e/live-e2e.mjs).
   // It reads each flight's drawn position at the current playback time.
   if (new URLSearchParams(location.search).has("probe"))
@@ -117,7 +119,9 @@
   {:else if !panels.active}
     <button
       id="airport-picker"
-      title={app.activeAirport ? `${app.activeAirport.city} · Change airport` : "Find an airport"}
+      title={app.activeAirport
+        ? `${app.activeAirport.city} · Change airport`
+        : "Find an airport"}
       onclick={() => picker.openAirports()}
     >
       <PlaneLanding size={17} aria-hidden="true" />
@@ -158,7 +162,8 @@
   #airport {
     width: 54px;
   }
-  #airport, #airport-picker {
+  #airport,
+  #airport-picker {
     margin-left: auto;
     min-height: 34px;
     color: var(--accent);

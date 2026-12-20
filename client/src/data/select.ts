@@ -5,6 +5,7 @@ import { parseMotionOverrides } from "../motion/params.ts";
 import { SimSource } from "./simulation/source.ts";
 import { StubLiveSource } from "./dev/stub-live.ts";
 import { LiveSource } from "./live/source.ts";
+import type { Tracing } from "../telemetry/index.ts";
 
 /** URL parameters that are not MotionConfig overrides. */
 const APP_PARAMS = [
@@ -16,6 +17,7 @@ const APP_PARAMS = [
   "mockStep",
   "mockTrace",
   "probe",
+  "trace",
 ];
 
 /**
@@ -34,15 +36,23 @@ export function motionFromUrl(q: URLSearchParams): Partial<MotionConfig> {
   }
 }
 
-function liveSource(q: URLSearchParams, label: string, client: ApiClient) {
+function liveSource(
+  q: URLSearchParams,
+  label: string,
+  fetch: Fetch,
+  tracing: Tracing | undefined,
+) {
   const motion = motionFromUrl(q);
   return new LiveSource({
     label,
-    client,
+    client: new ApiClient("/api/v1", tracing ? tracing.fetch(fetch) : fetch),
     motion,
     fixedPollS: motion.nextPollS !== undefined,
+    ...(tracing ? { wrap: (ports) => tracing.live(ports) } : {}),
   });
 }
+
+const browserFetch: Fetch = (url, init) => globalThis.fetch(url, init);
 
 /** The test hook that `?source=mock-live&mockStep=N` adds to the page. */
 export interface MockControl {
@@ -111,27 +121,27 @@ function lazyMockFetch(
  *   (`&mockPoll=10` sets its poll interval in seconds, `&mockStep=0` holds
  *   its script for tests, `&mockTrace=down` answers every trace with 503);
  * - `?source=stub-live`: the dev-only stub with three parked aircraft.
+ *
+ * With `tracing`, a live source reads its ports through the traced adapters.
  */
-export function sourceFor(search: string): FlightSource {
+export function sourceFor(search: string, tracing?: Tracing): FlightSource {
   const q = new URLSearchParams(search);
   switch (q.get("source")) {
     case "stub-live":
       return new StubLiveSource();
     case "live":
-      return liveSource(q, "Live · OpenSky", new ApiClient("/api/v1"));
+      return liveSource(q, "Live · OpenSky", browserFetch, tracing);
     case "mock-live": {
       const poll = Number(q.get("mockPoll"));
       return liveSource(
         q,
         "Mock live · fixtures",
-        new ApiClient(
-          "/api/v1",
-          lazyMockFetch(
-            poll >= 1 ? poll : undefined,
-            mockScript(q),
-            q.get("mockTrace") === "down",
-          ),
+        lazyMockFetch(
+          poll >= 1 ? poll : undefined,
+          mockScript(q),
+          q.get("mockTrace") === "down",
         ),
+        tracing,
       );
     }
     default:

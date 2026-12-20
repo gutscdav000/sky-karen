@@ -6,7 +6,7 @@
 // then doubling up to `next_poll_s`. After idle time the server fetches new
 // data as soon as a viewer asks, so waiting a whole interval would leave the
 // page on old data. A `Retry-After` header is never undercut.
-import type { ApiClient, LiveResult } from "../../api/client.ts";
+import type { LiveApi, LiveResult } from "../../api/client.ts";
 import type { LiveResponse } from "../../api/types.ts";
 import type { BBox, Focus } from "../../domain/source.ts";
 
@@ -80,7 +80,7 @@ export class LivePoller {
   private readonly now: () => number;
 
   constructor(
-    private readonly client: ApiClient,
+    private readonly client: LiveApi,
     private readonly focus: () => Focus,
     private readonly onEvent: (e: PollEvent) => void,
     options: {
