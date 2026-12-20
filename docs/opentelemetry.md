@@ -192,6 +192,51 @@ request in flight at a time). The context is passed explicitly with
 enough because the API client calls `fetch` before its first `await`, and
 `onPoll` runs the steps synchronously.
 
+### Frame telemetry
+
+The polls above happen every 10 to 30 seconds; drawing happens every frame,
+about 30 times a second, for every aircraft. A span per frame would be far too
+many, so with `?trace=1` each stage of a frame feeds a histogram in memory
+(fixed size, no allocation per frame, percentiles within 6.25 %), and one
+`frame.window` span summarises every 10 s. A window also ends when the view
+changes or the page is hidden, so it describes one view.
+
+| Stage | Port | Real adapter | What it covers |
+| --- | --- | --- | --- |
+| `frame` | `FrameTelemetry.frame` | the rAF callback in `MapViewport.svelte` | the whole drawn frame |
+| `model.frame` | `LivePorts.drawStates` | `LiveSource` | the motion model for every aircraft |
+| `convert` | `SceneSteps.convert` | `createScene` | pass 1: each aircraft's position at t, as a globe point |
+| `instances` | `SceneSteps.instances` | `createScene` | pass 2: cull, one jet per screen cell, pose, upload |
+| `overlay` | `SceneSteps.overlay` | `annotate` | the 2D overlay over the globe |
+| `map` | `SceneSteps.map` | `local.draw` | the close-up map, which draws every aircraft itself |
+| `render` | `SceneSteps.render` | `renderer.render` | three.js draws the globe |
+| `other` | — | — | the frame's time outside every stage |
+
+The measured adapters (`client/src/telemetry/frames.ts`) time each call and
+record a stage's own time: `convert` excludes the motion model that its first
+position call runs. MapLibre's own drawing runs in its own animation frame,
+outside these stages; the blocking numbers include it.
+
+A `frame.window` span carries:
+
+- `view` (globe, region, map, chase), `aircraft` (the most in the window),
+  `frames`, `frames.dropped` (more than 50 ms after the previous frame);
+- for every stage that ran and for `frame.interval` (the gap between drawn
+  frames): `<stage>.p50_ms`, `.p95_ms`, `.p99_ms`, `.max_ms`, `.count`;
+- `blocking.count`, `blocking.ms`, `blocking.max_ms` and `blocking.source`:
+  long animation frames on Chromium (desktop and Android), long tasks on
+  older browsers, absent on Safari;
+- `heap.used_mb` (Chromium), `viewport`, `device.pixel_ratio`.
+
+Every client span's resource also names the build (`service.version`, the
+commit; `dev` outside the release build), the browser
+(`user_agent.original`, `browser.mobile`) and an optional label from the URL:
+`?trace=1&label=pixel-worker` sets `app.label`, to tell runs apart.
+
+Browsers round `performance.now()` to 0.1 ms or so; the stages that matter
+take milliseconds. With tracing off, the frame loop calls the frame body
+directly and the scene calls its own steps: no timing, no observers.
+
 ## Sampling and cost
 
 - Server-started traces are mostly OpenSky polls. One poll is three spans,
@@ -215,6 +260,15 @@ Explore → the Tempo data source (`grafanacloud-…-traces`) → TraceQL:
 { name = "GET /api/v1/aircraft/{icao24}/trace" } >> { name = "adsblol.trace" }
 ```
 
+Frame telemetry (switch the query type to a table, or use metrics queries):
+
+```text
+{ name = "frame.window" } | select(span.view, span.aircraft, span.frame.p95_ms, span.model.frame.p95_ms, span.convert.p95_ms, span.instances.p95_ms, span.render.p95_ms, span.blocking.ms)
+{ name = "frame.window" && resource.browser.mobile = true }
+{ name = "frame.window" && resource.app.label = "pixel-worker" && span.view = "globe" }
+{ name = "frame.window" } | quantile_over_time(span.frame.p95_ms, .5) by (resource.service.version)
+```
+
 ## Tests
 
 `server/tests/telemetry.rs` wires the traced adapters as `setup.rs` does and
@@ -225,5 +279,8 @@ links to that poll.
 
 `client/tests/telemetry.test.ts` does the same in the browser code with an
 in-memory exporter: `traceparent` only on `/api/v1/*`, span names, the body
-spans beside the request, and the fetch and the poll steps as children of `live.poll`, the first poll under
-`page.load`, which ends at the first `ready` or at the give-up time.
+spans beside the request, and the fetch and the poll steps as children of
+`live.poll`, the first poll under `page.load`, which ends at the first
+`ready` or at the give-up time. `client/tests/frames.test.ts` covers the
+histogram's error bound, each stage's own time, the measured adapters
+forwarding unchanged, and the `frame.window` spans.
