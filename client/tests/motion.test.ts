@@ -519,6 +519,83 @@ describe("MotionFrame buffers", () => {
   });
 });
 
+describe("segment cache", () => {
+  // Two samples 10 s apart; `lat` moves the whole segment.
+  const feed = (model: MotionModel, id: string, lat: number, now = 0) => {
+    for (const t of [0, 10])
+      model.ingest(
+        id,
+        {
+          t,
+          lat: lat + t * 0.01,
+          lon: 5,
+          alt: 1000 + lat,
+          gs: 110,
+          trk: 0,
+          vr: lat,
+        },
+        now,
+      );
+  };
+  const drawnAt = (model: MotionModel, id: string, now: number) =>
+    model.frame(now).find((s) => s.id === id);
+  /** A model that saw only `id`: its draws cannot use another track's cache. */
+  const fresh = (id: string, lat: number, now: number) => {
+    const model = new MotionModel({ delayS: 0 });
+    feed(model, id, lat, now);
+    return model;
+  };
+
+  test("another aircraft in a reused slot gets its own segment", () => {
+    const model = new MotionModel({ delayS: 0 });
+    feed(model, "a", 0);
+    drawnAt(model, "a", 4); // caches a's segment 0..10
+    const slot = model.draw(4).indexOf("a");
+    model.remove("a");
+    feed(model, "b", 3, 5); // same knot times, other positions
+    const want = fresh("b", 3, 5);
+    for (const now of [5, 6, 9]) {
+      expect(drawnAt(model, "b", now)).toEqual(drawnAt(want, "b", now));
+    }
+    expect(model.draw(9).indexOf("b")).toBe(slot);
+  });
+
+  test("a restarted track does not reuse its old segment", () => {
+    const model = new MotionModel({ delayS: 0 });
+    feed(model, "a", 0);
+    drawnAt(model, "a", 4);
+    model.remove("a");
+    feed(model, "a", -2, 5);
+    const want = fresh("a", -2, 5);
+    for (const now of [5, 6, 9]) {
+      expect(drawnAt(model, "a", now)).toEqual(drawnAt(want, "a", now));
+    }
+  });
+
+  test("a sample that arrives mid-segment keeps the drawn segment, then the next one is used", () => {
+    const third = {
+      t: 20,
+      lat: 0.3,
+      lon: 5.05,
+      alt: 1500,
+      gs: 120,
+      trk: 20,
+      vr: 2,
+    };
+    const model = new MotionModel({ delayS: 0 });
+    feed(model, "a", 0);
+    const before = drawnAt(model, "a", 4);
+    model.ingest("a", third, 4); // the segment at tau = 4 does not change
+    const want = new MotionModel({ delayS: 0 });
+    feed(want, "a", 0);
+    want.ingest("a", third, 0);
+    expect(drawnAt(want, "a", 4)).toEqual(before);
+    for (const now of [6, 10, 12, 19]) {
+      expect(drawnAt(model, "a", now)).toEqual(drawnAt(want, "a", now));
+    }
+  });
+});
+
 describe("ClockOffset", () => {
   test("first observation sets the offset; later ones are smoothed and slewed", () => {
     const c = new ClockOffset({
