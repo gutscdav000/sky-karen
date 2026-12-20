@@ -14,8 +14,11 @@
   import LiveLoading from "./features/live-loading/LiveLoading.svelte";
   import { sourceFor } from "./data.ts";
   import type { Tracing } from "./telemetry/index.ts";
-  let { tracing }: { tracing?: Tracing } = $props();
-  const app = new Explorer(sourceFor(location.search, { tracing }));
+  import type { Bench } from "./bench/index.ts";
+  let { tracing, bench }: { tracing?: Tracing; bench?: Bench } = $props();
+  const app = new Explorer(
+    sourceFor(location.search, { tracing, benchFetch: bench?.fetch }),
+  );
   // ?probe: a read-only hook for the end-to-end check (tests/e2e/live-e2e.mjs).
   // It reads each flight's drawn position at the current playback time.
   if (new URLSearchParams(location.search).has("probe"))
@@ -43,6 +46,7 @@
   let searchPanel = $state<HTMLDivElement>();
   let controls = $state<HTMLDivElement>();
   onMount(() => app.connect());
+  onMount(() => bench?.start(app));
   onMount(() => {
     const media = matchMedia("(max-width:759px), (max-height:550px)");
     const change = () => {
@@ -99,7 +103,13 @@
 </script>
 
 <svelte:window onkeydown={key} />
-<MapViewport {app} {searchPanel} {controls} {tracing} />
+<MapViewport
+  {app}
+  {searchPanel}
+  {controls}
+  {tracing}
+  segment={bench && (() => bench.segment())}
+/>
 <LiveLoading {app} />
 <header>
   <strong>

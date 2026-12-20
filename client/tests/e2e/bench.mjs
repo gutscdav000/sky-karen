@@ -1,78 +1,54 @@
-// Frame-time benchmark for the globe with a scaled simulator.
-// Usage (from client/): npm run bench [-- <aircraft> <frames>]
-// Defaults: 12000 aircraft, 300 measured frames. Requires Google Chrome.
-// Prints one JSON line per browser variant: update + render CPU time per frame,
-// and the same time after gl.finish(), which includes the GPU work.
-import { launchBrowser } from "./harness.mjs";
-import { createServer } from "vite";
+// The benchmark, driven from the command line: runs the in-app benchmark
+// (`?bench=1`, src/bench/) in Chrome N times, prints a markdown table and
+// optionally writes every result as JSON. See client/README.md ("Benchmark").
+//
+//   npm run bench -- [--url <url>] [--runs N] [--fleet 1000,5000,10000]
+//                    [--out file.json] [--label text] [--headed]
+//                    [--warmup s] [--phase s] [--settle s] [--mapWait s]
+//                    [--poll s] [--seed n]
+//
+// Without --url it builds the current tree and serves it locally.
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {
+  CLIENT,
+  RUN_OPTIONS,
+  baselineTable,
+  build,
+  commitOf,
+  machine,
+  parseArgs,
+  runOnce,
+  serve,
+} from "./bench-lib.mjs";
 
-const count = Number(process.argv[2] ?? 12000);
-const frames = Number(process.argv[3] ?? 300);
-const warmup = 30;
-const variants = {
-  gpu: ["--enable-gpu", "--use-angle=metal", "--ignore-gpu-blocklist"],
-  swiftshader: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
-};
-const stat = (xs) => {
-  const s = [...xs].sort((a, b) => a - b);
-  const mean = xs.reduce((a, b) => a + b, 0) / xs.length;
-  return { mean, p95: s[Math.floor(0.95 * s.length)], max: s.at(-1) };
-};
-const round = (_, v) => (typeof v === "number" ? Math.round(v * 100) / 100 : v);
-
-const server = await createServer({
-  server: { host: "127.0.0.1", port: 0 },
-  logLevel: "error",
-});
-await server.listen();
-const base = server.resolvedUrls.local[0];
+const o = parseArgs(
+  process.argv.slice(2),
+  { ...RUN_OPTIONS, url: "", out: "" },
+  ["headed"],
+);
+let server, tmp;
 try {
-  for (const [variant, args] of Object.entries(variants)) {
-    const browser = await launchBrowser(args);
-    try {
-      const p = await browser.newPage({
-        viewport: { width: 1280, height: 720 },
-      });
-      const errors = [];
-      p.on("pageerror", (e) => errors.push(e.message));
-      await p.goto(`${base}?simCount=${count}&bench`);
-      await p.waitForFunction(
-        (n) => window.__frames?.cpu.length >= n,
-        warmup + frames,
-        { timeout: 600000, polling: 500 },
-      );
-      const r = await p.evaluate(() => {
-        const gl = document
-          .querySelector("canvas[data-engine]")
-          .getContext("webgl2");
-        const info = gl.getExtension("WEBGL_debug_renderer_info");
-        return {
-          gpu: gl.getParameter(
-            info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER,
-          ),
-          cpu: window.__frames.cpu,
-          finished: window.__frames.finished,
-        };
-      });
-      const cut = (xs) => xs.slice(warmup, warmup + frames);
-      console.log(
-        JSON.stringify(
-          {
-            variant,
-            aircraft: count,
-            frames,
-            gpu: r.gpu,
-            updateRender: stat(cut(r.cpu)),
-            withGpuFinish: stat(cut(r.finished)),
-            errors,
-          },
-          round,
-        ),
-      );
-    } finally {
-      await browser.close();
-    }
+  let url = o.url;
+  if (!url) {
+    tmp = mkdtempSync(path.join(os.tmpdir(), "sky-karen-bench-"));
+    build(CLIENT, path.join(tmp, "dist"), commitOf(CLIENT));
+    server = await serve(path.join(tmp, "dist"));
+    url = server.url;
   }
+  const runs = [];
+  for (let i = 0; i < Number(o.runs); i++) {
+    console.error(`Run ${i + 1} of ${o.runs} on ${url} …`);
+    runs.push(await runOnce(url, o));
+  }
+  const results = { tool: "sky-karen-bench", url, machine: machine(), runs };
+  if (o.out) {
+    writeFileSync(o.out, JSON.stringify(results, null, 2) + "\n");
+    console.error(`Wrote ${o.out}`);
+  }
+  console.log(baselineTable(results));
 } finally {
-  await server.close();
+  await server?.close();
+  if (tmp) rmSync(tmp, { recursive: true, force: true });
 }

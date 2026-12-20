@@ -6,11 +6,17 @@ import { chromium } from "playwright-core";
 /**
  * Google Chrome by default. E2E_BROWSER_PATH runs another Chromium build
  * instead, for example Playwright's own on a machine without Chrome.
+ * `options` go to Playwright's launch, for example `{ headless: false }`.
  */
-export function launchBrowser(args = ["--enable-unsafe-swiftshader"]) {
+export function launchBrowser(
+  args = ["--enable-unsafe-swiftshader"],
+  options = {},
+) {
   const executablePath = process.env.E2E_BROWSER_PATH;
   return chromium.launch(
-    executablePath ? { executablePath, args } : { channel: "chrome", args },
+    executablePath
+      ? { executablePath, args, ...options }
+      : { channel: "chrome", args, ...options },
   );
 }
 

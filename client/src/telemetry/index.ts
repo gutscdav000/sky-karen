@@ -11,6 +11,19 @@ export interface FrameContext {
   view(): string;
   /** How many aircraft the scene draws from. */
   aircraft(): number;
+  /**
+   * Benchmark mode: the fleet × phase being measured, or undefined between
+   * phases. While set, a window lasts exactly one segment.
+   */
+  segment?(): FrameSegment | undefined;
+}
+
+/** One measured part of a benchmark run (see frames.ts). */
+export interface FrameSegment {
+  /** Added to the segment's `bench.phase` span. */
+  readonly attributes: Readonly<Record<string, string | number | boolean>>;
+  /** Receives the segment's summary: the span's attributes. */
+  done(summary: Record<string, string | number | boolean>): void;
 }
 
 /** The frame loop's adapter: times each drawn frame (see frames.ts). */

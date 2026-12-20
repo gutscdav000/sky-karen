@@ -30,8 +30,9 @@ before adding one.
   server + browser, no credits; also `just e2e`). By default it simulates fictional
   flights; `?source=live` polls the server's `/api/v1/live`. Its dependencies, build output and
   tooling stay inside `client/`; see `client/README.md`.
-  - `src/`: the app; `tests/`: unit tests (`*.test.ts`) and Playwright
-    browser checks (`*.mjs`); `public/`: images served as-is.
+  - `src/`: the app (`src/bench/`: the `?bench=1` benchmark); `tests/`: unit
+    tests (`*.test.ts`), Playwright browser checks and the `npm run bench*`
+    commands (`e2e/*.mjs`); `public/`: images served as-is.
 - `docs/opentelemetry.md`: how tracing works, server and browser.
 - Root: `README.md` (overview, formulas; figures in `assets/readme/`),
   `justfile` (runs `server/justfile` recipes; the client has npm scripts
