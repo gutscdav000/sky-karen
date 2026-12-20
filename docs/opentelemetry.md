@@ -17,6 +17,8 @@ browser live.poll  bbox, result, epoch, rows   live.poll       lane, kind, cost
 │ └ server GET /api/v1/live  status, live.*    └ store.ingest    epoch, accepted, stale
 │   ├ live.wait_for_current                          ▲
 │   └ store.read  epoch ── span link ────────────────┘
+├ body.read  body.chars                        (downloading the body)
+├ body.parse                                   (JSON.parse)
 ├ clock.observe
 ├ store.apply  upserted, removed
 ├ model.ingest
@@ -148,7 +150,11 @@ How the browser side works:
 - **Traced fetch.** The API client takes a `Fetch` port; the traced one
   gives every request a client span, and requests to `/api/v1/*` carry a
   `traceparent` header: `00-<trace id>-<span id of the fetch span>-<flags>`.
-  `window.fetch` itself is not patched.
+  `window.fetch` itself is not patched. The request span ends when the
+  headers arrive; the response's `json()` adds `body.read` (the download)
+  and `body.parse` (`JSON.parse`) beside it. For a large `/live` snapshot
+  these are most of the poll's time. Validating the parsed body is not a
+  port: it is the gap between `body.parse` and `clock.observe`.
 - **Propagation.** The server's request span reads that header and becomes a
   child of the browser's fetch span. That header is the only link between
   the two sides.
@@ -218,6 +224,6 @@ exports to an in-memory exporter. It checks that a `/live` request with a
 links to that poll.
 
 `client/tests/telemetry.test.ts` does the same in the browser code with an
-in-memory exporter: `traceparent` only on `/api/v1/*`, span names, and the
-fetch and the poll steps as children of `live.poll`, the first poll under
+in-memory exporter: `traceparent` only on `/api/v1/*`, span names, the body
+spans beside the request, and the fetch and the poll steps as children of `live.poll`, the first poll under
 `page.load`, which ends at the first `ready` or at the give-up time.
