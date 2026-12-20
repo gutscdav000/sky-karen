@@ -249,6 +249,9 @@ export class Membership {
   }
 
   has(id: string, table: SlotTable): boolean {
+    // The usual case, once per aircraft per frame: nothing pending.
+    if (this.added.size === 0 && this.removed.size === 0)
+      return table.slots.has(id);
     if (this.removed.has(id)) return false;
     return this.added.has(id) || table.slots.has(id);
   }

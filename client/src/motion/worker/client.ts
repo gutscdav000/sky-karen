@@ -36,7 +36,7 @@ export interface WorkerMotionOptions {
   config?: Partial<MotionConfig>;
   /**
    * Called once if the worker fails (an error, a bad message, or no frame
-   * within `timeoutMs`). The engine stops; the caller replaces it.
+   * within `timeoutMs` and 10 draw calls). The engine stops; the caller replaces it.
    */
   onFailure(reason: string): void;
   /** Called with the worker's draw time (ms) of each frame put to use. */
@@ -47,8 +47,13 @@ export interface WorkerMotionOptions {
   timeoutMs?: number;
 }
 
-/** Draw calls closer than this, or further apart, do not change the cadence. */
+/** Draw calls further apart than this do not change the cadence. */
 const MAX_GAP_S = 0.25;
+/**
+ * Draw calls a request may stay unanswered before the timeout counts. A
+ * hidden or frozen page makes none, so a resumed page does not fail at once.
+ */
+const MIN_WAITS = 10;
 const CADENCE_ALPHA = 0.2;
 
 export class WorkerMotion implements MotionEngine {
@@ -65,6 +70,8 @@ export class WorkerMotion implements MotionEngine {
   private spare: ArrayBuffer | undefined;
   private inFlight = false;
   private sentAt = 0;
+  /** Draw calls since the request in flight was sent. */
+  private waits = 0;
   private lastServerNow = NaN;
   /** Mean seconds between draw calls. */
   private interval = 1 / 60;
@@ -133,22 +140,33 @@ export class WorkerMotion implements MotionEngine {
     if (this.failed) return this.frame;
     this.flush();
     if (this.next) this.use(this.next);
+    // Only a call past the last one is a new frame: a read at an earlier
+    // time (the card reads at whole seconds) neither moves the cadence nor
+    // asks for a frame.
     const gap = serverNow - this.lastServerNow;
-    if (gap > 0 && gap < MAX_GAP_S)
-      this.interval += CADENCE_ALPHA * (gap - this.interval);
-    this.lastServerNow = serverNow;
+    const ahead = !(gap <= 0); // NaN on the first call.
+    if (ahead) {
+      if (gap < MAX_GAP_S)
+        this.interval += CADENCE_ALPHA * (gap - this.interval);
+      this.lastServerNow = serverNow;
+    }
     if (!this.inFlight) {
-      const buffer = this.spare;
-      this.spare = undefined;
-      this.inFlight = true;
-      this.sentAt = this.now();
-      this.post(
-        { type: "draw", serverNow: serverNow + this.interval, buffer },
-        buffer ? [buffer] : [],
-      );
-    } else if (this.now() - this.sentAt > this.timeoutMs)
+      if (ahead) this.request(serverNow + this.interval);
+    } else if (
+      ++this.waits >= MIN_WAITS &&
+      this.now() - this.sentAt > this.timeoutMs
+    )
       this.fail(`no frame from the motion worker in ${this.timeoutMs} ms`);
     return this.frame;
+  }
+
+  private request(serverNow: number): void {
+    const buffer = this.spare;
+    this.spare = undefined;
+    this.inFlight = true;
+    this.waits = 0;
+    this.sentAt = this.now();
+    this.post({ type: "draw", serverNow, buffer }, buffer ? [buffer] : []);
   }
 
   /** Sends the pending batch now. */

@@ -295,11 +295,18 @@ describe("WorkerMotion", () => {
     const b = engine({ now: () => ms, timeoutMs: 100 });
     b.e.draw(1);
     ms = 50;
-    b.e.draw(1.05);
+    for (let i = 1; i <= 5; i++) b.e.draw(1 + i / 100);
     expect(b.failures).toEqual([]);
+    // A page that was frozen: long ago, but few frames since.
+    ms = 10_000;
+    for (let i = 1; i <= 3; i++) b.e.draw(2 + i / 100);
+    expect(b.failures).toEqual([]);
+    const c = engine({ now: () => ms, timeoutMs: 100 });
+    ms = 0;
+    c.e.draw(1);
     ms = 150;
-    b.e.draw(1.1);
-    expect(b.failures).toEqual(["no frame from the motion worker in 100 ms"]);
+    for (let i = 1; i <= 10; i++) c.e.draw(1 + i / 100);
+    expect(c.failures).toEqual(["no frame from the motion worker in 100 ms"]);
   });
 
   test("the host reports a protocol mismatch as an error", () => {
@@ -307,6 +314,23 @@ describe("WorkerMotion", () => {
     const host = new MotionWorkerHost((m) => out.push(m));
     host.handle({ type: "init", protocol: PROTOCOL + 1, config: {} });
     expect(out[0]).toMatchObject({ type: "error" });
+  });
+
+  test("a read at an earlier time asks for no frame and keeps the cadence", () => {
+    const { w, e } = engine();
+    e.ingest("a", sample(100, 0), 110);
+    let t = 110;
+    for (let i = 0; i < 10; i++) {
+      w.pump();
+      e.draw((t += 1 / 30));
+    }
+    w.pump();
+    const before = w.sent.filter((m) => m.type === "draw").length;
+    e.draw(110); // The card, at a whole second.
+    expect(w.sent.filter((m) => m.type === "draw").length).toBe(before);
+    e.draw((t += 1 / 30));
+    const last = w.sent.filter((m) => m.type === "draw").at(-1)!;
+    expect(last.type === "draw" && last.serverNow - t).toBeCloseTo(1 / 30, 2);
   });
 
   test("adopt keeps a buffer only if every slot fits", () => {

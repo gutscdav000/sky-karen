@@ -74,7 +74,7 @@ The live app accepts the same `MotionConfig` URL parameters as the smoothing lab
 
 ### Motion worker
 
-By default the live app runs the motion model in a Web Worker (`src/motion/worker/`), so the main thread only renders. `?motion=main` runs it on the main thread instead, and `?motion=worker` forces the worker. If the browser has no `Worker`, or the worker fails (an error, or no frame for 2 s), the app logs a warning and moves the model to the main thread; the aircraft then start again from their last sample and fade in.
+By default the live app runs the motion model in a Web Worker (`src/motion/worker/`), so the main thread only renders. `?motion=main` runs it on the main thread instead, and `?motion=worker` forces the worker. If the browser has no `Worker`, or the worker fails (an error, or no frame for 2 s and 10 rendered frames), the app logs a warning and moves the model to the main thread; the aircraft then start again from their last sample and fade in.
 
 - The main thread keeps the poller and the store. It sends each poll's ingests and removals to the worker as one batch.
 - Each rendered frame uses the newest frame the worker has finished, then asks the worker to draw the next one, one frame interval ahead (the mean gap between recent frames). The drawn positions are therefore up to about one frame old; telemetry reports this as `model.age`.
