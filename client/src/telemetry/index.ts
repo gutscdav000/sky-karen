@@ -11,7 +11,11 @@ import type { LivePorts } from "../data/live/source.ts";
 export interface Tracing {
   /** Spans each request; adds `traceparent` to /api/v1 requests. */
   fetch(inner: Fetch): Fetch;
-  /** One trace per live poll: the request, then each stage of applying it. */
+  /**
+   * One trace per live poll: the request, then each stage of applying it.
+   * The first live source also traces the first load, from the navigation
+   * to the first up-to-date aircraft drawn.
+   */
   live(ports: LivePorts): LivePorts;
 }
 
@@ -23,6 +27,7 @@ export function tracingWanted(search: string): boolean {
 
 /** Loads the SDK chunk and starts exporting to the server's span relay. */
 export async function loadTracing(): Promise<Tracing> {
+  const start = performance.now();
   const { startTracing } = await import("./otel.ts");
-  return startTracing();
+  return startTracing(start);
 }

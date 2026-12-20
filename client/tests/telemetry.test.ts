@@ -13,6 +13,8 @@ import type { PollEvent } from "../src/data/live/poller.ts";
 import type { LiveChange } from "../src/data/live/store.ts";
 import { spanName, tracedFetch } from "../src/telemetry/fetch.ts";
 import { tracedLivePorts } from "../src/telemetry/live.ts";
+import { GIVE_UP_MS, startPageLoad } from "../src/telemetry/firstload.ts";
+import type { FeedState } from "../src/domain/source.ts";
 import { tracingWanted } from "../src/telemetry/index.ts";
 
 const exporter = new InMemorySpanExporter();
@@ -94,8 +96,78 @@ function fakePorts(fetch: Fetch, calls: string[]): LivePorts {
       ingestModel: () => void calls.push("ingestModel"),
       rebuild: () => void calls.push("rebuild"),
     },
+    publish: (state) => void calls.push(`publish ready=${state.ready}`),
   };
 }
+
+const feed = (ready: boolean): FeedState => ({
+  status: "ok",
+  attribution: [],
+  ready,
+});
+
+/** A timer that runs only when told to. */
+function manualTimer() {
+  let pending: (() => void) | undefined;
+  return {
+    timer: {
+      setTimeout: (fn: () => void) => ((pending = fn), 1),
+      clearTimeout: () => (pending = undefined),
+    } as unknown as Pick<typeof globalThis, "setTimeout" | "clearTimeout">,
+    fire: () => pending?.(),
+    get pending() {
+      return pending !== undefined;
+    },
+  };
+}
+
+test("the first poll joins page.load, which ends at the first ready", async () => {
+  const calls: string[] = [];
+  const { timer } = manualTimer();
+  const load = startPageLoad(tracer, "/", { startMs: 10, endMs: 30 }, timer);
+  const traced = tracedLivePorts(
+    tracer,
+    fakePorts(tracedFetch(tracer, recordingFetch().fetch), calls),
+    load,
+  );
+  await traced.api.live({});
+  traced.onPoll({ kind: "not-modified" });
+  await traced.api.live({});
+  traced.onPoll({ kind: "not-modified" });
+  traced.publish(feed(false));
+  assert.equal(
+    spans().filter((s) => s.name === "page.load").length,
+    0,
+    "page.load ended before ready",
+  );
+  traced.publish(feed(true));
+  traced.publish(feed(true));
+  assert.deepEqual(calls.slice(-3), [
+    "publish ready=false",
+    "publish ready=true",
+    "publish ready=true",
+  ]);
+
+  const page = named("page.load");
+  assert.equal(page.parentSpanContext, undefined);
+  assert.equal(page.attributes.ready, true);
+  assert.equal(page.attributes["url.path"], "/");
+  const sdk = named("tracing.load");
+  assert.equal(sdk.parentSpanContext?.spanId, page.spanContext().spanId);
+  assert.equal(sdk.duration[0] * 1e3 + sdk.duration[1] / 1e6, 20);
+  const [first, second] = spans().filter((s) => s.name === "live.poll");
+  assert.equal(first!.parentSpanContext?.spanId, page.spanContext().spanId);
+  assert.equal(second!.parentSpanContext, undefined, "later polls are roots");
+  assert.notEqual(second!.spanContext().traceId, page.spanContext().traceId);
+});
+
+test("a load that never gets ready ends after the give-up time", () => {
+  const t = manualTimer();
+  startPageLoad(tracer, "/", { startMs: 0, endMs: 1 }, t.timer);
+  assert.ok(t.pending, `no give-up timer (${GIVE_UP_MS} ms)`);
+  t.fire();
+  assert.equal(named("page.load").attributes.ready, false);
+});
 
 test("one poll is one trace: onPoll's steps are children of live.poll", async () => {
   const calls: string[] = [];
