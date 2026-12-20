@@ -15,7 +15,7 @@
   import { sourceFor } from "./data.ts";
   import type { Tracing } from "./telemetry/index.ts";
   let { tracing }: { tracing?: Tracing } = $props();
-  const app = new Explorer(sourceFor(location.search, tracing));
+  const app = new Explorer(sourceFor(location.search, { tracing }));
   // ?probe: a read-only hook for the end-to-end check (tests/e2e/live-e2e.mjs).
   // It reads each flight's drawn position at the current playback time.
   if (new URLSearchParams(location.search).has("probe"))
