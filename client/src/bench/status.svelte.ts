@@ -23,6 +23,11 @@ export interface BenchResult {
   viewport: string;
   /** `?fps=`: `auto` (adaptive), `30` or `60` (forced); see `frames.capped` per phase. */
   frameRate: string;
+  /**
+   * `?motion=`: where the motion model ran at the end (`main` or `worker`);
+   * each phase's `motion.mode` says where it ran then.
+   */
+  motion: string;
   seed: number;
   fleets: number[];
   warmupS: number;

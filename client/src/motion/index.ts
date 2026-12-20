@@ -11,6 +11,7 @@ export {
   MOTION_PHASES,
   MotionFrame,
   MotionModel,
+  usableSample,
   type DrawPose,
   type DrawState,
   type MotionPhase,

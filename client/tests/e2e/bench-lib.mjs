@@ -14,7 +14,10 @@ export const CLIENT = path.resolve(
   "../..",
 );
 
-/** The frame stages of telemetry/frames.ts, then the gap between frames. */
+/**
+ * The frame stages of telemetry/frames.ts, the gap between frames, then the
+ * motion worker's draw time and the age of the positions drawn.
+ */
 export const STAGES = [
   "frame",
   "model.frame",
@@ -25,6 +28,8 @@ export const STAGES = [
   "render",
   "other",
   "frame.interval",
+  "model.worker",
+  "model.age",
 ];
 
 /** The run options every command takes, with their defaults. */
@@ -39,6 +44,7 @@ export const RUN_OPTIONS = {
   poll: "",
   seed: "",
   fps: "",
+  motion: "",
 };
 
 /**
@@ -73,6 +79,7 @@ export function benchQuery(o) {
     "poll",
     "seed",
     "fps",
+    "motion",
   ])
     if (o[k] !== "" && o[k] !== undefined) q.set(k, String(o[k]));
   return `?${q}`;
@@ -296,6 +303,9 @@ export function describe(results) {
     `${runs.length} run${runs.length === 1 ? "" : "s"}`,
     `build ${[...new Set(runs.map((x) => x.build))].join(", ")}`,
     r.label ? `label ${r.label}` : undefined,
+    r.motion
+      ? `motion ${[...new Set(runs.map((x) => x.motion))].join(", ")}`
+      : undefined,
     r.browser ? `Chrome ${r.browser}` : r.userAgent,
     r.gpu ? `GPU ${r.gpu}` : undefined,
     m

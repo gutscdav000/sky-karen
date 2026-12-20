@@ -353,6 +353,23 @@ describe("LiveSource readiness (the loading overlay)", () => {
     expect(changes).toBeGreaterThan(0);
   });
 
+  test("a position read tells listeners after it returns, not during it", async () => {
+    const s = source();
+    let reading = false;
+    const during: boolean[] = [];
+    s.subscribe(() => during.push(reading));
+    data(s, full);
+    during.length = 0;
+    reading = true;
+    draw(s, full); // Becomes ready inside a position read.
+    reading = false;
+    expect(s.feed().ready).toBe(true);
+    expect(during).toEqual([]);
+    await Promise.resolve();
+    expect(during).toEqual([false]);
+    s.subscribe(() => {})();
+  });
+
   test("current data with no aircraft in view is ready", () => {
     const s = source();
     const empty = {

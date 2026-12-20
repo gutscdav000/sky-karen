@@ -96,6 +96,8 @@ export interface FlightSource {
    * markers. Same values as `position(t)` of each flight.
    */
   fleetFrame?(t: number): FleetFrame;
+  /** Live sources only: where the motion model runs, `main` or `worker`. */
+  motionMode?(): "main" | "worker";
   /** The current flights. The array is replaced, not mutated, on update. */
   flights(): readonly Flight[];
   /**

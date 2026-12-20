@@ -6,6 +6,8 @@ import { SimSource } from "./simulation/source.ts";
 import { StubLiveSource } from "./dev/stub-live.ts";
 import { LiveSource } from "./live/source.ts";
 import type { Tracing } from "../telemetry/index.ts";
+import type { MotionMode } from "../motion/engine.ts";
+import { spawnMotionWorker } from "../motion/worker/spawn.ts";
 
 /** URL parameters that are not MotionConfig overrides. */
 const APP_PARAMS = [
@@ -18,7 +20,28 @@ const APP_PARAMS = [
   "mockTrace",
   "probe",
   "trace",
+  "motion",
 ];
+
+/**
+ * Where live sources run the motion model by default; `?motion=main` or
+ * `?motion=worker` overrides it. See client/README.md ("Motion worker").
+ */
+export const DEFAULT_MOTION_MODE: MotionMode = "worker";
+
+/**
+ * The motion mode the URL asks for (`?motion=main|worker`), else the
+ * default. The worker needs the `Worker` API; without it, the main thread.
+ */
+export function motionMode(
+  q: URLSearchParams,
+  hasWorker = typeof Worker !== "undefined",
+): MotionMode {
+  const asked = q.get("motion");
+  const mode =
+    asked === "main" || asked === "worker" ? asked : DEFAULT_MOTION_MODE;
+  return mode === "worker" && hasWorker ? "worker" : "main";
+}
 
 /**
  * MotionConfig overrides from the URL, with the same names as the smoothing
@@ -48,6 +71,7 @@ function liveSource(
     client: new ApiClient("/api/v1", tracing ? tracing.fetch(fetch) : fetch),
     motion,
     fixedPollS: motion.nextPollS !== undefined,
+    ...(motionMode(q) === "worker" ? { motionWorker: spawnMotionWorker } : {}),
     ...(tracing ? { wrap: (ports) => tracing.live(ports) } : {}),
   });
 }

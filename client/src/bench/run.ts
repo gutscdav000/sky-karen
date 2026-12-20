@@ -143,7 +143,7 @@ export function createBench(options: BenchOptions): Bench {
         if (app.chasing) app.chase(false);
         app.deselect();
       }
-      status.result = result(started);
+      status.result = result(started, app);
       status.state = "done";
     } catch (e) {
       status.error = (e as Error).message;
@@ -154,7 +154,7 @@ export function createBench(options: BenchOptions): Bench {
     }
   }
 
-  function result(started: Date): BenchResult {
+  function result(started: Date, app: Explorer): BenchResult {
     const nav = navigator as Navigator & {
       userAgentData?: { mobile: boolean };
     };
@@ -168,6 +168,7 @@ export function createBench(options: BenchOptions): Bench {
       devicePixelRatio,
       viewport: `${innerWidth}x${innerHeight}`,
       frameRate: rateMode(location.search),
+      motion: app.source.motionMode?.() ?? "none",
       seed: options.seed,
       fleets: options.fleets,
       warmupS: options.warmupS,

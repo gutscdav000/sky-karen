@@ -128,6 +128,7 @@ function fakePorts(fetch: Fetch, calls: string[]): LivePorts {
     },
     publish: (state) => void calls.push(`publish ready=${state.ready}`),
     drawStates: () => new MotionModel().draw(0),
+    workerDraw: () => void calls.push("workerDraw"),
   };
 }
 

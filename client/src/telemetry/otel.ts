@@ -16,6 +16,7 @@ import {
   frameWindows,
   measuredDrawStates,
   measuredSceneSteps,
+  measuredWorkerDraw,
 } from "./frames.ts";
 
 /**
@@ -66,6 +67,7 @@ export function tracingWith(tracer: Tracer, sdk: Interval): Tracing {
       return {
         ...traced,
         drawStates: measuredDrawStates(frames, traced.drawStates),
+        workerDraw: measuredWorkerDraw(frames, traced.workerDraw),
       };
     },
     scene: (steps) => measuredSceneSteps(frames, steps),

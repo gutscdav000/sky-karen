@@ -4,7 +4,7 @@
 // `frame.window` span summarises every window:
 //
 //   frame.window   view, aircraft, frames, frames.dropped, frames.capped,
-//                  frame.rate.mode, viewport, …
+//                  frame.rate.mode, motion.mode, viewport, …
 //                  <phase>.p50_ms / .p95_ms / .p99_ms / .max_ms / .count
 //                  frame.interval.*, blocking.*, heap.used_mb
 //
@@ -20,6 +20,11 @@
 // model) and the `SceneSteps` of `rendering/scene.ts`. A stage's time is its
 // own: `convert` excludes the motion model run inside its first
 // `fleetFrame` or position call. `other` is the frame's time outside every stage.
+//
+// Two series are not main-thread stages and are not part of `frame`:
+// `model.worker`, the motion worker's draw time of each frame put to use
+// (`LivePorts.workerDraw`), and `model.age`, how far the drawn positions lag
+// the time asked for (0 on the main thread, about one frame with the worker).
 import type { Tracer } from "@opentelemetry/api";
 import type { LivePorts } from "../data/live/source.ts";
 import type { SceneSteps } from "../rendering/scene.ts";
@@ -35,10 +40,21 @@ export const PHASES = [
   "map",
   "render",
   "other",
+  "model.worker",
+  "model.age",
 ] as const;
-const [FRAME, MODEL, CONVERT, INSTANCES, OVERLAY, MAP, RENDER, OTHER] = [
-  0, 1, 2, 3, 4, 5, 6, 7,
-];
+const [
+  FRAME,
+  MODEL,
+  CONVERT,
+  INSTANCES,
+  OVERLAY,
+  MAP,
+  RENDER,
+  OTHER,
+  WORKER,
+  AGE,
+] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
 
 export const WINDOW_MS = 10_000;
 /**
@@ -87,18 +103,36 @@ export class FrameRecorder {
   }
 }
 
-/** `drawStates`, timed as `model.frame`. */
+/**
+ * `drawStates`, timed as `model.frame`; the age of the frame it returns
+ * (the time asked for minus the time drawn for, at least 0) as `model.age`.
+ */
 export function measuredDrawStates(
   rec: FrameRecorder,
   inner: LivePorts["drawStates"],
 ): LivePorts["drawStates"] {
   return (serverNow) => {
     rec.begin(MODEL);
+    let f;
     try {
-      return inner(serverNow);
+      f = inner(serverNow);
     } finally {
       rec.end();
     }
+    if (Number.isFinite(f.serverNow))
+      rec.phases[AGE].add((serverNow - f.serverNow) * 1000);
+    return f;
+  };
+}
+
+/** `workerDraw`: each worker draw time as `model.worker`. */
+export function measuredWorkerDraw(
+  rec: FrameRecorder,
+  inner: LivePorts["workerDraw"],
+): LivePorts["workerDraw"] {
+  return (drawMs) => {
+    rec.phases[WORKER].add(drawMs);
+    inner(drawMs);
   };
 }
 
@@ -256,6 +290,7 @@ export function frameWindows(
   const wall = (ms: number) => performance.timeOrigin + ms;
   function flush(end: number) {
     const frames = rec.phases[FRAME].count;
+    const motion = context.motion?.();
     if (frames > 0 && view !== undefined) {
       const attributes: Record<string, string | number | boolean> = {
         view,
@@ -264,6 +299,7 @@ export function frameWindows(
         "frames.dropped": rec.dropped,
         "frames.capped": capped,
         ...(context.rate && { "frame.rate.mode": context.rate().mode }),
+        ...(motion && { "motion.mode": motion }),
         ...screenAttributes(),
         ...blocking?.take(),
         ...segment?.attributes,
