@@ -12,11 +12,13 @@
 //! The governor, the store and the trails are pure logic over [`crate::domain`] types: no
 //! I/O, no async, no wire formats.
 
+mod data;
 pub mod governor;
 mod service;
 mod store;
 mod trail;
 
+pub use data::{LiveData, LockedData};
 pub use service::{
     Budget, Clock, Intervals, LastFetch, LiveConfig, LiveService, LiveStatus, StatesSource,
     SystemClock,

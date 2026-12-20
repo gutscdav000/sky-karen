@@ -285,6 +285,17 @@ pub enum Lane {
     Focus,
 }
 
+impl Lane {
+    /// The lane's name in logs and spans: `overview` or `focus`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Overview => "overview",
+            Self::Focus => "focus",
+        }
+    }
+}
+
 /// Why the governor asks for a poll. It decides which budget rules apply.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PollKind {
@@ -296,6 +307,19 @@ pub enum PollKind {
     /// The hourly 1-credit poll when the budget is exhausted. It can use the
     /// reserve, and its response header shows if credits came back.
     Probe,
+}
+
+impl PollKind {
+    /// The kind's name in logs and spans: `scheduled`, `cold_start` or
+    /// `probe`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Scheduled => "scheduled",
+            Self::ColdStart => "cold_start",
+            Self::Probe => "probe",
+        }
+    }
 }
 
 /// A poll to send now. Give it back to [`Governor::record_poll`].

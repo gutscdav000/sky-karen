@@ -20,7 +20,6 @@ impl Client {
     ///
     /// # Errors
     /// See [`Error`].
-    #[tracing::instrument(skip(self), fields(%icao24))]
     pub async fn live_track(&self, icao24: Icao24) -> Result<Option<Track>, Error> {
         let params = [("icao24", icao24.to_string()), ("time", "0".to_owned())];
         let reply = self.call(Bucket::Tracks, "tracks/all", &params).await?;

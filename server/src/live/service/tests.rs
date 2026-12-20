@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::domain::{AircraftState, Icao24, Latitude, Longitude};
-use crate::opensky::Area;
+use crate::opensky::{Area, StatesQuery};
 
 /// Wall time derived from tokio's clock, so it follows paused time.
 struct TokioClock {
@@ -93,11 +93,8 @@ const fn slot(query: &StatesQuery) -> usize {
 }
 
 impl StatesSource for Fake {
-    fn states(
-        &self,
-        query: &StatesQuery,
-    ) -> impl Future<Output = Result<Snapshot, opensky::Error>> + Send {
-        let query = *query;
+    fn states(&self, poll: &Poll) -> impl Future<Output = Result<Snapshot, opensky::Error>> + Send {
+        let query = poll.query;
         let script = Arc::clone(&self.script);
         let now = self.clock.now();
         let at_s = self.clock.start.elapsed().as_secs();

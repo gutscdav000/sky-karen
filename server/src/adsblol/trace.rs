@@ -16,7 +16,6 @@ impl Client {
     /// # Errors
     /// [`Error::BudgetExhausted`] before sending if the budget is spent, plus
     /// the errors described on [`Error`].
-    #[tracing::instrument(skip(self), fields(%icao24))]
     pub async fn trace(&self, icao24: Icao24, span: TraceSpan) -> Result<Option<Trace>, Error> {
         let path = format!("1/trace/{}/{icao24}", span.path_segment());
         let reply = self.call(&path).await?;

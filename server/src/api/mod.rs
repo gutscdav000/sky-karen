@@ -21,19 +21,18 @@ use tokio::net::TcpListener;
 use tower_http::compression::CompressionLayer;
 use tower_http::trace::TraceLayer;
 
-use crate::adsblol;
 use crate::enrichment::{RoutePlausibility, StaticData};
 
 pub use aircraft::{LiveFlight, LiveLookup, NoLiveData, source};
 pub use error::ApiError;
-pub use live::{LiveFeed, VIEWER_ID_HEADER, server_status};
+pub use live::{LiveFeed, LiveResponse, VIEWER_ID_HEADER, server_status};
 pub use meta::{LiveMeta, live_meta};
-pub use routeset::RoutesetCacheSettings;
+pub use routeset::{RouteSource, RoutesetCacheSettings};
 pub use status::{
     BudgetStatus, BuildInfo, LastFetch, LiveHealth, NotStarted, PollIntervals, ServerStatus,
     StatusSource,
 };
-pub use trace::{LiveTrail, TraceCacheSettings};
+pub use trace::{LiveTrail, TraceCacheSettings, TraceSource};
 
 /// What the handlers share.
 #[derive(Clone)]
@@ -98,7 +97,7 @@ impl AppState {
     /// Otherwise, and on any failure, it shows the local route database's
     /// route. Without this call, only the local database is used.
     #[must_use]
-    pub fn with_routeset(mut self, client: adsblol::Client, cache: RoutesetCacheSettings) -> Self {
+    pub fn with_routeset(mut self, client: impl RouteSource, cache: RoutesetCacheSettings) -> Self {
         self.routeset = Some(Arc::new(routeset::RoutesetLookup::new(client, cache)));
         self
     }
@@ -108,7 +107,7 @@ impl AppState {
     /// budget to `/status` as provider `adsblol`, bucket `trace`. Without
     /// this call, the trace endpoint answers `503 upstream_unavailable`.
     #[must_use]
-    pub fn with_trace(mut self, client: adsblol::Client, cache: TraceCacheSettings) -> Self {
+    pub fn with_trace(mut self, client: impl TraceSource, cache: TraceCacheSettings) -> Self {
         self.trace = Some(Arc::new(trace::TraceLookup::new(client, cache)));
         self
     }
@@ -132,11 +131,18 @@ impl std::fmt::Debug for AppState {
     }
 }
 
-/// The `/api/v1` routes, with gzip compression and request tracing.
+/// The `/api/v1` routes, with gzip compression and request logging.
 ///
 /// Every path that no route matches gets `404 not_found` in the contract's
 /// error shape.
 pub fn router(state: AppState) -> Router {
+    routes(state).layer(TraceLayer::new_for_http())
+}
+
+/// The `/api/v1` routes with gzip compression, without a request span
+/// layer: [`router`] adds the plain one, and the telemetry module adds one
+/// that joins the client's trace.
+pub fn routes(state: AppState) -> Router {
     Router::new()
         .route("/api/v1/live", get(live::get_live))
         .route("/api/v1/status", get(status::get_status))
@@ -145,7 +151,6 @@ pub fn router(state: AppState) -> Router {
         .fallback(unknown_route)
         .with_state(state)
         .layer(CompressionLayer::new().gzip(true))
-        .layer(TraceLayer::new_for_http())
 }
 
 async fn unknown_route(uri: Uri) -> ApiError {

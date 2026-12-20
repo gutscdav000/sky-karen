@@ -18,8 +18,9 @@ use tower::ServiceExt;
 
 use sky_karen::api::{self, AppState, BuildInfo, NotStarted};
 use sky_karen::domain::{AircraftState, Icao24, Latitude, Longitude, Position, Snapshot};
+use sky_karen::live::governor::Poll;
 use sky_karen::live::{Clock, LiveConfig, LiveService, StatesSource};
-use sky_karen::opensky::{self, StatesQuery};
+use sky_karen::opensky;
 
 /// How long the scripted OpenSky takes to answer.
 const OPENSKY_LATENCY: Duration = Duration::from_secs(1);
@@ -45,7 +46,7 @@ struct SlowOpenSky {
 impl StatesSource for SlowOpenSky {
     fn states(
         &self,
-        _query: &StatesQuery,
+        _poll: &Poll,
     ) -> impl Future<Output = Result<Snapshot, opensky::Error>> + Send {
         let clock = self.clock.clone();
         async move {

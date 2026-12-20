@@ -3,22 +3,35 @@
 //! This is the one place that knows how the pieces are wired together.
 
 use std::error::Error as StdError;
+use std::future::Future;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
 
 use jiff::Timestamp;
-
 use thiserror::Error;
+use tokio::runtime::Handle;
+use tracing_subscriber::Layer as _;
+use tracing_subscriber::layer::SubscriberExt as _;
+use tracing_subscriber::util::SubscriberInitExt as _;
 
 use crate::config::{Config, LogFormat, LoggingConfig, OpenSkyConfig};
 use sky_karen::adsblol;
-use sky_karen::api::{self, AppState, BuildInfo};
+use sky_karen::api::{
+    self, AppState, BuildInfo, LiveFeed, LiveLookup, LiveTrail, RouteSource, RoutesetCacheSettings,
+    TraceCacheSettings, TraceSource,
+};
+use sky_karen::domain::Snapshot;
 use sky_karen::enrichment::{
     AircraftDb, AirportDb, LoadError, RouteDb, RoutePlausibility, StaticData, layout,
 };
-use sky_karen::live::{LiveConfig, LiveService, governor::InvalidConfig};
+use sky_karen::live::governor::{InvalidConfig, Poll};
+use sky_karen::live::{LiveConfig, LiveService, StatesSource};
 use sky_karen::opensky::{self, Client};
+use sky_karen::telemetry::{
+    self, ExportError, PollSpans, Relay, Telemetry, TracedLiveData, TracedLiveFeed,
+    TracedLiveLookup, TracedLiveTrail, TracedRouteSource, TracedStatesSource, TracedTraceSource,
+};
 
 /// The constructed application: every dependency, ready to use.
 #[derive(Debug)]
@@ -30,11 +43,14 @@ pub(crate) struct App {
     /// The live service: the governor, the viewer registry and the aircraft
     /// store. The router reads it; it does not poll until
     /// [`LiveService::spawn`] starts it inside a tokio runtime.
-    pub live: Arc<LiveService>,
-    /// The HTTP API routes.
+    pub live: Arc<LiveService<Source>>,
+    /// The HTTP API routes, and the span relay while tracing is on.
     pub router: axum::Router,
     /// Where the HTTP server listens.
     pub http_bind_addr: SocketAddr,
+    /// The span exporter while tracing is on. Shut it down after the server
+    /// stops, so the last spans are sent.
+    pub telemetry: Option<Telemetry>,
 }
 
 /// Why [`setup`] failed.
@@ -55,42 +71,136 @@ pub(crate) enum SetupError {
     /// The live settings were rejected.
     #[error("could not build the live service")]
     Live(#[from] InvalidConfig),
+
+    /// The span exporter could not be built.
+    #[error("could not start tracing")]
+    Telemetry(#[from] ExportError),
+
+    /// The span relay could not be built.
+    #[error("could not build the span relay")]
+    Relay(#[source] reqwest::Error),
 }
 
 /// Installs logging and constructs the application from `config`.
+///
+/// When `config.tracing` is set, it also starts the span exporter, and the
+/// application reads its ports through the `Traced*` adapters of
+/// [`telemetry`]; otherwise it uses the plain adapters and nothing traces.
+/// Call it inside the tokio runtime: the exporter sends from it.
 ///
 /// # Errors
 ///
 /// Returns [`SetupError`] if logging is already initialized or a dependency
 /// rejects its configuration.
 pub(crate) fn setup(config: Config) -> Result<App, SetupError> {
-    init_logging(config.logging)?;
+    let telemetry = config
+        .tracing
+        .as_ref()
+        .map(|settings| Telemetry::start(settings, Handle::current()))
+        .transpose()?;
+    init_logging(config.logging, telemetry.as_ref())?;
     let opensky = build_opensky(config.opensky)?;
     let adsblol = adsblol::Client::new(config.adsblol)?;
-    let live = Arc::new(build_live(opensky.clone(), config.live)?);
-    let router = api::router(
-        AppState::new(live.clone(), build_info())
-            .with_aircraft(
-                Arc::new(load_static_data(&config.enrichment_data_dir)),
+    let data = Arc::new(load_static_data(&config.enrichment_data_dir));
+    let caches = (config.routeset_cache, config.trace_cache);
+    let (live, router) = match &config.tracing {
+        None => {
+            let live = Arc::new(build_live(Source::Plain(opensky.clone()), config.live)?);
+            let ports = Ports {
+                feed: live.clone(),
+                lookup: live.clone(),
+                trail: live.clone(),
+                routes: adsblol.clone(),
+                traces: adsblol.clone(),
+            };
+            (
                 live.clone(),
-                RoutePlausibility::default(),
+                api::router(app_state(&live, ports, data, caches)),
             )
-            .with_live(live.clone())
-            // Free and only for the selected aircraft; it does not spend
-            // the daily budget that history requests use.
-            .with_routeset(adsblol.clone(), config.routeset_cache)
-            // Spends the daily ADSB.lol budget, one request per cache miss.
-            .with_trace(adsblol.clone(), config.trace_cache)
-            // Free: the trail comes from the OpenSky polls above.
-            .with_trail(live.clone()),
-    );
+        }
+        Some(settings) => {
+            let spans = Arc::new(PollSpans::default());
+            let source = TracedStatesSource::new(opensky.clone(), spans.clone());
+            let live = Arc::new(
+                build_live(Source::Traced(source), config.live)?
+                    .map_data(|inner| TracedLiveData::new(inner, spans.clone())),
+            );
+            let ports = Ports {
+                feed: Arc::new(TracedLiveFeed::new(live.clone(), spans)),
+                lookup: Arc::new(TracedLiveLookup::new(live.clone())),
+                trail: Arc::new(TracedLiveTrail::new(live.clone())),
+                routes: TracedRouteSource::new(adsblol.clone()),
+                traces: TracedTraceSource::new(adsblol.clone()),
+            };
+            let relay = Arc::new(Relay::new(settings).map_err(SetupError::Relay)?);
+            let routes = api::routes(app_state(&live, ports, data, caches)).merge(relay.routes());
+            (live, telemetry::traced_router(routes))
+        }
+    };
     Ok(App {
         live,
         opensky,
         adsblol,
         router,
         http_bind_addr: config.http_bind_addr,
+        telemetry,
     })
+}
+
+/// The adapters the HTTP API reads through: the live service and the
+/// ADSB.lol client themselves, or their traced wrappers.
+struct Ports<R, T> {
+    feed: Arc<dyn LiveFeed>,
+    lookup: Arc<dyn LiveLookup>,
+    trail: Arc<dyn LiveTrail>,
+    routes: R,
+    traces: T,
+}
+
+fn app_state<R: RouteSource, T: TraceSource>(
+    live: &Arc<LiveService<Source>>,
+    ports: Ports<R, T>,
+    data: Arc<StaticData>,
+    (routeset_cache, trace_cache): (RoutesetCacheSettings, TraceCacheSettings),
+) -> AppState {
+    AppState::new(live.clone(), build_info())
+        .with_aircraft(data, ports.lookup, RoutePlausibility::default())
+        .with_live(ports.feed)
+        // Free and only for the selected aircraft; it does not spend
+        // the daily budget that history requests use.
+        .with_routeset(ports.routes, routeset_cache)
+        // Spends the daily ADSB.lol budget, one request per cache miss.
+        .with_trace(ports.traces, trace_cache)
+        // Free: the trail comes from the OpenSky polls.
+        .with_trail(ports.trail)
+}
+
+/// The live service's OpenSky source: the client, or the client traced.
+#[derive(Debug)]
+pub(crate) enum Source {
+    /// Tracing is off.
+    Plain(Client),
+    /// Tracing is on.
+    Traced(TracedStatesSource<Client>),
+}
+
+impl StatesSource for Source {
+    fn states(&self, poll: &Poll) -> impl Future<Output = Result<Snapshot, opensky::Error>> + Send {
+        let poll = *poll;
+        async move {
+            match self {
+                Self::Plain(client) => StatesSource::states(client, &poll).await,
+                Self::Traced(traced) => traced.states(&poll).await,
+            }
+        }
+    }
+
+    fn remaining_credits(&self) -> Option<u32> {
+        match self {
+            Self::Plain(client) => StatesSource::remaining_credits(client),
+            Self::Traced(traced) => traced.remaining_credits(),
+        }
+    }
 }
 
 /// The crate version, plus the commit from `SKY_KAREN_GIT_COMMIT` if it was
@@ -132,21 +242,25 @@ fn load_or_empty<T: Default>(source: &'static str, result: Result<T, LoadError>)
     })
 }
 
-fn build_live(opensky: Client, config: LiveConfig) -> Result<LiveService, InvalidConfig> {
+fn build_live(source: Source, config: LiveConfig) -> Result<LiveService<Source>, InvalidConfig> {
     // The seed only spreads 429 retries; it need not be unpredictable.
     let seed = u64::try_from(Timestamp::now().as_nanosecond()).unwrap_or_default();
-    LiveService::new(opensky, config, seed)
+    LiveService::new(source, config, seed)
 }
 
-fn init_logging(config: LoggingConfig) -> Result<(), SetupError> {
-    let logs = tracing_subscriber::fmt()
-        .with_env_filter(config.filter)
-        .with_writer(std::io::stderr);
-    match config.format {
-        LogFormat::Text => logs.try_init(),
-        LogFormat::Json => logs.json().try_init(),
-    }
-    .map_err(SetupError::Logging)
+/// Logs to stderr, filtered by `RUST_LOG`; with `telemetry`, also exports
+/// the crate's spans, whatever `RUST_LOG` says.
+fn init_logging(config: LoggingConfig, telemetry: Option<&Telemetry>) -> Result<(), SetupError> {
+    let logs = tracing_subscriber::fmt::layer().with_writer(std::io::stderr);
+    let logs = match config.format {
+        LogFormat::Text => logs.boxed(),
+        LogFormat::Json => logs.json().boxed(),
+    };
+    tracing_subscriber::registry()
+        .with(logs.with_filter(config.filter))
+        .with(telemetry.map(Telemetry::layer))
+        .try_init()
+        .map_err(|error| SetupError::Logging(Box::new(error)))
 }
 
 fn build_opensky(config: OpenSkyConfig) -> Result<Client, opensky::Error> {

@@ -1,0 +1,167 @@
+# OpenTelemetry tracing
+
+Sky Karen can trace a request from the browser through the Rust server and
+export the spans to Grafana Cloud Tempo. Tracing is off by default. When it
+is off, there is no exporter, no extra span and no extra network call.
+
+## What a trace shows
+
+One `/api/v1/live` poll is one trace. The OpenSky poll that produced the data
+is a separate trace, because the server polls OpenSky on its own schedule and
+not inside the request. The request's store read links to that trace.
+
+```text
+Trace A: one client poll                       Trace B: one OpenSky poll
+browser  poll                                  live.poll       lane, kind, cost
+└ browser  HTTP GET /api/v1/live               ├ opensky.states  rows, credits_remaining
+  └ server GET /api/v1/live  status, live.*    └ store.ingest    epoch, accepted, stale
+    ├ live.wait_for_current                          ▲
+    └ store.read  epoch ── span link ────────────────┘
+```
+
+The browser spans arrive with the client tracing PR (see [Browser](#browser)).
+Until then, the server span is a trace root, or a child of any caller that
+sends a W3C `traceparent` header.
+
+## Design: traced adapters, no span code in the logic
+
+The code has ports: traits in Rust, interfaces in TypeScript, each with a
+real adapter. A span is added by a second adapter, `Traced<Name>`. It
+implements the same port, holds the real adapter, forwards every call
+unchanged and only opens a span around it. When tracing is on, the wiring
+(`server/src/setup.rs`) passes the traced adapter instead of the real one.
+The domain, the live service, the handlers and the plain adapters contain no
+span code.
+
+```rust
+impl<S: TraceSource> TraceSource for TracedTraceSource<S> {
+    fn trace(&self, icao24: Icao24, span: TraceSpan) -> BoxFuture<'_, …> {
+        let request = tracing::info_span!("adsblol.trace", icao24 = %icao24, found = Empty);
+        let sent = self.inner.trace(icao24, span).instrument(request.clone());
+        Box::pin(async move { let result = sent.await; /* record found or error */ result })
+    }
+}
+```
+
+Two places are not ports and use middleware instead:
+
+- **The request span.** A `tower-http` `TraceLayer` with our own span
+  constructor (`server/src/telemetry/http.rs`). It reads `traceparent` and
+  makes the request span a child of the browser's span. A handler adds facts
+  to its response as a plain extension (`LiveResponse` for `/live`: full or
+  delta, body size), and the layer records them. Handlers never touch spans.
+- **The exporter.** `tracing-opentelemetry` turns `tracing` spans into
+  OpenTelemetry spans. Code that logs with `tracing::info!` inside a span
+  becomes an event on that span.
+
+### Server ports and their traced adapters
+
+| Port | Real adapter | Traced adapter | Span |
+| --- | --- | --- | --- |
+| `live::StatesSource` | `opensky::Client` | `TracedStatesSource` | `live.poll` (root) → `opensky.states` |
+| `live::LiveData` | `LockedData` (store + trails) | `TracedLiveData` | `store.ingest` under `live.poll` |
+| `api::LiveFeed` | `LiveService` | `TracedLiveFeed` | `store.read` (links to its poll), `live.wait_for_current` |
+| `api::LiveTrail` | `LiveService` | `TracedLiveTrail` | `live.trail` |
+| `api::LiveLookup` | `LiveService` | `TracedLiveLookup` | `live.lookup` |
+| `api::TraceSource` | `adsblol::Client` | `TracedTraceSource` | `adsblol.trace` |
+| `api::RouteSource` | `adsblol::Client` | `TracedRouteSource` | `adsblol.routeset` |
+
+`StatesSource::states` takes the governor's `Poll`, so the poll span records
+the governor's decision: lane, kind and cost. The poll is two port calls,
+`states` and then `ingest`. `PollSpans`, shared by the two traced adapters,
+keeps the `live.poll` span open between them, one slot per lane. A lane has
+at most one poll in flight. It also remembers which poll produced each recent
+epoch, which is how `store.read` links to it.
+
+A cache in front of ADSB.lol is not a port. A hit shows as a request with no
+`adsblol.*` child span.
+
+## Server configuration
+
+| Variable | Meaning |
+| --- | --- |
+| `OTEL_TRACES_EXPORTER` | `otlp` turns tracing on. Unset or `none`: off. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP/HTTP base URL. Spans go to `<endpoint>/v1/traces`. |
+| `OTEL_EXPORTER_OTLP_HEADERS` | Secret. `Authorization=Basic%20<base64 of instance_id:token>` for Grafana Cloud. |
+| `OTEL_TRACES_SAMPLER_ARG` | Share of server-started traces kept, 0 to 1 (default 1). |
+
+For Grafana Cloud, the endpoint is the stack's OTLP gateway, for example
+`https://otlp-gateway-prod-us-east-2.grafana.net/otlp`. The token is an
+access policy token with the `traces:write` scope. The endpoint and headers
+are kept in `server/.env.prd.enc` (SOPS) and in the git-ignored
+`server/.env`. The SOPS file also sets `OTEL_TRACES_EXPORTER=otlp`, so
+production (and `just serve-prd`) traces every request; `server/.env` does
+not. To trace in dev:
+
+```sh
+OTEL_TRACES_EXPORTER=otlp just serve       # dev, with server/.env
+```
+
+The exporter batches spans on its own thread and sends them as protobuf
+through the crate's own `reqwest` on the tokio runtime. On shutdown the
+server sends the spans still queued. Only spans from the `sky_karen` crate at
+info level or above are exported, whatever `RUST_LOG` says, so the exporter
+never traces its own requests.
+
+## Browser
+
+The browser cannot hold the Grafana token: anything in the JavaScript bundle
+is public. So the browser posts its spans to the server instead, at
+`POST /api/otel/v1/traces` (same origin, outside the `/api/v1` contract). The
+server forwards each export to the same OTLP endpoint and adds the secret
+headers itself. The relay:
+
+- exists only while server tracing is on;
+- accepts OTLP/HTTP protobuf or JSON bodies up to 1 MiB;
+- refuses posts from another site: `Sec-Fetch-Site` must be `same-origin`,
+  or, from a browser that does not send it, `Origin` must match `Host`;
+- forwards at most 120 exports a minute in total;
+- gets no request span of its own.
+
+How the browser side works:
+
+- **SDK.** The OpenTelemetry JS web SDK runs in the page and creates spans
+  just like the server SDK does. A batch processor exports them as OTLP/HTTP.
+- **Fetch instrumentation.** It wraps `window.fetch`. Every request gets a
+  client span, and requests to `/api/v1/*` carry a `traceparent` header:
+  `00-<trace id>-<span id of the fetch span>-<flags>`.
+- **Propagation.** The server's request span reads that header and becomes a
+  child of the browser's fetch span. That header is the only link between
+  the two sides.
+- **Sampling.** The last header field is the sampled flag. The server's
+  sampler is parent-based: a trace the browser started keeps the browser's
+  decision, whatever `OTEL_TRACES_SAMPLER_ARG` says.
+
+The client implementation, with its `?trace=1` switch and its traced
+adapters, is described here once it lands.
+
+## Sampling and cost
+
+- Server-started traces are mostly OpenSky polls. One poll is three spans,
+  each about 0.5 KB. At one poll every 10 to 30 seconds per lane, that comes
+  to tens of MB a day. Lower `OTEL_TRACES_SAMPLER_ARG` to keep less.
+- At runtime, a span costs a few allocations and a channel send, and the
+  export is one HTTP request every few seconds from a background thread.
+  With tracing off, none of it runs.
+- At build time, the OpenTelemetry crates and `prost` add a few minutes to a
+  clean build. No second HTTP client is compiled: the exporter uses the
+  crate's `reqwest`.
+
+## Finding traces in Grafana
+
+Explore → the Tempo data source (`grafanacloud-…-traces`) → TraceQL:
+
+```text
+{ resource.service.name = "sky-karen-server" && name = "GET /api/v1/live" }
+{ name = "live.poll" && span.lane = "overview" }
+{ name = "opensky.states" && status = error }
+{ name = "GET /api/v1/aircraft/{icao24}/trace" } >> { name = "adsblol.trace" }
+```
+
+## Tests
+
+`server/tests/telemetry.rs` wires the traced adapters as `setup.rs` does and
+exports to an in-memory exporter. It checks that a `/live` request with a
+`traceparent` continues that trace, that the poll is its own trace with
+`opensky.states` and `store.ingest` under `live.poll`, and that `store.read`
+links to that poll.
