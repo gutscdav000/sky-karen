@@ -1,6 +1,7 @@
 // Traced live ports: one trace per poll.
 //
 //   live.poll                  bbox, since; then result, epoch, rows
+//                              (the first poll: a child of page.load)
 //   ├ GET /api/v1/live         (the traced Fetch) → the server's spans
 //   ├ clock.observe
 //   ├ store.apply              upserted, removed
@@ -19,9 +20,19 @@ import {
   type Tracer,
 } from "@opentelemetry/api";
 import type { LivePorts, PollSteps } from "../data/live/source.ts";
+import type { PageLoad } from "./firstload.ts";
 
-export function tracedLivePorts(tracer: Tracer, ports: LivePorts): LivePorts {
+/**
+ * `ports`, with a span around each call. With `pageLoad`, the first poll
+ * joins that trace, and the first `ready` the source publishes ends it.
+ */
+export function tracedLivePorts(
+  tracer: Tracer,
+  ports: LivePorts,
+  pageLoad?: PageLoad,
+): LivePorts {
   let open: Span | undefined;
+  let firstPoll = pageLoad;
   const step = <T>(
     name: string,
     run: () => T,
@@ -58,13 +69,19 @@ export function tracedLivePorts(tracer: Tracer, ports: LivePorts): LivePorts {
     api: {
       live: (request = {}) => {
         open?.end(); // A poll whose result never arrived.
-        const span = tracer.startSpan("live.poll", {
-          root: true,
-          attributes: {
-            bbox: request.bbox ?? "world",
-            ...(request.since === undefined ? {} : { since: request.since }),
+        const parent = firstPoll;
+        firstPoll = undefined;
+        const span = tracer.startSpan(
+          "live.poll",
+          {
+            root: !parent,
+            attributes: {
+              bbox: request.bbox ?? "world",
+              ...(request.since === undefined ? {} : { since: request.since }),
+            },
           },
-        });
+          parent?.context,
+        );
         open = span;
         return context.with(trace.setSpan(context.active(), span), () =>
           ports.api.live(request),
@@ -91,5 +108,9 @@ export function tracedLivePorts(tracer: Tracer, ports: LivePorts): LivePorts {
       }
     },
     steps,
+    publish: (state) => {
+      ports.publish(state);
+      if (state.ready) pageLoad?.end(true);
+    },
   };
 }

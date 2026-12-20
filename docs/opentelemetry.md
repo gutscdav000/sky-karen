@@ -23,6 +23,23 @@ browser live.poll  bbox, result, epoch, rows   live.poll       lane, kind, cost
 └ rebuild
 ```
 
+The page's first load is one more trace, from the navigation to the first
+up-to-date aircraft drawn. Its first poll is that load's `live.poll`, so the
+server's spans for the first `/live` appear in it too:
+
+```text
+Trace C: the first load
+page.load  ready, url.path         navigation → the live source first reports `ready`
+├ document                         the HTML request (Navigation Timing)
+├ tracing.load                     loading the SDK chunk: tracing's own cost
+└ live.poll  …                     the first poll, as in trace A, with the server's spans
+```
+
+`page.load` starts at the navigation, from the browser's timing entries, and
+ends when the source first publishes `ready`: the moment the loading overlay
+closes. A load that never gets there ends after two minutes with
+`ready = false`. Later polls are roots of their own traces (trace A).
+
 Without browser tracing, the server span is a trace root, or a child of any
 caller that sends a W3C `traceparent` header.
 
@@ -154,6 +171,7 @@ adapters in place of the real ones, and the logic has no span code.
 | `LiveApi` (`live`) | `ApiClient` | `tracedLivePorts` | `live.poll` (root) |
 | `onPoll` | `LiveSource` | `tracedLivePorts` | ends `live.poll`: result, epoch, full, rows |
 | `PollSteps` | `LiveSource` | `tracedLivePorts` | `clock.observe`, `store.apply`, `model.ingest`, `rebuild` |
+| `publish` (feed state) | `LiveSource` | `tracedLivePorts` | ends `page.load` at the first `ready` |
 
 `LiveSource` builds its ports (`LivePorts`) and passes them through the
 `wrap` option before the poller gets them. A poll is two port calls, as on
@@ -197,4 +215,5 @@ links to that poll.
 
 `client/tests/telemetry.test.ts` does the same in the browser code with an
 in-memory exporter: `traceparent` only on `/api/v1/*`, span names, and the
-fetch and the poll steps as children of `live.poll`.
+fetch and the poll steps as children of `live.poll`, the first poll under
+`page.load`, which ends at the first `ready` or at the give-up time.

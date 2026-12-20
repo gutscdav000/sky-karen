@@ -10,6 +10,7 @@ import {
 import type { Tracing } from "./index.ts";
 import { tracedFetch } from "./fetch.ts";
 import { tracedLivePorts } from "./live.ts";
+import { startPageLoad, type Interval } from "./firstload.ts";
 
 /**
  * The server relays these to the OTLP endpoint with its own credentials:
@@ -17,8 +18,11 @@ import { tracedLivePorts } from "./live.ts";
  */
 const RELAY_URL = "/api/otel/v1/traces";
 
-/** Starts a provider that batches spans to the relay; returns the traced adapters. */
-export function startTracing(): Tracing {
+/**
+ * Starts a provider that batches spans to the relay; returns the traced
+ * adapters. `loadStartMs` is when the page began to load this chunk.
+ */
+export function startTracing(loadStartMs: number): Tracing {
   // Keeps the active span across synchronous calls, so a span started
   // inside another becomes its child. No zone.js: async code passes context
   // explicitly where it matters.
@@ -31,13 +35,26 @@ export function startTracing(): Tracing {
       }),
     ],
   });
-  return tracingWith(provider.getTracer("sky-karen-client"));
+  return tracingWith(provider.getTracer("sky-karen-client"), {
+    startMs: loadStartMs,
+    endMs: performance.now(),
+  });
 }
 
-/** The traced adapters on `tracer`. */
-export function tracingWith(tracer: Tracer): Tracing {
+/**
+ * The traced adapters on `tracer`. The first live source also gets the
+ * first-load trace, back to the navigation; `sdk` is when tracing loaded.
+ */
+export function tracingWith(tracer: Tracer, sdk: Interval): Tracing {
+  let firstSource = true;
   return {
     fetch: (inner) => tracedFetch(tracer, inner),
-    live: (ports) => tracedLivePorts(tracer, ports),
+    live: (ports) => {
+      const pageLoad = firstSource
+        ? startPageLoad(tracer, location.pathname, sdk)
+        : undefined;
+      firstSource = false;
+      return tracedLivePorts(tracer, ports, pageLoad);
+    },
   };
 }

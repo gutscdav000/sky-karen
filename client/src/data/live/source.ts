@@ -83,11 +83,16 @@ export interface PollSteps {
   rebuild(): void;
 }
 
-/** The ports one poll goes through: the request, the handler of its result, and that handler's stages. */
+/**
+ * The ports a live source goes through: the request, the handler of its
+ * result, that handler's stages, and the feed state it publishes.
+ */
 export interface LivePorts {
   api: LiveApi;
   onPoll: (e: PollEvent) => void;
   steps: PollSteps;
+  /** Sets the feed state (status, `ready`) and tells the listeners. */
+  publish: (state: FeedState) => void;
 }
 
 /** One live aircraft. Immutable: a new object replaces it when its callsign or metadata changes. */
@@ -144,6 +149,7 @@ export class LiveSource implements FlightSource {
   private frameT: number | undefined;
   private states = new Map<string, DrawState>();
   private readonly steps: PollSteps;
+  private readonly publish: (state: FeedState) => void;
 
   constructor(options: LiveSourceOptions) {
     this.label = options.label;
@@ -166,8 +172,13 @@ export class LiveSource implements FlightSource {
         },
         rebuild: () => this.rebuild(),
       },
+      publish: (state) => {
+        this.state = state;
+        this.emit();
+      },
     });
     this.steps = ports.steps;
+    this.publish = ports.publish;
     this.poller = new LivePoller(ports.api, () => this.wanted, ports.onPoll, {
       timing: {
         initialPollS: this.model.config.nextPollS,
@@ -226,7 +237,7 @@ export class LiveSource implements FlightSource {
     if (e.kind === "not-modified") {
       // Same data as before: restore its status after a failure.
       if (this.state.status === "error")
-        this.setState({
+        this.publish({
           status: this.serverStatus,
           attribution: this.state.attribution,
           ready: this.state.ready,
@@ -241,7 +252,7 @@ export class LiveSource implements FlightSource {
           : r.code === "unknown"
             ? `Server error (HTTP ${r.status})`
             : `${r.message} (${r.code})`;
-      this.setState({
+      this.publish({
         ...this.state,
         status: "error",
         message: `${what}. Retry in ${Math.round(e.retryInS)} s.`,
@@ -353,7 +364,7 @@ export class LiveSource implements FlightSource {
       (this.state.status === "ok" || this.state.status === "degraded");
     const ready = fresh || empty;
     if (ready === this.state.ready) return;
-    this.setState({ ...this.state, ready });
+    this.publish({ ...this.state, ready });
   }
 
   /** Rebuild the flight list from the store; keeps unchanged Flight objects. */
@@ -379,11 +390,6 @@ export class LiveSource implements FlightSource {
     if (old && old.callsign === callsign && sameMeta(old.meta, meta))
       return old;
     return new LiveFlight(row.id, callsign, meta, this);
-  }
-
-  private setState(state: FeedState): void {
-    this.state = state;
-    this.emit();
   }
 
   private emit(): void {
