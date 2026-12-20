@@ -8,6 +8,8 @@ export {
 } from "./config.ts";
 export { ClockOffset } from "./clock.ts";
 export {
+  MOTION_PHASES,
+  MotionFrame,
   MotionModel,
   type DrawPose,
   type DrawState,

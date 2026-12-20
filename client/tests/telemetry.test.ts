@@ -9,6 +9,7 @@ import {
 } from "@opentelemetry/sdk-trace";
 import type { Fetch, LiveResult } from "../src/api/client.ts";
 import type { LivePorts } from "../src/data/live/source.ts";
+import { MotionModel } from "../src/motion/index.ts";
 import type { PollEvent } from "../src/data/live/poller.ts";
 import type { LiveChange } from "../src/data/live/store.ts";
 import { spanName, tracedFetch } from "../src/telemetry/fetch.ts";
@@ -126,7 +127,7 @@ function fakePorts(fetch: Fetch, calls: string[]): LivePorts {
       rebuild: () => void calls.push("rebuild"),
     },
     publish: (state) => void calls.push(`publish ready=${state.ready}`),
-    drawStates: () => new Map(),
+    drawStates: () => new MotionModel().draw(0),
   };
 }
 

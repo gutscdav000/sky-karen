@@ -20,9 +20,13 @@ import type {
 } from "../../domain/source.ts";
 import {
   ClockOffset,
+  MOTION_PHASES,
+  MotionFrame,
   MotionModel,
-  type DrawState,
+  toLatLon,
   type MotionConfig,
+  type MotionPhase,
+  type Vec3,
 } from "../../motion/index.ts";
 import {
   LivePoller,
@@ -96,8 +100,9 @@ export interface LivePorts {
   /**
    * The motion model's draw state of every aircraft at server time
    * `serverNow`. Runs once per rendered frame: the per-frame motion math.
+   * Returns the model's one reused frame; see `MotionFrame`.
    */
-  drawStates: (serverNow: number) => Map<string, DrawState>;
+  drawStates: (serverNow: number) => MotionFrame;
 }
 
 /** One live aircraft. Immutable: a new object replaces it when its callsign or metadata changes. */
@@ -129,6 +134,43 @@ function flightMeta(meta: LiveMeta | undefined): FlightMeta | undefined {
 const sameMeta = (a?: FlightMeta, b?: FlightMeta) =>
   a?.model === b?.model && a?.from === b?.from && a?.to === b?.to;
 
+/**
+ * A drawn position, copied out of slot i of a MotionFrame. Latitude and
+ * longitude are computed on first read: the globe places aircraft from the
+ * unit vector, so only the map, the cards and the chase view pay for them.
+ */
+class LivePosition implements Position {
+  readonly unit: Vec3;
+  readonly altitude: number;
+  readonly heading: number;
+  readonly speed: number;
+  readonly opacity: number;
+  readonly verticalRate: number;
+  readonly phase: MotionPhase;
+  #lat = NaN;
+  #lon = NaN;
+
+  constructor(f: MotionFrame, i: number) {
+    this.unit = [f.pos[i * 3], f.pos[i * 3 + 1], f.pos[i * 3 + 2]];
+    this.altitude = Math.round(f.alt[i] * FEET_PER_METRE);
+    this.heading = f.heading[i];
+    this.speed = f.speed[i] * KNOTS_PER_MPS;
+    this.opacity = f.opacity[i];
+    this.verticalRate = f.vr[i] * FPM_PER_MPS;
+    this.phase = MOTION_PHASES[f.phase[i]];
+  }
+
+  get lat(): number {
+    if (Number.isNaN(this.#lat)) [this.#lat, this.#lon] = toLatLon(this.unit);
+    return this.#lat;
+  }
+
+  get lon(): number {
+    if (Number.isNaN(this.#lon)) [this.#lat, this.#lon] = toLatLon(this.unit);
+    return this.#lon;
+  }
+}
+
 export class LiveSource implements FlightSource {
   readonly label: string;
   readonly capabilities = { seek: false, speed: false };
@@ -152,7 +194,7 @@ export class LiveSource implements FlightSource {
   private wanted: Focus = { bbox: null, sel: null };
   private readonly fixedPollS: boolean;
   private frameT: number | undefined;
-  private states = new Map<string, DrawState>();
+  private states: MotionFrame | undefined;
   private readonly steps: PollSteps;
   private readonly publish: (state: FeedState) => void;
   private readonly drawStates: LivePorts["drawStates"];
@@ -182,8 +224,7 @@ export class LiveSource implements FlightSource {
         this.state = state;
         this.emit();
       },
-      drawStates: (serverNow) =>
-        new Map(this.model.frame(serverNow).map((s) => [s.id, s])),
+      drawStates: (serverNow) => this.model.draw(serverNow),
     });
     this.steps = ports.steps;
     this.publish = ports.publish;
@@ -292,19 +333,9 @@ export class LiveSource implements FlightSource {
    * chase view move every frame.
    */
   positionOf(id: string, t: number): Position {
-    const s = this.frame(t).get(id);
-    if (s)
-      return {
-        lon: s.lon,
-        lat: s.lat,
-        unit: s.pos,
-        altitude: Math.round(s.alt * FEET_PER_METRE),
-        heading: s.heading,
-        speed: s.speed * KNOTS_PER_MPS,
-        opacity: s.opacity,
-        verticalRate: s.vr * FPM_PER_MPS,
-        phase: s.phase,
-      };
+    const f = this.frame(t);
+    const i = f.indexOf(id);
+    if (i >= 0) return new LivePosition(f, i);
     // Not drawable yet (or any more): the last reported position, hidden.
     const row = this.store.rows.get(id);
     return {
@@ -319,28 +350,36 @@ export class LiveSource implements FlightSource {
 
   /** What the feed reports about aircraft `id` at time t; missing values stay undefined. */
   telemetryOf(id: string, t: number): Telemetry {
-    const s = this.frame(t).get(id);
+    const f = this.frame(t);
+    const i = f.indexOf(id);
     const row = this.store.rows.get(id);
     if (!row) return {};
+    const drawn = i >= 0;
     return {
       altitude:
         row.alt === null
           ? undefined
-          : Math.round((s?.alt ?? row.alt) * FEET_PER_METRE),
+          : Math.round((drawn ? f.alt[i] : row.alt) * FEET_PER_METRE),
       onGround: row.gnd,
       speed:
-        row.gs === null ? undefined : (s ? s.speed : row.gs) * KNOTS_PER_MPS,
+        row.gs === null
+          ? undefined
+          : (drawn ? f.speed[i] : row.gs) * KNOTS_PER_MPS,
       verticalRate: row.vr === null ? undefined : row.vr * FPM_PER_MPS,
       positionSource: POSITION_SOURCES[row.src],
-      motion: s?.phase ?? (row.stale ? "stale" : undefined),
+      motion: drawn
+        ? MOTION_PHASES[f.phase[i]]
+        : row.stale
+          ? "stale"
+          : undefined,
     };
   }
 
   /** The model's draw states at time t, computed once per frame. */
-  private frame(t: number): Map<string, DrawState> {
+  private frame(t: number): MotionFrame {
     // Every aircraft asks for the same t within one rendered frame: compute
     // once per t. A tolerance here would freeze motion between frames.
-    if (t === this.frameT) return this.states;
+    if (t === this.frameT && this.states) return this.states;
     this.frameT = t;
     const serverNow = this.clock.serverNow(t + this.model.delayS);
     this.states = this.drawStates(serverNow);
@@ -364,8 +403,10 @@ export class LiveSource implements FlightSource {
    */
   private updateReady(): void {
     let fresh = false;
-    for (const s of this.states.values())
-      if (s.opacity > 0 && s.phase !== "stale") {
+    const f = this.states;
+    const stale = MOTION_PHASES.indexOf("stale");
+    for (let i = 0; f && i < f.count; i++)
+      if (f.drawn[i] && f.opacity[i] > 0 && f.phase[i] !== stale) {
         fresh = true;
         break;
       }

@@ -204,7 +204,7 @@ changes or the page is hidden, so it describes one view.
 | Stage | Port | Real adapter | What it covers |
 | --- | --- | --- | --- |
 | `frame` | `FrameTelemetry.frame` | the rAF callback in `MapViewport.svelte` | the whole drawn frame |
-| `model.frame` | `LivePorts.drawStates` | `LiveSource` | the motion model for every aircraft |
+| `model.frame` | `LivePorts.drawStates` | `LiveSource` | the motion model for every aircraft (`MotionModel.draw`) |
 | `convert` | `SceneSteps.convert` | `createScene` | pass 1: each aircraft's position at t, as a globe point |
 | `instances` | `SceneSteps.instances` | `createScene` | pass 2: cull, one jet per screen cell, pose, upload |
 | `overlay` | `SceneSteps.overlay` | `annotate` | the 2D overlay over the globe |

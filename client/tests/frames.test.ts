@@ -1,4 +1,5 @@
 import { afterEach, test } from "vitest";
+import { MotionModel } from "../src/motion/index.ts";
 import assert from "node:assert/strict";
 import {
   InMemorySpanExporter,
@@ -65,7 +66,10 @@ test("a stage records its own time, without the stages inside it", () => {
     convert: () => {
       clock.advance(2);
       // The first position call runs the motion model: 3 ms of it.
-      measuredDrawStates(rec, () => (clock.advance(3), new Map()))(0);
+      measuredDrawStates(
+        rec,
+        () => (clock.advance(3), new MotionModel().draw(0)),
+      )(0);
       clock.advance(1);
     },
     instances: () => clock.advance(4),

@@ -26,11 +26,17 @@
       skyKarenProbe: {
         now: () => app.now,
         flights: () =>
-          app.flights.map((f) => ({
-            icao24: f.icao24,
-            callsign: f.callsign,
-            ...f.position(app.now),
-          })),
+          app.flights.map((f) => {
+            const at = f.position(app.now);
+            // lat and lon can be getters, which a spread does not copy.
+            return {
+              icao24: f.icao24,
+              callsign: f.callsign,
+              ...at,
+              lat: at.lat,
+              lon: at.lon,
+            };
+          }),
       },
     });
   let picker: FlightSearch;
