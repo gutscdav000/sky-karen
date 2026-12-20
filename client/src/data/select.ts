@@ -105,16 +105,21 @@ function lazyMockFetch(
 
 /**
  * Pick the flight source from the page query string:
- * - default: the simulator;
+ * - no `source`: `defaultSource`, which is the build's `VITE_DEFAULT_SOURCE`
+ *   (the release build sets `live`), else the simulator;
+ * - `?source=sim`: the simulator, whatever the build's default;
  * - `?source=live`: the server's /api/v1 on the same origin;
  * - `?source=mock-live`: the contract fixtures in a loop, no server
  *   (`&mockPoll=10` sets its poll interval in seconds, `&mockStep=0` holds
  *   its script for tests, `&mockTrace=down` answers every trace with 503);
  * - `?source=stub-live`: the dev-only stub with three parked aircraft.
  */
-export function sourceFor(search: string): FlightSource {
+export function sourceFor(
+  search: string,
+  defaultSource: string | undefined = import.meta.env.VITE_DEFAULT_SOURCE,
+): FlightSource {
   const q = new URLSearchParams(search);
-  switch (q.get("source")) {
+  switch (q.get("source") ?? defaultSource) {
     case "stub-live":
       return new StubLiveSource();
     case "live":
