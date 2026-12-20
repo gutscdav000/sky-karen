@@ -130,10 +130,11 @@ test("a window becomes one frame.window span, ended early by a view change", () 
   const clock = manualClock();
   const rec = new FrameRecorder(clock.now);
   let view = "globe";
+  const rate = { mode: "auto", capped: false };
   const loop = frameWindows(
     tracer,
     rec,
-    { view: () => view, aircraft: () => 120 },
+    { view: () => view, aircraft: () => 120, rate: () => rate },
     10_000,
   );
   const draw = (ms: number) => () => clock.advance(ms);
@@ -142,6 +143,7 @@ test("a window becomes one frame.window span, ended early by a view change", () 
   loop.frame(1033, draw(5));
   loop.frame(1033 + DROPPED_MS + 10, draw(20)); // a late frame
   view = "map";
+  rate.capped = true;
   loop.frame(1200, draw(8)); // ends the globe window
   assert.equal(exporter.getFinishedSpans().length, 1);
   const globe = exporter.getFinishedSpans()[0];
@@ -151,6 +153,8 @@ test("a window becomes one frame.window span, ended early by a view change", () 
   assert.equal(globe.attributes.frames, 3);
   assert.equal(globe.attributes["frames.dropped"], 1);
   assert.equal(globe.attributes.aircraft, 120);
+  assert.equal(globe.attributes["frame.rate.mode"], "auto");
+  assert.equal(globe.attributes["frames.capped"], 0);
   assert.equal(globe.attributes["frame.max_ms"], 20);
   assert.equal(globe.attributes["frame.interval.count"], 2);
   assert.equal(
@@ -163,6 +167,7 @@ test("a window becomes one frame.window span, ended early by a view change", () 
   const map = exporter.getFinishedSpans()[1];
   assert.equal(map.attributes.view, "map");
   assert.equal(map.attributes.frames, 1);
+  assert.equal(map.attributes["frames.capped"], 1, "drawn while capped");
   loop.stop();
   assert.equal(exporter.getFinishedSpans().length, 3);
 });

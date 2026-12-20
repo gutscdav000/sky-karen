@@ -16,6 +16,8 @@ export interface FrameContext {
    * phases. While set, a window lasts exactly one segment.
    */
   segment?(): FrameSegment | undefined;
+  /** The frame rate in effect: the URL's choice, and whether it is capped now. */
+  rate?(): { readonly mode: string; readonly capped: boolean };
 }
 
 /** One measured part of a benchmark run (see frames.ts). */

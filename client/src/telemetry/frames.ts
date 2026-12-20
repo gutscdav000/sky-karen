@@ -3,7 +3,8 @@
 // frame would be far too many, so each stage feeds a histogram and one
 // `frame.window` span summarises every window:
 //
-//   frame.window   view, aircraft, frames, frames.dropped, viewport, …
+//   frame.window   view, aircraft, frames, frames.dropped, frames.capped,
+//                  frame.rate.mode, viewport, …
 //                  <phase>.p50_ms / .p95_ms / .p99_ms / .max_ms / .count
 //                  frame.interval.*, blocking.*, heap.used_mb
 //
@@ -42,7 +43,7 @@ const [FRAME, MODEL, CONVERT, INSTANCES, OVERLAY, MAP, RENDER, OTHER] = [
 export const WINDOW_MS = 10_000;
 /**
  * A drawn frame later than this after the previous one counts as dropped:
- * 1.5 times the 33 ms the frame loop aims for (it skips frames within 30 ms).
+ * 1.5 times the 33 ms of the capped frame loop (see rendering/frame-pacer.ts).
  */
 export const DROPPED_MS = 50;
 const MAX_DEPTH = 16;
@@ -250,6 +251,7 @@ export function frameWindows(
   let segment: FrameSegment | undefined;
   let last: number | undefined;
   let aircraft = 0;
+  let capped = 0;
 
   const wall = (ms: number) => performance.timeOrigin + ms;
   function flush(end: number) {
@@ -260,6 +262,8 @@ export function frameWindows(
         aircraft,
         frames,
         "frames.dropped": rec.dropped,
+        "frames.capped": capped,
+        ...(context.rate && { "frame.rate.mode": context.rate().mode }),
         ...screenAttributes(),
         ...blocking?.take(),
         ...segment?.attributes,
@@ -278,6 +282,7 @@ export function frameWindows(
     rec.reset();
     windowStart = end;
     aircraft = 0;
+    capped = 0;
   }
 
   // A hidden page draws no frames: end the window, and do not count the
@@ -309,6 +314,7 @@ export function frameWindows(
       }
       last = now;
       aircraft = Math.max(aircraft, context.aircraft());
+      if (context.rate?.().capped) capped++;
       rec.begin(FRAME);
       try {
         return draw();

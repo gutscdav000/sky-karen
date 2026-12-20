@@ -21,6 +21,8 @@ export interface BenchResult {
   userAgent: string;
   devicePixelRatio: number;
   viewport: string;
+  /** `?fps=`: `auto` (adaptive), `30` or `60` (forced); see `frames.capped` per phase. */
+  frameRate: string;
   seed: number;
   fleets: number[];
   warmupS: number;
