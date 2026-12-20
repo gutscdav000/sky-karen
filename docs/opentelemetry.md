@@ -89,11 +89,12 @@ For Grafana Cloud, the endpoint is the stack's OTLP gateway, for example
 `https://otlp-gateway-prod-us-east-2.grafana.net/otlp`. The token is an
 access policy token with the `traces:write` scope. The endpoint and headers
 are kept in `server/.env.prd.enc` (SOPS) and in the git-ignored
-`server/.env`. Neither file turns tracing on. To turn it on:
+`server/.env`. The SOPS file also sets `OTEL_TRACES_EXPORTER=otlp`, so
+production (and `just serve-prd`) traces every request; `server/.env` does
+not. To trace in dev:
 
 ```sh
 OTEL_TRACES_EXPORTER=otlp just serve       # dev, with server/.env
-OTEL_TRACES_EXPORTER=otlp just serve-prd   # with the SOPS file
 ```
 
 The exporter batches spans on its own thread and sends them as protobuf
