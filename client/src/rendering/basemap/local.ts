@@ -1,4 +1,5 @@
 import type { localJets } from "../aircraft/local-jets.ts";
+import { StickyCells } from "../aircraft/thinning.ts";
 import { aboveGround, heightLimit, installDepth } from "./depth.ts";
 import {
   MercatorCoordinate,
@@ -228,6 +229,7 @@ export function createLocal(
     );
     return available;
   }
+  const sticky = new StickyCells<Flight>();
   function draw(
     ctx: CanvasRenderingContext2D,
     time: number,
@@ -275,11 +277,10 @@ export function createLocal(
     const base = jets.begin(flights.length, camera.zoom, camera.pitch);
     // Skip expensive terrain and telemetry lookups beyond the maximum lift.
     const reach = heightLimit(innerWidth, innerHeight) + base;
-    // Reserve the selected jet's cell before drawing dense traffic.
-    const first = selected ? flights.indexOf(selected) : -1;
-    for (let i = first >= 0 ? -1 : 0; i < flights.length; i++) {
-      if (i >= 0 && i === first) continue;
-      const flight = flights[i < 0 ? first : i];
+    // The selected jet claims its cell first, then last frame's jets.
+    const order = sticky.begin(flights, flights.length, selected);
+    for (let k = 0; k < flights.length; k++) {
+      const flight = flights[order[k]];
       const position = flight.position(time);
       const { lon, lat, heading } = position;
       // Live aircraft fade in when they appear and out when their data is stale.
@@ -306,7 +307,11 @@ export function createLocal(
         y > innerHeight + margin
       )
         continue;
-      if (!jets.add(x, y, heading, opacity, flight === selected)) continue;
+      if (
+        !jets.add(x, y, heading, opacity, flight === selected, k < sticky.kept)
+      )
+        continue;
+      sticky.show(flight);
       hits.push({ x, y, radius: Math.max(20, size / 2), flight });
       if (flight === selected && Math.hypot(x - ground.x, y - ground.y) > 4) {
         ctx.save();
