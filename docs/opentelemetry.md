@@ -195,7 +195,8 @@ enough because the API client calls `fetch` before its first `await`, and
 ### Frame telemetry
 
 The polls above happen every 10 to 30 seconds; drawing happens every frame,
-about 30 times a second, for every aircraft. A span per frame would be far too
+up to 60 times a second (30 when the frame loop caps itself, see below), for
+every aircraft. A span per frame would be far too
 many, so with `?trace=1` each stage of a frame feeds a histogram in memory
 (fixed size, no allocation per frame, percentiles within 6.25 %), and one
 `frame.window` span summarises every 10 s. A window also ends when the view
@@ -220,7 +221,9 @@ outside these stages; the blocking numbers include it.
 A `frame.window` span carries:
 
 - `view` (globe, region, map, chase), `aircraft` (the most in the window),
-  `frames`, `frames.dropped` (more than 50 ms after the previous frame);
+  `frames`, `frames.dropped` (more than 50 ms after the previous frame),
+  `frames.capped` (frames drawn while the loop was capped to 30 fps) and
+  `frame.rate.mode` (`auto`, or `30` or `60` when `?fps=` forces the rate);
 - for every stage that ran and for `frame.interval` (the gap between drawn
   frames): `<stage>.p50_ms`, `.p95_ms`, `.p99_ms`, `.max_ms`, `.count`;
 - `blocking.count`, `blocking.ms`, `blocking.max_ms` and `blocking.source`:
@@ -240,6 +243,12 @@ is one window, whatever its length and view, and becomes a `bench.phase` span
 instead of `frame.window`: the same attributes, plus `bench.run_id`,
 `bench.fleet`, `bench.phase` (globe, region, map, chase), `bench.seed`,
 `map.status` and `app.label`. The on-screen results are these attributes.
+
+The frame loop draws at up to 60 fps while the p95 cost of the last
+60 frames stays under 10 ms (60 % of 16.7 ms), caps itself to 30 fps above it,
+and draws at full rate again below 6.7 ms (`rendering/frame-pacer.ts`; it
+times its own frames, with tracing on or off). `?fps=30` forces the cap and
+`?fps=60` removes it. Read `frame.interval.*` together with `frames.capped`.
 
 Browsers round `performance.now()` to 0.1 ms or so; the stages that matter
 take milliseconds. With tracing off, the frame loop calls the frame body

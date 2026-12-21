@@ -6,6 +6,7 @@
 import { mount } from "svelte";
 import type { Explorer } from "../state/explorer.svelte.ts";
 import type { FrameSegment } from "../telemetry/index.ts";
+import { rateMode } from "../rendering/frame-pacer.ts";
 import { BenchFeed } from "./feed.ts";
 import { BENCH_REGION } from "./fleet.ts";
 import { PHASES, type Bench, type BenchOptions, type Phase } from "./index.ts";
@@ -166,6 +167,7 @@ export function createBench(options: BenchOptions): Bench {
       userAgent: nav.userAgent,
       devicePixelRatio,
       viewport: `${innerWidth}x${innerHeight}`,
+      frameRate: rateMode(location.search),
       seed: options.seed,
       fleets: options.fleets,
       warmupS: options.warmupS,

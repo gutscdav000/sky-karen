@@ -3,6 +3,7 @@
   import { onMount } from "svelte";
   import type { Explorer } from "../state/explorer.svelte";
   import { gestures } from "./gestures.ts";
+  import { FramePacer, rateMode } from "./frame-pacer.ts";
   import type { FrameSegment, Tracing } from "../telemetry/index.ts";
   let {
     app,
@@ -64,10 +65,13 @@
           (t) => app.source.fleetFrame?.(t),
           tracing && ((steps) => tracing.scene(steps)),
         );
+        const params = new URLSearchParams(location.search);
+        const pacer = new FramePacer(rateMode(params));
         const frames = tracing?.frames({
           view: () => scene.view(),
           aircraft: () => app.shownFlights.length,
           segment,
+          rate: () => pacer.rate,
         });
         const run = frames
           ? <R,>(now: number, draw: () => R) => frames.frame(now, draw)
@@ -75,7 +79,6 @@
         app.scene = scene;
         scene.resize();
         scene.reset(app.chasing, app.selected, app.now);
-        const params = new URLSearchParams(location.search);
         const route = app.selected?.route;
         const endpoint = [route?.from, route?.to].find(
           (port) => port && port.code === params.get("region"),
@@ -99,7 +102,8 @@
           handle = 0;
         function frame(now: number) {
           handle = requestAnimationFrame(frame);
-          if (now - last < 30) return;
+          if (!pacer.due(now, last)) return;
+          pacer.begin();
           run(now, () => {
             const angle = scene.render(
               app.tick((now - last) / 1000),
@@ -112,6 +116,7 @@
             last = now;
             if (!app.chasing) app.tilt = Math.round(angle);
           });
+          pacer.end();
         }
         handle = requestAnimationFrame(frame);
         cleanup = () => {

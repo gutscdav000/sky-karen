@@ -38,6 +38,7 @@ export const RUN_OPTIONS = {
   mapWait: "",
   poll: "",
   seed: "",
+  fps: "",
 };
 
 /**
@@ -71,6 +72,7 @@ export function benchQuery(o) {
     "mapWait",
     "poll",
     "seed",
+    "fps",
   ])
     if (o[k] !== "" && o[k] !== undefined) q.set(k, String(o[k]));
   return `?${q}`;
