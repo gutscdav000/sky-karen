@@ -1,20 +1,28 @@
 name: Deploy version
 
-# Install an older bundle: a rollback or a pinned deploy. Give one of:
+# Install another bundle: a rollback, a pinned deploy, or a pull request to
+# test on production before it merges. Give exactly one of:
 #   gh workflow run deploy-version.yml -f run_id=<Release bundle run id>
 #   gh workflow run deploy-version.yml -f commit=<SHA on main>
-# Only bundles built from main in this repository qualify; deploy-bundle.yml
-# checks this before any job reads a secret. Bundles expire after 90 days.
-# A pull request bundle still deploys only by hand (`just sky-karen-deploy`).
+#   gh workflow run deploy-version.yml -f pr=<pull request number>
+# run_id and commit take only bundles built from main in this repository.
+# pr takes the newest successful bundle of the pull request's current head; the
+# pull request must be open, from this repository (no forks) and contain all
+# of main. The next push to main deploys main again. deploy-bundle.yml checks
+# all of this before any job reads a secret. Bundles expire after 90 days.
 on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: 'Release bundle run id (leave empty to use commit)'
+        description: 'Release bundle run id (or give commit or pr)'
         required: false
         type: string
       commit:
-        description: 'Commit SHA on main, 7 to 40 hex characters (leave empty to use run_id)'
+        description: 'Commit SHA on main, 7 to 40 hex characters (or give run_id or pr)'
+        required: false
+        type: string
+      pr:
+        description: 'Open pull request number in this repository (or give run_id or commit)'
         required: false
         type: string
 
@@ -29,6 +37,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       run_id: ${{ steps.pick.outputs.run_id }}
+      pr: ${{ steps.pick.outputs.pr }}
     steps:
       - name: Pick the run
         id: pick
@@ -37,30 +46,44 @@ jobs:
           REPO: ${{ github.repository }}
           RUN_ID: ${{ inputs.run_id }}
           COMMIT: ${{ inputs.commit }}
+          PR: ${{ inputs.pr }}
         run: |
           set -euo pipefail
           fail() { echo "::error::$*"; exit 1; }
           RUN_ID="${RUN_ID//[[:space:]]/}"
           COMMIT="${COMMIT//[[:space:]]/}"
-          if [[ -n "$RUN_ID" && -n "$COMMIT" ]] || [[ -z "$RUN_ID" && -z "$COMMIT" ]]; then
-            fail "Give exactly one of run_id and commit"
-          fi
+          PR="${PR//[[:space:]]/}"
+          PR="${PR#\#}"
+          given=0
+          for value in "$RUN_ID" "$COMMIT" "$PR"; do
+            [[ -z "$value" ]] || given=$((given + 1))
+          done
+          (( given == 1 )) || fail "Give exactly one of run_id, commit and pr"
 
           if [[ -n "$RUN_ID" ]]; then
             [[ "$RUN_ID" =~ ^[0-9]+$ ]] || fail "run_id must be a number"
-          else
+          elif [[ -n "$COMMIT" ]]; then
             [[ "$COMMIT" =~ ^[0-9a-fA-F]{7,40}$ ]] || fail "commit must be 7 to 40 hex characters"
             sha=$(gh api "repos/$REPO/commits/$COMMIT" --jq .sha) || fail "No commit $COMMIT"
             RUN_ID=$(gh api "repos/$REPO/actions/workflows/release.yml/runs?head_sha=$sha&branch=main&status=success" \
               --jq "[.workflow_runs[] | select((.event == \"push\" or .event == \"workflow_dispatch\") and .head_repository.full_name == \"$REPO\")][0].id // empty")
             # Release bundle runs only when server/, client/ or contracts/ change.
             [[ -n "$RUN_ID" ]] || fail "No successful Release bundle run on main for $sha. Pick the last commit before it that changed server/, client/ or contracts/, or give its run_id: gh run list -w release.yml -b main -s success"
+          else
+            [[ "$PR" =~ ^[0-9]+$ ]] || fail "pr must be a pull request number"
+            sha=$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha) || fail "No pull request #$PR"
+            # Runs are listed newest first.
+            RUN_ID=$(gh api "repos/$REPO/actions/workflows/release.yml/runs?head_sha=$sha&event=pull_request&status=success" \
+              --jq "[.workflow_runs[] | select(.head_repository.full_name == \"$REPO\")][0].id // empty")
+            [[ -n "$RUN_ID" ]] || fail "No successful Release bundle run for pull request #$PR at $sha. Wait for it to finish (gh run list -w release.yml -c $sha), or push a change to server/, client/ or contracts/ to start one."
           fi
           echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
+          echo "pr=$PR" >> "$GITHUB_OUTPUT"
 
   deploy:
     needs: resolve
     uses: ./.github/workflows/deploy-bundle.yml
     with:
       run_id: ${{ needs.resolve.outputs.run_id }}
+      pr: ${{ needs.resolve.outputs.pr }}
     secrets: inherit

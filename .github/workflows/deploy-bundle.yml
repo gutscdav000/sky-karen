@@ -3,7 +3,8 @@ name: Deploy bundle
 # Installs one `Release bundle` run on the production droplet with
 # aipathway-infra's sky-karen playbook, the same play that
 # `just sky-karen-deploy` runs. Called by deploy.yml and deploy-version.yml;
-# it has no trigger of its own.
+# it has no trigger of its own. It installs a bundle built from main, or, with
+# `pr`, a bundle built from an open pull request in this repository.
 #
 # This repository is public and its Actions logs are public: no step prints a
 # secret, and DEPLOY_HOST is a secret so that the droplet's IP (the origin
@@ -12,9 +13,14 @@ on:
   workflow_call:
     inputs:
       run_id:
-        description: The id of a successful `Release bundle` run on main.
+        description: The id of a successful `Release bundle` run on main, or on the pull request `pr`.
         required: true
         type: string
+      pr:
+        description: A pull request number in this repository. Empty for a bundle from main.
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -23,7 +29,8 @@ permissions:
 jobs:
   check:
     # No environment and no secrets: prove that the run is a bundle that passed
-    # on main before any job can read production secrets.
+    # on main, or on an open pull request from this repository, before any job
+    # can read production secrets.
     name: Check the bundle
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -36,10 +43,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           RUN_ID: ${{ inputs.run_id }}
+          PR: ${{ inputs.pr }}
         run: |
           set -euo pipefail
           fail() { echo "::error::$*"; exit 1; }
           [[ "$RUN_ID" =~ ^[0-9]+$ ]] || fail "run_id must be a number"
+          [[ -z "$PR" || "$PR" =~ ^[0-9]+$ ]] || fail "pr must be a number"
 
           release_id=$(gh api "repos/$REPO/actions/workflows/release.yml" --jq .id)
           gh api "repos/$REPO/actions/runs/$RUN_ID" > "$RUNNER_TEMP/run.json"
@@ -48,23 +57,42 @@ jobs:
           [[ "$(field .workflow_id)" == "$release_id" ]] || fail "run $RUN_ID is not a Release bundle run"
           [[ "$(field .conclusion)" == success ]] || fail "run $RUN_ID did not succeed"
           [[ "$(field .head_repository.full_name)" == "$REPO" ]] || fail "run $RUN_ID built code from a fork"
-          [[ "$(field .head_branch)" == main ]] || fail "run $RUN_ID did not build main"
-          case "$(field .event)" in
-            push|workflow_dispatch) ;;
-            *) fail "run $RUN_ID was started by '$(field .event)', not by a push to main" ;;
-          esac
-
-          # main must still contain the commit (a force-push can orphan it).
           sha=$(field .head_sha)
-          status=$(gh api "repos/$REPO/compare/$sha...main" --jq .status)
-          [[ "$status" == identical || "$status" == ahead ]] || fail "main does not contain $sha"
+
+          if [[ -z "$PR" ]]; then
+            [[ "$(field .head_branch)" == main ]] || fail "run $RUN_ID did not build main"
+            case "$(field .event)" in
+              push|workflow_dispatch) ;;
+              *) fail "run $RUN_ID was started by '$(field .event)', not by a push to main" ;;
+            esac
+
+            # main must still contain the commit (a force-push can orphan it).
+            status=$(gh api "repos/$REPO/compare/$sha...main" --jq .status)
+            [[ "$status" == identical || "$status" == ahead ]] || fail "main does not contain $sha"
+          else
+            [[ "$(field .event)" == pull_request ]] || fail "run $RUN_ID was started by '$(field .event)', not by pull request #$PR"
+            gh api "repos/$REPO/pulls/$PR" > "$RUNNER_TEMP/pr.json" || fail "No pull request #$PR"
+            pr_field() { jq -r "$1" "$RUNNER_TEMP/pr.json"; }
+            [[ "$(pr_field .state)" == open ]] || fail "pull request #$PR is not open"
+            [[ "$(pr_field .head.repo.full_name)" == "$REPO" ]] || fail "pull request #$PR comes from a fork"
+            [[ "$(pr_field .head.sha)" == "$sha" ]] || fail "run $RUN_ID built $sha, but the head of pull request #$PR is $(pr_field .head.sha)"
+
+            # The bundle replaces main on production: it must contain all of
+            # main, or the deploy rolls back merged work.
+            behind=$(gh api "repos/$REPO/compare/main...$sha" --jq .behind_by)
+            [[ "$behind" == 0 ]] || fail "pull request #$PR is $behind commits behind main. Merge main into its branch first, wait for its Release bundle run, then deploy again."
+          fi
 
           expired=$(gh api "repos/$REPO/actions/runs/$RUN_ID/artifacts" \
             --jq '[.artifacts[] | select(.name == "sky-karen-linux-x86_64")][0] | if . == null then "missing" else (.expired | tostring) end')
           [[ "$expired" == false ]] || fail "run $RUN_ID has no bundle artifact (state: $expired). Artifacts expire after 90 days."
 
           echo "commit=$sha" >> "$GITHUB_OUTPUT"
-          echo "Deploying run $RUN_ID, commit $sha" >> "$GITHUB_STEP_SUMMARY"
+          if [[ -n "$PR" ]]; then
+            echo "Deploying PR #$PR at $sha (run $RUN_ID)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Deploying run $RUN_ID, commit $sha" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   deploy:
     name: Deploy to production
