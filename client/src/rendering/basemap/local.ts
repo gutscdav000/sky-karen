@@ -1,5 +1,5 @@
 import type { localJets } from "../aircraft/local-jets.ts";
-import { StickyCells } from "../aircraft/thinning.ts";
+import { Thinning, type ThinMode } from "../aircraft/thinning.ts";
 import { aboveGround, heightLimit, installDepth } from "./depth.ts";
 import {
   MercatorCoordinate,
@@ -18,6 +18,7 @@ import {
 import type { Style } from "../themes/styles.ts";
 import type { OrbitCamera } from "../camera/orbit.ts";
 import { METRES_PER_FOOT } from "../../domain/earth.ts";
+import type { Position } from "../../domain/flight.ts";
 import { altitudeColor, cssColor, type PathPoint } from "../trace/path.ts";
 
 /** The selected live flight's route line, its runs split at the antimeridian. */
@@ -66,6 +67,7 @@ export function createLocal(
   container: HTMLElement,
   orbit: OrbitCamera,
   report: (status: Status) => void,
+  mode: ThinMode = "cells",
 ) {
   const view = () => orbit.localView(innerWidth, innerHeight);
   const map = new VectorMap({
@@ -229,7 +231,39 @@ export function createLocal(
     );
     return available;
   }
-  const sticky = new StickyCells<Flight>();
+  const thin = new Thinning<Flight>(mode);
+  // The view, for `freeze`; and for `rank`, each aircraft's position.
+  const signature = new Float64Array(6);
+  const positions: Position[] = [];
+  let lonLat = new Float64Array(0);
+  /** `rank`: each aircraft's position, and its count into tiles. */
+  function rankTiles(
+    flights: readonly Flight[],
+    time: number,
+    zoom: number,
+    cell: number,
+  ) {
+    const n = flights.length;
+    if (lonLat.length < 2 * n) lonLat = new Float64Array(4 * n);
+    positions.length = n;
+    for (let i = 0; i < n; i++) {
+      const position = (positions[i] = flights[i].position(time));
+      const drawn = (position.opacity ?? 1) > 0;
+      lonLat[2 * i] = drawn ? position.lon : NaN;
+      lonLat[2 * i + 1] = position.lat;
+    }
+    // Mercator's 512 px world, along a parallel at the equator.
+    thin.rankTiles(n, lonLat, (512 * 2 ** zoom) / 360, cell, (w, s, d) => {
+      // The area of the tile's four projected corners (shoelace).
+      let area = 0;
+      for (let c = 0; c < 4; c++) {
+        const p = project(corner(w, s, d, c)),
+          q = project(corner(w, s, d, (c + 1) % 4));
+        area += p.x * q.y - q.x * p.y;
+      }
+      return Math.abs(area) / 2;
+    });
+  }
   function draw(
     ctx: CanvasRenderingContext2D,
     time: number,
@@ -277,11 +311,20 @@ export function createLocal(
     const base = jets.begin(flights.length, camera.zoom, camera.pitch);
     // Skip expensive terrain and telemetry lookups beyond the maximum lift.
     const reach = heightLimit(innerWidth, innerHeight) + base;
-    // The selected jet claims its cell first, then last frame's jets.
-    const order = sticky.begin(flights, flights.length, selected);
+    signature[0] = camera.center[0];
+    signature[1] = camera.center[1];
+    signature[2] = camera.zoom;
+    signature[3] = camera.pitch;
+    signature[4] = innerWidth;
+    signature[5] = innerHeight;
+    // The selected jet is drawn first, whatever the rule.
+    const order = thin.begin(flights, flights.length, signature, selected);
+    const rank = thin.mode === "rank";
+    if (rank) rankTiles(flights, time, camera.zoom, base);
     for (let k = 0; k < flights.length; k++) {
-      const flight = flights[order[k]];
-      const position = flight.position(time);
+      const i = order[k];
+      const flight = flights[i];
+      const position = rank ? positions[i] : flight.position(time);
       const { lon, lat, heading } = position;
       // Live aircraft fade in when they appear and out when their data is stale.
       const opacity = position.opacity ?? 1;
@@ -307,11 +350,9 @@ export function createLocal(
         y > innerHeight + margin
       )
         continue;
-      if (
-        !jets.add(x, y, heading, opacity, flight === selected, k < sticky.kept)
-      )
-        continue;
-      sticky.show(flight);
+      if (!thin.keep(k, i, flight, x, y, base)) continue;
+      jets.add(x, y, heading, opacity, flight === selected);
+      thin.show(flight);
       hits.push({ x, y, radius: Math.max(20, size / 2), flight });
       if (flight === selected && Math.hypot(x - ground.x, y - ground.y) > 4) {
         ctx.save();
@@ -494,4 +535,12 @@ export function createLocal(
     hit,
     dispose: () => map.remove(),
   };
+}
+
+/** Corner c (0 to 3, around the tile) of the tile at (west, south). */
+function corner(west: number, south: number, degrees: number, c: number) {
+  return [
+    west + (c === 1 || c === 2 ? degrees : 0),
+    south + (c >= 2 ? degrees : 0),
+  ] as Point;
 }

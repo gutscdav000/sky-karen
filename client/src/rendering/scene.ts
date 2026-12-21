@@ -29,6 +29,7 @@ import { localJets } from "./aircraft/local-jets.ts";
 import { globeHeight } from "./height.ts";
 import { sceneFleet } from "./aircraft/fleet.ts";
 import { GlobeJets } from "./aircraft/globe-jets.ts";
+import { thinMode } from "./aircraft/thinning.ts";
 import type { Trace } from "../domain/trace.ts";
 import {
   joinPoints,
@@ -99,6 +100,8 @@ export function createScene(
   wrap: (steps: SceneSteps) => SceneSteps = (steps) => steps,
 ) {
   const orbit = new OrbitCamera();
+  // `?thin=`: which aircraft dense traffic shows (see thinning.ts).
+  const thin = thinMode(globalThis.location.search);
   let local: ReturnType<typeof createLocal> | undefined;
   let requested = false,
     disposed = false;
@@ -109,7 +112,7 @@ export function createScene(
     report("loading");
     import("./basemap/local.ts")
       .then(({ createLocal }) => {
-        if (!disposed) local = createLocal(container, orbit, report);
+        if (!disposed) local = createLocal(container, orbit, report, thin);
       })
       .catch(() => report("unavailable"));
   }
@@ -175,7 +178,7 @@ export function createScene(
   let mapJets: ReturnType<typeof localJets> | undefined;
   const pool = sceneFleet(scene);
   let fleet = pool.reserve(0);
-  const jets = new GlobeJets();
+  const jets = new GlobeJets(thin);
   const route = new T.Group();
   scene.add(route);
   // Flight mode: the tracked aircraft's trace, one line per leg.

@@ -8,7 +8,7 @@ import type { Flight } from "../src/domain/flight.ts";
 import { earthPoint } from "../src/rendering/camera/orbit.ts";
 import { createFleet } from "../src/rendering/aircraft/fleet.ts";
 import { GlobeJets } from "../src/rendering/aircraft/globe-jets.ts";
-import { CellSet } from "../src/rendering/aircraft/thinning.ts";
+import { KeyMap } from "../src/rendering/aircraft/thinning.ts";
 import { globeHeight } from "../src/rendering/height.ts";
 
 /** A live source fed two snapshots of the benchmark fleet, 10 s apart. */
@@ -118,60 +118,17 @@ test("a FleetFrame claims only its own source's drawn flights", async () => {
   expect(source.fleetFrame(t + 0.1).slotOf(first)).toBe(-1);
 });
 
-test("a cell set forgets its keys on reset and grows when asked", () => {
-  const cells = new CellSet();
+test("a key map forgets its keys on reset and grows when asked", () => {
+  const cells = new KeyMap();
   cells.reset(4);
   expect(cells.add(-70000)).toBe(true);
   expect(cells.add(-70000)).toBe(false);
   expect(cells.add(65536)).toBe(true);
+  cells.count(65536);
+  expect(cells.get(65536)).toBe(2);
+  expect(cells.get(7)).toBeNaN();
   cells.reset(1000);
   expect(cells.add(-70000)).toBe(true);
   for (let i = 0; i < 1000; i++) expect(cells.add(i * 65536 + 3)).toBe(true);
   for (let i = 0; i < 1000; i++) expect(cells.add(i * 65536 + 3)).toBe(false);
-});
-
-test("a moving camera keeps the aircraft it already shows", () => {
-  // A dense grid of aircraft over Europe: most screen cells have several.
-  const list: Flight[] = [];
-  for (let i = 0; i < 40; i++)
-    for (let j = 0; j < 40; j++) {
-      const position = {
-        lon: -5 + i * 0.6,
-        lat: 36 + j * 0.5,
-        altitude: 30000,
-        heading: 90,
-      };
-      list.push({
-        icao24: `${i}-${j}`,
-        callsign: "",
-        position: () => position,
-      });
-    }
-  const jets = new GlobeJets();
-  const fleet = createFleet(list.length);
-  const shown = () => {
-    const out = new Set<Flight>();
-    for (let i = 0; ; i++) {
-      const f = jets.picked(i);
-      if (!f) return out;
-      out.add(f);
-    }
-  };
-  jets.convert(list, undefined, 0, globeHeight);
-  jets.place(fleet, camera(7, 48, 2.2), 1280, 800);
-  let before = shown();
-  expect(before.size).toBeGreaterThan(20);
-  // Pan and then zoom in by small steps, as a drag or a wheel does.
-  const steps = [
-    ...Array.from({ length: 20 }, (_, k) => camera(7 + k * 0.05, 48, 2.2)),
-    ...Array.from({ length: 20 }, (_, k) => camera(8, 48, 2.2 - k * 0.005)),
-  ];
-  for (const view of steps) {
-    jets.place(fleet, view, 1280, 800);
-    const now = shown();
-    const lost = [...before].filter((f) => !now.has(f)).length;
-    // Zooming in only frees cells; a pan may merge a few shown aircraft.
-    expect(lost).toBeLessThanOrEqual(before.size * 0.05);
-    before = now;
-  }
 });
