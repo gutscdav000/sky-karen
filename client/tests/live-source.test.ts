@@ -117,6 +117,12 @@ describe("LiveSource", () => {
     const [lat, lon] = toLatLon(a.unit!);
     expect(lat).toBeCloseTo(a.lat, 9);
     expect(lon).toBeCloseTo(a.lon, 9);
+    // A kept position is a copy: later frames, which reuse the model's
+    // buffers, do not change it.
+    const kept = other.position(t + 0.1);
+    const unit = [...kept.unit!];
+    other.position(t + 0.5);
+    expect([...kept.unit!]).toEqual(unit);
     expect(s.chaseDamping()).toEqual({
       chasePosS: 1,
       chaseAltS: 3,

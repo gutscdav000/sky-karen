@@ -458,6 +458,67 @@ describe("error correction", () => {
   });
 });
 
+describe("MotionFrame buffers", () => {
+  const sample = (lat: number, t = 0): MotionSample => ({
+    t,
+    lat,
+    lon: 1,
+    alt: 1000,
+    gs: 100,
+    trk: 0,
+    vr: 0,
+  });
+
+  test("draw reuses one frame and its buffers", () => {
+    const model = new MotionModel({ delayS: 0 });
+    model.ingest("a", sample(1), 0);
+    const first = model.draw(1);
+    const { pos, vel, alt, drawn } = first;
+    const second = model.draw(2);
+    expect(second).toBe(first);
+    expect(second.pos).toBe(pos);
+    expect(second.vel).toBe(vel);
+    expect(second.alt).toBe(alt);
+    expect(second.drawn).toBe(drawn);
+  });
+
+  test("the buffers hold what frame() reports", () => {
+    const model = new MotionModel({ delayS: 0 });
+    for (let i = 0; i < 5; i++) model.ingest(`a${i}`, sample(i), 0);
+    model.frame(1); // first drawn frame: the fade-in starts
+    const states = model.frame(2);
+    const f = model.draw(2);
+    expect(states).toHaveLength(5);
+    for (const s of states) {
+      const i = f.indexOf(s.id);
+      expect(i).toBeGreaterThanOrEqual(0);
+      expect([...f.pos.subarray(i * 3, i * 3 + 3)]).toEqual([...s.pos]);
+      expect(f.alt[i]).toBe(s.alt);
+      expect(f.heading[i]).toBe(s.heading);
+      expect(f.speed[i]).toBe(s.speed);
+      expect(f.opacity[i]).toBe(s.opacity);
+      expect(f.ids[i]).toBe(s.id);
+    }
+    expect(f.indexOf("unknown")).toBe(-1);
+  });
+
+  test("a freed slot is reused, and the buffers grow only for a larger fleet", () => {
+    const model = new MotionModel({ delayS: 0 });
+    for (let i = 0; i < 100; i++) model.ingest(`a${i}`, sample(i * 0.5), 0);
+    const f = model.draw(1);
+    expect(f.count).toBe(100);
+    const pos = f.pos;
+    const slot = f.indexOf("a7");
+    model.remove("a7");
+    expect(f.indexOf("a7")).toBe(-1);
+    model.ingest("b", sample(80), 0);
+    model.draw(1);
+    expect(f.indexOf("b")).toBe(slot);
+    expect(f.count).toBe(100);
+    expect(f.pos).toBe(pos);
+  });
+});
+
 describe("ClockOffset", () => {
   test("first observation sets the offset; later ones are smoothed and slewed", () => {
     const c = new ClockOffset({

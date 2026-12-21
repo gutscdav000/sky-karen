@@ -105,7 +105,7 @@ three.js puts $y$ through the north pole. The globe has radius 1. Altitude $h$ i
 \mathbf P=(p_x,\ p_z,\ -p_y)\Big(1+\frac{60\,h}{20\,902\,260}\Big)=(\cos\varphi\cos\lambda,\ \sin\varphi,\ -\cos\varphi\sin\lambda)\Big(1+\frac{60\,h}{20\,902\,260}\Big)
 ```
 
-Nose direction, with $\mathbf e=(-\sin\lambda,0,-\cos\lambda)$ and $\mathbf n=\hat{\mathbf P}\times\mathbf e$: $\mathbf d=\mathbf n\cos\theta+\mathbf e\sin\theta$.
+Nose direction, with $\mathbf e=\text{normalize}(P_z,\ 0,\ -P_x)=(-\sin\lambda,0,-\cos\lambda)$ (at a pole $(0,0,-1)$) and $\mathbf n=\hat{\mathbf P}\times\mathbf e$: $\mathbf d=\mathbf n\cos\theta+\mathbf e\sin\theta$.
 
 Camera at distance $r$ and tilt $t$ above $\hat{\mathbf P}$: $\mathbf C=\hat{\mathbf P}(1+r\cos t)-\mathbf n\,r\sin t$.
 

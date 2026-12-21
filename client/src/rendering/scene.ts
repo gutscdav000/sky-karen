@@ -863,10 +863,13 @@ export function createScene(
         const index = visibleJets.push(other) - 1;
         fleet.fade(index, there.opacity ?? 1);
         // A point just ahead along the heading, on the local tangent plane.
-        const lon = there.lon * (Math.PI / 180),
-          heading = there.heading * (Math.PI / 180);
+        // East is up × the polar axis (world +y): no latitude or longitude.
+        // At a pole it falls back to -z, the east of longitude 0.
+        const heading = there.heading * (Math.PI / 180);
         up.copy(position).normalize();
-        east.set(-Math.sin(lon), 0, -Math.cos(lon));
+        east.set(position.z, 0, -position.x);
+        if (east.lengthSq() === 0) east.set(0, 0, -1);
+        else east.normalize();
         north.copy(up).cross(east);
         ahead
           .copy(position)
