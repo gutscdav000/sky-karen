@@ -5,11 +5,11 @@
 //   npm run bench -- [--url <url>] [--runs N] [--fleet 1000,5000,10000]
 //                    [--out file.json] [--label text] [--headed]
 //                    [--warmup s] [--phase s] [--settle s] [--mapWait s]
-//                    [--poll s] [--seed n] [--fps 30|60] [--motion main|worker]
+//                    [--poll s] [--seed n] [--fps 30|60] [--motion main|worker|wasm]
 //                    [--vary option=a,b]
 //
 // Without --url it builds the current tree and serves it locally. With
-// `--vary option=a,b` (for example `--vary motion=main,worker`) it runs the
+// `--vary option=a,b` (for example `--vary motion=worker,wasm`) it runs the
 // one build with each value, interleaved (a, b, a, b, …), and prints the
 // A/B table of a against b.
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";

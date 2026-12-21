@@ -420,5 +420,8 @@ describe("LiveSource with the motion worker", () => {
     expect(motionMode(q("?motion=main"), true)).toBe("main");
     expect(motionMode(q("?motion=worker"), true)).toBe("worker");
     expect(motionMode(q("?motion=worker"), false)).toBe("main");
+    expect(motionMode(q("?motion=wasm"), true)).toBe("wasm");
+    expect(motionMode(q("?motion=wasm"), false)).toBe("main");
+    expect(motionMode(q("?motion=other"), true)).toBe("worker");
   });
 });

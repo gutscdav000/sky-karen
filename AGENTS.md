@@ -23,6 +23,9 @@ before adding one.
     shapes stay private.
   - `src/telemetry/`: OpenTelemetry tracing, off by default.
   - `src/main.rs`, `config.rs`, `setup.rs`: the binary only, not the library.
+  - `motion-kernel/`: a workspace crate, the client's motion model in Rust,
+    built to WebAssembly by the client's `npm run wasm` (`?motion=wasm`).
+    The server uses only its `EARTH_RADIUS_M`.
   - `tests/`: integration tests; fixtures in `tests/fixtures/`.
 - `client/`: the frontend, a Vite + TypeScript app (three.js, d3-geo). Run
   `npm` from `client/` (Node 22.22+): `npm ci`, `npm run dev`, `npm test`,
@@ -34,6 +37,7 @@ before adding one.
     tests (`*.test.ts`), Playwright browser checks and the `npm run bench*`
     commands (`e2e/*.mjs`); `public/`: images served as-is.
 - `docs/opentelemetry.md`: how tracing works, server and browser.
+  `docs/performance.md`: the client's performance work and its measurements.
 - Root: `README.md` (overview, formulas; figures in `assets/readme/`),
   `justfile` (runs `server/justfile` recipes; the client has npm scripts
   instead), `flake.nix` and `.envrc` (Nix dev shell), `.githooks/`

@@ -73,7 +73,7 @@
               commonArgs
               // {
                 inherit cargoArtifacts;
-                cargoClippyExtraArgs = "--all-targets -- -D warnings";
+                cargoClippyExtraArgs = "--workspace --all-targets -- -D warnings";
                 doInstallCargoArtifacts = false;
               }
             );
@@ -82,6 +82,7 @@
               commonArgs
               // {
                 inherit cargoArtifacts;
+                cargoNextestExtraArgs = "--workspace";
                 doInstallCargoArtifacts = false;
               }
             );

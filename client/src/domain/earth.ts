@@ -1,5 +1,6 @@
 // The Earth's size and the length units the app converts between. The server
-// uses the same radius (`server/src/domain/geo.rs`).
+// and the WebAssembly motion kernel use the same radius, defined in
+// `server/motion-kernel/src/lib.rs` (tests/motion-wasm.test.ts checks it).
 
 /** The IUGG mean Earth radius in metres: the sphere every distance uses. */
 export const EARTH_RADIUS_M = 6_371_008.8;

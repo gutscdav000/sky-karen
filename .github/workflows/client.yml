@@ -1,10 +1,10 @@
 name: Client
 on:
   pull_request:
-    paths: ['client/**', 'contracts/api-v1.openapi.yaml', 'contracts/fixtures/**', '.github/workflows/client.yml']
+    paths: ['client/**', 'contracts/api-v1.openapi.yaml', 'contracts/fixtures/**', 'server/motion-kernel/**', 'server/rust-toolchain.toml', '.github/workflows/client.yml']
   push:
     branches: [main]
-    paths: ['client/**', 'contracts/api-v1.openapi.yaml', 'contracts/fixtures/**', '.github/workflows/client.yml']
+    paths: ['client/**', 'contracts/api-v1.openapi.yaml', 'contracts/fixtures/**', 'server/motion-kernel/**', 'server/rust-toolchain.toml', '.github/workflows/client.yml']
 permissions:
   contents: read
 jobs:
@@ -21,6 +21,12 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: client/package-lock.json
+      # `npm test` and the build compile the WebAssembly motion kernel
+      # (server/motion-kernel). rustup reads server/rust-toolchain.toml and
+      # installs the pinned rustc with its wasm32 target.
+      - name: Install the Rust toolchain
+        working-directory: server
+        run: rustup toolchain install
       - run: npm ci
       - run: npm test
       - run: npm run test:browser

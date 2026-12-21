@@ -2,7 +2,7 @@
 // bench-compare.mjs): build and serve the app, drive the in-app benchmark
 // (`?bench=1`, src/bench/) in Chrome, and turn results into markdown tables.
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -112,10 +112,25 @@ export function commitOf(cwd) {
 
 export { git };
 
-/** Builds the client in `clientDir` into `outDir`, stamped with `commit`. */
+/**
+ * Builds the client in `clientDir` into `outDir`, stamped with `commit`.
+ * A tree with the WebAssembly motion kernel (an `npm run wasm` script)
+ * builds the kernel first; that needs cargo (see client/README.md).
+ */
 export function build(clientDir, outDir, commit) {
   const vite = path.join(CLIENT, "node_modules/vite/bin/vite.js");
   console.error(`Building ${commit} …`);
+  const pkg = JSON.parse(
+    readFileSync(path.join(clientDir, "package.json"), "utf8"),
+  );
+  if (pkg.scripts?.wasm) {
+    const w = spawnSync("npm", ["run", "--silent", "wasm"], {
+      cwd: clientDir,
+      stdio: ["ignore", "inherit", "inherit"],
+    });
+    if (w.status !== 0)
+      throw new Error(`the motion kernel build in ${clientDir} failed`);
+  }
   const r = spawnSync(
     process.execPath,
     [vite, "build", "--outDir", outDir, "--emptyOutDir", "--logLevel", "error"],

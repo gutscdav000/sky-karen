@@ -117,7 +117,7 @@ d_R=\text{clamp}\Big(\frac{2\pi f}{8192},\ 0.42,\ 0.95\Big),\qquad z=\log_2\frac
 
 Globe textures are equirectangular: $u = (\lambda + 180°)/360°$, $v = (90° - \varphi)/180°$.
 
-Controls and live behaviour: [client/README.md](client/README.md).
+Controls and live behaviour: [client/README.md](client/README.md). How the client got fast, step by step, with measurements: [docs/performance.md](docs/performance.md).
 
 ## Deploy
 

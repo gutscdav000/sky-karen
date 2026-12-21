@@ -22,11 +22,11 @@ release:
 
 # Type-check everything, including tests
 check:
-    cargo check --all-targets
+    cargo check --workspace --all-targets
 
 # Format the code
 fmt:
-    cargo fmt
+    cargo fmt --all
 
 # Build API docs into target/doc
 doc:
@@ -36,11 +36,11 @@ doc:
 
 # Fail if the code is not formatted
 fmt-check:
-    cargo fmt --check
+    cargo fmt --all --check
 
 # Clippy, with warnings as errors
 lint:
-    cargo clippy --all-targets -- -D warnings
+    cargo clippy --workspace --all-targets -- -D warnings
 
 # Offline tests: unit, property and mocked HTTP. Spends no credits.
 test *args:
@@ -56,14 +56,18 @@ test-live:
 test-all: test test-live
 
 # Everything CI should run: format, lint + offline tests, sops script tests
-ci: fmt-check lint-test test-sops
+ci: fmt-check lint-test lint-wasm test-sops
 
 # clippy-driver wraps rustc for this crate, so each crate compiles once.
 # target/ci keeps these flags from rebuilding the dev target.
 # Clippy and offline tests in one build
 lint-test:
     CARGO_TARGET_DIR=target/ci RUSTC_WORKSPACE_WRAPPER=clippy-driver RUSTFLAGS="-D warnings" \
-        cargo nextest run --all-targets --locked
+        cargo nextest run --workspace --all-targets --locked
+
+# Clippy on motion-kernel as WebAssembly: its exports (ffi.rs) exist only there
+lint-wasm:
+    cargo clippy -p motion-kernel --target wasm32-unknown-unknown --locked -- -D warnings
 
 # Mutation testing: shows which injected bugs the tests miss (slow)
 mutants *args:

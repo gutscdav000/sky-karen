@@ -223,7 +223,7 @@ Two more series use the same `<name>.p50_ms` attributes but are not part of
 
 | Series | Port | What it records |
 | --- | --- | --- |
-| `model.worker` | `LivePorts.workerDraw` | the motion worker's `MotionModel.draw` time of each frame put to use, measured in the worker; absent on the main-thread path |
+| `model.worker` | `LivePorts.workerDraw` | the motion worker's `draw` time of each frame put to use, measured in the worker (`MotionModel`, or `WasmMotionModel` with `?motion=wasm`, including the copy out of WebAssembly memory); absent on the main-thread path |
 | `model.age` | `LivePorts.drawStates` | per frame, the time asked for minus the time the positions were drawn for (`MotionFrame.serverNow`), at least 0: 0 on the main thread, up to about one frame interval with the worker |
 
 With the worker, a frame's cost on the main thread is `frame`; the worker's
@@ -236,8 +236,8 @@ A `frame.window` span carries:
   `frames`, `frames.dropped` (more than 50 ms after the previous frame),
   `frames.capped` (frames drawn while the loop was capped to 30 fps) and
   `frame.rate.mode` (`auto`, or `30` or `60` when `?fps=` forces the rate),
-  `motion.mode` (`main` or `worker`: where the motion model ran; live
-  sources only);
+  `motion.mode` (`main`, `worker`, or `wasm`: the worker with the
+  WebAssembly kernel; where the motion model ran; live sources only);
 - for every stage that ran and for `frame.interval` (the gap between drawn
   frames): `<stage>.p50_ms`, `.p95_ms`, `.p99_ms`, `.max_ms`, `.count`;
 - `blocking.count`, `blocking.ms`, `blocking.max_ms` and `blocking.source`:

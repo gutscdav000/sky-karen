@@ -18,7 +18,10 @@ export interface FrameContext {
   segment?(): FrameSegment | undefined;
   /** The frame rate in effect: the URL's choice, and whether it is capped now. */
   rate?(): { readonly mode: string; readonly capped: boolean };
-  /** Where the motion model runs (`main` or `worker`); undefined without one. */
+  /**
+   * Where the motion model runs (`main`, `worker`, or `wasm`: the worker
+   * with the WebAssembly kernel); undefined without one.
+   */
   motion?(): string | undefined;
 }
 
