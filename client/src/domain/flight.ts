@@ -26,6 +26,12 @@ export interface Position extends AirPoint {
    * last report (dead reckoning), `stale` when the data ran out.
    */
   phase?: "interpolated" | "predicted" | "stale";
+  /**
+   * Live sources only: lat and lon as a unit vector, z through the north pole
+   * and x through 0° N 0° E. Lets the globe place the aircraft without
+   * trigonometry.
+   */
+  unit?: readonly [number, number, number];
 }
 
 export interface Airport {

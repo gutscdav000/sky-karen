@@ -2,6 +2,10 @@
 
 use std::fmt;
 
+/// The IUGG mean earth radius in meters: the sphere every great-circle
+/// distance uses. The client uses the same value (`client/src/domain/earth.ts`).
+pub const EARTH_RADIUS_M: f64 = 6_371_008.8;
+
 /// A WGS-84 latitude in degrees, within -90 to 90.
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
 pub struct Latitude(f64);

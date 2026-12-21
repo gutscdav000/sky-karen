@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { toLatLon } from "../src/motion/geo.ts";
 import { ApiClient } from "../src/api/client.ts";
 import type { LiveResponse } from "../src/api/types.ts";
 import { LiveSource } from "../src/data/live/source.ts";
@@ -112,6 +113,10 @@ describe("LiveSource", () => {
     // Live positions carry the vertical trend and the motion phase.
     expect(a.phase).toBe("predicted"); // one sample: dead reckoning
     expect(typeof a.verticalRate).toBe("number");
+    // ...and the unit vector of their lat/lon, for the globe's axis swap.
+    const [lat, lon] = toLatLon(a.unit!);
+    expect(lat).toBeCloseTo(a.lat, 9);
+    expect(lon).toBeCloseTo(a.lon, 9);
     expect(s.chaseDamping()).toEqual({
       chasePosS: 1,
       chaseAltS: 3,

@@ -16,6 +16,7 @@ import {
 } from "../../data.ts";
 import type { Style } from "../themes/styles.ts";
 import type { OrbitCamera } from "../camera/orbit.ts";
+import { METRES_PER_FOOT } from "../../domain/earth.ts";
 import { altitudeColor, cssColor, type PathPoint } from "../trace/path.ts";
 
 /** The selected live flight's route line, its runs split at the antimeridian. */
@@ -165,7 +166,7 @@ export function createLocal(
       matrix[15];
     return aboveGround(
       ground,
-      (point.altitude * 0.3048 - terrain) *
+      (point.altitude * METRES_PER_FOOT - terrain) *
         coord.meterInMercatorCoordinateUnits(),
       w,
       matrix,

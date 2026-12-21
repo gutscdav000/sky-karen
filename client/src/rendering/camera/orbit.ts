@@ -1,6 +1,8 @@
 import { globeHeight } from "../height.ts";
 import { MathUtils, PerspectiveCamera, Ray, Sphere, Vector3 } from "three";
-import type { AirPoint, Point } from "../../domain/flight.ts";
+import type { AirPoint, Point, Position } from "../../domain/flight.ts";
+import { EARTH_RADIUS_FT, EARTH_RADIUS_KM } from "../../domain/earth.ts";
+import type { Vec3 } from "../../motion/geo.ts";
 
 const rad = Math.PI / 180;
 const globe = new Sphere(new Vector3(), 1);
@@ -15,6 +17,14 @@ export function earthPoint([a, b]: Point, out = new Vector3()) {
     -Math.cos(y) * Math.sin(x),
   );
 }
+/**
+ * The globe point of a motion-space vector p (z through the north pole, x
+ * through 0° N 0° E; see motion/geo.ts): a fixed axis swap, no trigonometry.
+ * Equal to earthPoint of p's latitude and longitude.
+ */
+export function globePoint(p: Vec3, out = new Vector3()) {
+  return out.set(p[0], p[2], -p[1]);
+}
 /** The horizontal unit vector of a heading in degrees clockwise from north. */
 export function headingVector(lon: number, heading: number, up: Vector3) {
   const east = new Vector3(-Math.sin(lon * rad), 0, -Math.cos(lon * rad));
@@ -24,6 +34,9 @@ export function headingVector(lon: number, heading: number, up: Vector3) {
     .addScaledVector(east, Math.sin(heading * rad))
     .normalize();
 }
+/** The globe radius of an altitude in feet, scaled by heightScale. */
+const lift = (altitude: number, heightScale: number) =>
+  1 + (altitude * heightScale) / EARTH_RADIUS_FT;
 /** A point in the air, with its altitude in feet scaled by heightScale. */
 export function airPoint(
   { lon, lat, altitude }: AirPoint,
@@ -31,8 +44,23 @@ export function airPoint(
   out?: Vector3,
 ) {
   return earthPoint([lon, lat], out).multiplyScalar(
-    1 + (altitude * heightScale) / 20902260,
+    lift(altitude, heightScale),
   );
+}
+/**
+ * airPoint of an aircraft position. A live position carries its motion-space
+ * unit vector: the axis swap places it with no trigonometry.
+ */
+export function positionPoint(
+  position: Position,
+  heightScale: number,
+  out?: Vector3,
+) {
+  return position.unit
+    ? globePoint(position.unit, out).multiplyScalar(
+        lift(position.altitude, heightScale),
+      )
+    : airPoint(position, heightScale, out);
 }
 type Pose = { lon: number; lat: number; range: number; tilt: number };
 function basis({ lon, lat }: Pose) {
@@ -202,7 +230,7 @@ export class OrbitCamera {
     this.pose = {
       lon: lon * rad,
       lat: lat * rad,
-      range: (6 * this.focal) / (6371 * pixels),
+      range: (6 * this.focal) / (EARTH_RADIUS_KM * pixels),
       tilt: 0,
     };
   }

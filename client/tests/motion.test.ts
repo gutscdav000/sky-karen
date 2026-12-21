@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { EARTH_RADIUS_M } from "../src/domain/earth.ts";
 import {
   ClockOffset,
   DEFAULT_MOTION_CONFIG,
@@ -15,7 +16,7 @@ import {
   type SyntheticFlight,
 } from "../src/motion/synthetic.ts";
 
-const R = 6_371_000;
+const R = EARTH_RADIUS_M;
 
 /** Deterministic PRNG (mulberry32) for the property tests. */
 function rng(seed: number) {
