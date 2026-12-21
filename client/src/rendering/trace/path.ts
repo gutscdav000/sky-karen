@@ -230,3 +230,19 @@ export function pathFrame(
     radiusDeg,
   };
 }
+
+/**
+ * The altitude ramp as a CSS `linear-gradient`, left to right from the lowest
+ * stop to the highest, each stop at its share of the range: the legend's bar
+ * matches altitudeColor, which is linear in feet between stops.
+ */
+export function altitudeGradient(direction = "to right"): string {
+  const stops = ALTITUDE_STOPS;
+  const lo = stops[0][0],
+    span = stops[stops.length - 1][0] - lo;
+  const parts = stops.map(
+    ([ft, rgb]) =>
+      `${cssColor(rgb)} ${+(((ft - lo) / span) * 100).toFixed(2)}%`,
+  );
+  return `linear-gradient(${direction}, ${parts.join(", ")})`;
+}

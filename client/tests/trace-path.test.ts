@@ -6,6 +6,7 @@ import { toTrace } from "../src/data/live/trace.ts";
 import type { TraceLeg } from "../src/domain/trace.ts";
 import {
   ALTITUDE_STOPS,
+  altitudeGradient,
   GROUND_COLOR,
   altitudeColor,
   arcDeg,
@@ -286,5 +287,14 @@ describe("three.js lines", () => {
     // A second dispose frees nothing more.
     lines.dispose();
     expect(freed).toHaveLength(3);
+  });
+});
+
+describe("altitudeGradient", () => {
+  test("places every stop at its share of the altitude range", () => {
+    expect(altitudeGradient()).toBe(
+      "linear-gradient(to right, rgb(74,222,128) 0%, rgb(250,204,20) 25%, " +
+        "rgb(250,112,133) 62.5%, rgb(232,120,250) 100%)",
+    );
   });
 });
