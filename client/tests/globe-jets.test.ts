@@ -69,8 +69,8 @@ test("the fast path writes the same instances as Flight.position", async () => {
     b = createFleet(list.length);
   fast.convert(list, selected, t, globeHeight, source.fleetFrame(t));
   slow.convert(list, selected, t, globeHeight);
-  const count = fast.place(a, view, 1280, 800);
-  expect(slow.place(b, view, 1280, 800)).toBe(count);
+  const count = fast.place(a, view, 800);
+  expect(slow.place(b, view, 800)).toBe(count);
   expect(count).toBeGreaterThan(20);
 
   const ma = a.mesh.instanceMatrix.array,

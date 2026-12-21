@@ -4,10 +4,6 @@ import type { Flight } from "../src/domain/flight.ts";
 import { earthPoint } from "../src/rendering/camera/orbit.ts";
 import { createFleet } from "../src/rendering/aircraft/fleet.ts";
 import { GlobeJets } from "../src/rendering/aircraft/globe-jets.ts";
-import {
-  SETTLE_MS,
-  type ThinMode,
-} from "../src/rendering/aircraft/thinning.ts";
 import { globeHeight } from "../src/rendering/height.ts";
 
 const WIDTH = 1280,
@@ -49,7 +45,7 @@ function frame(
   fleet: ReturnType<typeof createFleet>,
   view: PerspectiveCamera,
 ) {
-  const m = jets.place(fleet, view, WIDTH, HEIGHT);
+  const m = jets.place(fleet, view, HEIGHT);
   const shown = new Set<Flight>();
   const xy: number[] = [];
   const p = new Vector3();
@@ -74,15 +70,13 @@ function frame(
 }
 
 /**
- * Pan, zoom in and zoom out by small steps 16 ms apart, then rest. Returns
- * the share of shown aircraft lost per step (mean and worst), the share
- * whose centre is within half a jet of another ("overlap", worst), and the
- * counts at the start, at the end of the motion and at rest.
+ * Pan, zoom in and zoom out by small steps. Returns the share of shown
+ * aircraft lost per step (mean and worst), the share whose centre is within
+ * half a jet of another ("overlap", worst), and the counts shown.
  */
-function gesture(mode: ThinMode) {
-  let now = 0;
+function gesture() {
   const list = traffic(4000);
-  const jets = new GlobeJets(mode, () => now);
+  const jets = new GlobeJets();
   const fleet = createFleet(list.length);
   jets.convert(list, undefined, 0, globeHeight);
   const views = [
@@ -92,13 +86,9 @@ function gesture(mode: ThinMode) {
   ];
   let before = frame(jets, fleet, views[0]);
   const start = before.shown.size;
-  // Start at rest.
-  now += SETTLE_MS + 1;
-  before = frame(jets, fleet, views[0]);
   const lost: number[] = [];
   let overlap = 0;
   for (const view of views.slice(1)) {
-    now += 16;
     const next = frame(jets, fleet, view);
     let gone = 0;
     for (const f of before.shown) if (!next.shown.has(f)) gone++;
@@ -106,50 +96,25 @@ function gesture(mode: ThinMode) {
     overlap = Math.max(overlap, next.overlapping / next.shown.size);
     before = next;
   }
-  const last = views[views.length - 1];
-  now += SETTLE_MS + 1;
-  const rest = frame(jets, fleet, last);
-  let settleLost = 0;
-  for (const f of before.shown) if (!rest.shown.has(f)) settleLost++;
   return {
     start,
-    moving: before.shown.size,
-    rest: rest.shown.size,
+    end: before.shown.size,
     meanLost: lost.reduce((s, x) => s + x, 0) / lost.length,
     worstLost: Math.max(...lost),
-    settleLost: settleLost / before.shown.size,
     overlap,
-    restOverlap: rest.overlapping / rest.shown.size,
   };
 }
 
-// Measured on this traffic (4,000 aircraft, 90 steps):
+// Measured on this traffic (4,000 aircraft, 90 steps), rank against the
+// earlier rule (one aircraft per screen cell, first in list order):
 //          lost/step mean, worst   overlap   shown
 // cells    9.6%, 17%                18%       ~305
 // rank     0.6%, 4%                 21-29%    ~135
-// freeze   0% moving; 27% on rest   13-15%    ~305
-test("cells, the default, swaps aircraft as the camera moves", () => {
-  const r = gesture("cells");
-  expect(r.start).toBeGreaterThan(200);
-  // The flicker that `rank` and `freeze` exist to fix.
-  expect(r.meanLost).toBeGreaterThan(0.05);
-  expect(r.overlap).toBeLessThan(0.25);
-});
-
-test("rank keeps almost the same aircraft as the camera moves", () => {
-  const r = gesture("rank");
+test("a moving camera keeps almost the same aircraft", () => {
+  const r = gesture();
   expect(r.start).toBeGreaterThan(80);
   expect(r.meanLost).toBeLessThan(0.02);
   // Blended tile sizes: no zoom step swaps many aircraft at once.
   expect(r.worstLost).toBeLessThan(0.08);
   expect(r.overlap).toBeLessThan(0.35);
-});
-
-test("freeze keeps the same aircraft until the camera rests", () => {
-  const r = gesture("freeze");
-  expect(r.meanLost).toBe(0);
-  expect(r.moving).toBe(r.start);
-  // At rest it thins again, as `cells`.
-  expect(r.restOverlap).toBeLessThan(0.25);
-  expect(r.rest).toBeGreaterThan(200);
 });
