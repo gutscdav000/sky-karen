@@ -1,5 +1,5 @@
 import type { localJets } from "../aircraft/local-jets.ts";
-import { Thinning, type ThinMode } from "../aircraft/thinning.ts";
+import { Thinning } from "../aircraft/thinning.ts";
 import { aboveGround, heightLimit, installDepth } from "./depth.ts";
 import {
   MercatorCoordinate,
@@ -67,7 +67,6 @@ export function createLocal(
   container: HTMLElement,
   orbit: OrbitCamera,
   report: (status: Status) => void,
-  mode: ThinMode = "cells",
 ) {
   const view = () => orbit.localView(innerWidth, innerHeight);
   const map = new VectorMap({
@@ -231,13 +230,12 @@ export function createLocal(
     );
     return available;
   }
-  const thin = new Thinning<Flight>(mode);
-  // The view, for `freeze`; and for `rank`, each aircraft's position.
-  const signature = new Float64Array(6);
+  const thin = new Thinning<Flight>();
+  // Each aircraft's position this frame, by list index.
   const positions: Position[] = [];
   let lonLat = new Float64Array(0);
-  /** `rank`: each aircraft's position, and its count into tiles. */
-  function rankTiles(
+  /** Each aircraft's position, and its count into tiles. */
+  function tiles(
     flights: readonly Flight[],
     time: number,
     zoom: number,
@@ -253,7 +251,7 @@ export function createLocal(
       lonLat[2 * i + 1] = position.lat;
     }
     // Mercator's 512 px world, along a parallel at the equator.
-    thin.rankTiles(n, lonLat, (512 * 2 ** zoom) / 360, cell, (w, s, d) => {
+    thin.tiles(n, lonLat, (512 * 2 ** zoom) / 360, cell, (w, s, d) => {
       // The area of the tile's four projected corners (shoelace).
       let area = 0;
       for (let c = 0; c < 4; c++) {
@@ -311,20 +309,10 @@ export function createLocal(
     const base = jets.begin(flights.length, camera.zoom, camera.pitch);
     // Skip expensive terrain and telemetry lookups beyond the maximum lift.
     const reach = heightLimit(innerWidth, innerHeight) + base;
-    signature[0] = camera.center[0];
-    signature[1] = camera.center[1];
-    signature[2] = camera.zoom;
-    signature[3] = camera.pitch;
-    signature[4] = innerWidth;
-    signature[5] = innerHeight;
-    // The selected jet is drawn first, whatever the rule.
-    const order = thin.begin(flights, flights.length, signature, selected);
-    const rank = thin.mode === "rank";
-    if (rank) rankTiles(flights, time, camera.zoom, base);
-    for (let k = 0; k < flights.length; k++) {
-      const i = order[k];
+    tiles(flights, time, camera.zoom, base);
+    for (let i = 0; i < flights.length; i++) {
       const flight = flights[i];
-      const position = rank ? positions[i] : flight.position(time);
+      const position = positions[i];
       const { lon, lat, heading } = position;
       // Live aircraft fade in when they appear and out when their data is stale.
       const opacity = position.opacity ?? 1;
@@ -350,9 +338,9 @@ export function createLocal(
         y > innerHeight + margin
       )
         continue;
-      if (!thin.keep(k, i, flight, x, y, base)) continue;
+      // The selected jet always shows.
+      if (flight !== selected && !thin.keep(i, flight)) continue;
       jets.add(x, y, heading, opacity, flight === selected);
-      thin.show(flight);
       hits.push({ x, y, radius: Math.max(20, size / 2), flight });
       if (flight === selected && Math.hypot(x - ground.x, y - ground.y) > 4) {
         ctx.save();

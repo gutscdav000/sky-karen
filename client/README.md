@@ -13,11 +13,7 @@ The client uses Vite and TypeScript. All npm scripts, dependencies, tests, and b
 
 The globe and local map share sculpted jets. Zoom in to reveal more aircraft. At close range MapLibre draws the surface and Three.js draws the jets above it. Tilt reveals scaled altitude and a dashed line to the selected jet’s ground position. Chase uses a separate camera and detailed model.
 
-In dense traffic, the globe and the map draw only some aircraft (`src/rendering/aircraft/thinning.ts`). The selected aircraft always shows. `?thin=` picks the rule, so the rules can be compared on live data:
-
-- `cells` (default): at most one aircraft per screen cell, the first in list order. The cells are fixed to the screen, so while the camera moves, crowded cells swap aircraft and the markers flicker.
-- `rank`: each aircraft has a fixed random rank from its ICAO address. Each tile fixed to the globe shows its lowest ranks, about one aircraft per two cells of its area on screen. A pan or zoom changes few aircraft, but spacing is random, so some icons overlap.
-- `freeze`: as `cells`, but while the camera moves, the aircraft already shown stay and no others appear. 300 ms after the camera stops, the cells rule applies again, in one change.
+In dense traffic, the globe and the map draw only some aircraft (`src/rendering/aircraft/thinning.ts`), so that the map stays legible and the markers do not flicker while the camera moves. Each aircraft has a fixed random rank from its ICAO address. Each tile fixed to the globe shows its lowest ranks, about one aircraft per two screen cells of its area. A pan keeps almost the same aircraft, and a zoom adds or removes them in rank order. The spacing is random, so some icons overlap. The selected aircraft always shows.
 
 The map loads [Terrarium elevation tiles](https://registry.opendata.aws/terrain-tiles/) at local zoom 7 and above. It shades slopes and raises buildings with reported heights from OpenFreeMap at zoom 13 and above. If elevation requests fail, the base map stays usable. Reload to retry. See [terrain credits](public/terrain.txt).
 
