@@ -4,17 +4,16 @@ import type { MotionConfig } from "./config.ts";
 import {
   EARTH_RADIUS_M,
   TangentPlane,
-  add,
   angularDistance,
   dot,
   fromLatLon,
-  greatCircle,
-  norm,
-  normalize,
-  scale,
-  sub,
+  greatCircleTo,
+  length3,
+  normalizeInPlace,
+  vec3,
   velocity,
   type Vec3,
+  type Vec3Out,
 } from "./geo.ts";
 
 /** One position report as a curve knot. */
@@ -62,16 +61,52 @@ export function toKnot(r: KnotInput, prevAlt: number): Knot {
   };
 }
 
-/** Mean great-circle velocity of segment i → i+1, if it exists. */
-export function secant(ks: readonly Knot[], i: number): Vec3 | null {
-  const a = ks[i];
-  const b = ks[i + 1];
-  if (!a || !b) return null;
+/** Writes the mean great-circle velocity from knot a to knot b (a.t < b.t) into out. */
+export function secantTo(a: Knot, b: Knot, out: Vec3Out): Vec3Out {
   const angle = angularDistance(a.p, b.p);
-  const dir = sub(b.p, scale(a.p, dot(a.p, b.p)));
-  const n = norm(dir);
-  if (n === 0) return [0, 0, 0];
-  return scale(dir, (angle * EARTH_RADIUS_M) / (b.t - a.t) / n);
+  const along = dot(a.p, b.p);
+  const d0 = b.p[0] - a.p[0] * along,
+    d1 = b.p[1] - a.p[1] * along,
+    d2 = b.p[2] - a.p[2] * along;
+  const n = length3(d0, d1, d2);
+  if (n === 0) {
+    out[0] = out[1] = out[2] = 0;
+    return out;
+  }
+  const k = (angle * EARTH_RADIUS_M) / (b.t - a.t) / n;
+  out[0] = d0 * k;
+  out[1] = d1 * k;
+  out[2] = d2 * k;
+  return out;
+}
+
+/** A point on the curve: the output of `interpolateTo`, reusable. */
+export interface CurvePoint {
+  /** Unit vector of the position. */
+  pos: Vec3Out;
+  /** 3D velocity in m/s. */
+  vel: Vec3Out;
+  /** Altitude, m. */
+  alt: number;
+  /** Vertical trend, m/s. */
+  vr: number;
+}
+
+/**
+ * Writes the position, velocity, altitude and vertical trend at tau, between
+ * knots a and b (a.t <= tau <= b.t, a.t < b.t), into out. Allocates nothing.
+ */
+export function interpolateTo(
+  a: Knot,
+  b: Knot,
+  tau: number,
+  c: CurveConfig,
+  out: CurvePoint,
+): CurvePoint {
+  segment(a, b, tau, c, out.pos, out.vel);
+  out.alt = altitude(a, b, tau, c.altRateWeight);
+  out.vr = a.vr + ((b.vr - a.vr) * (tau - a.t)) / (b.t - a.t);
+  return out;
 }
 
 /**
@@ -84,33 +119,67 @@ export function interpolate(
   tau: number,
   c: CurveConfig,
 ): { pos: Vec3; vel: Vec3; alt: number; vr: number } {
-  return {
-    ...segment(a, b, tau, c),
-    alt: altitude(a, b, tau, c.altRateWeight),
-    vr: a.vr + ((b.vr - a.vr) * (tau - a.t)) / (b.t - a.t),
-  };
+  return interpolateTo(a, b, tau, c, {
+    pos: vec3(),
+    vel: vec3(),
+    alt: 0,
+    vr: 0,
+  });
 }
 
-/** Position and velocity between two samples: cubic Hermite in a tangent plane at the midpoint. */
+// Scratch for `segment`. Rebuilt for every call; P-2.3 caches it per segment.
+const plane = new TangentPlane();
+const chord = vec3();
+const xy: [number, number] = [0, 0];
+
+/**
+ * Writes the position and velocity between two samples into pos and vel:
+ * cubic Hermite in a tangent plane at the midpoint.
+ */
 function segment(
   a: Knot,
   b: Knot,
   tau: number,
   c: CurveConfig,
-): { pos: Vec3; vel: Vec3 } {
+  pos: Vec3Out,
+  vel: Vec3Out,
+): void {
   const h = b.t - a.t;
-  const mid = add(a.p, b.p);
-  if (h > c.maxHermiteGapS || norm(mid) < 1e-9) {
+  const m0 = a.p[0] + b.p[0],
+    m1 = a.p[1] + b.p[1],
+    m2 = a.p[2] + b.p[2];
+  if (h > c.maxHermiteGapS || length3(m0, m1, m2) < 1e-9) {
     // Long gap: constant-speed great circle. Hermite tangents scaled by a long h would loop.
-    return greatCircle(a.p, secant([a, b], 0)!, tau - a.t);
+    greatCircleTo(a.p, secantTo(a, b, chord), tau - a.t, pos, vel);
+    return;
   }
-  const plane = new TangentPlane(normalize(mid));
-  const [x0, y0] = plane.toPlane(a.p);
-  const [x1, y1] = plane.toPlane(b.p);
+  chord[0] = m0;
+  chord[1] = m1;
+  chord[2] = m2;
+  normalizeInPlace(chord);
+  plane.set(chord);
+  plane.toPlane(a.p, xy);
+  const x0 = xy[0],
+    y0 = xy[1];
+  plane.toPlane(b.p, xy);
+  const x1 = xy[0],
+    y1 = xy[1];
   const sx = (x1 - x0) / h;
   const sy = (y1 - y0) / h;
-  const [ax, ay] = a.v ? plane.project(a.v) : [sx, sy];
-  const [bx, by] = b.v ? plane.project(b.v) : [sx, sy];
+  let ax = sx,
+    ay = sy,
+    bx = sx,
+    by = sy;
+  if (a.v) {
+    plane.project(a.v, xy);
+    ax = xy[0];
+    ay = xy[1];
+  }
+  if (b.v) {
+    plane.project(b.v, xy);
+    bx = xy[0];
+    by = xy[1];
+  }
   const u = (tau - a.t) / h;
   const u2 = u * u;
   const u3 = u2 * u;
@@ -126,7 +195,8 @@ function segment(
   const y = h00 * y0 + h10 * h * ay + h01 * y1 + h11 * h * by;
   const dx = (d00 * x0 + d01 * x1) / h + d10 * ax + d11 * bx;
   const dy = (d00 * y0 + d01 * y1) / h + d10 * ay + d11 * by;
-  return { pos: plane.fromPlane(x, y), vel: plane.lift(dx, dy) };
+  plane.fromPlane(x, y, pos);
+  plane.lift(dx, dy, vel);
 }
 
 /**
@@ -138,13 +208,8 @@ function segment(
 function altitude(a: Knot, b: Knot, tau: number, w: number): number {
   const h = b.t - a.t;
   const s = (b.alt - a.alt) / h;
-  const limit = (vr: number) => {
-    const m = w * vr + (1 - w) * s;
-    if (s === 0 || Math.sign(m) !== Math.sign(s)) return 0;
-    return Math.sign(s) * Math.min(Math.abs(m), 3 * Math.abs(s));
-  };
-  const ma = limit(a.vr);
-  const mb = limit(b.vr);
+  const ma = limitedSlope(a.vr, s, w);
+  const mb = limitedSlope(b.vr, s, w);
   const u = (tau - a.t) / h;
   const u2 = u * u;
   const u3 = u2 * u;
@@ -154,4 +219,11 @@ function altitude(a: Knot, b: Knot, tau: number, w: number): number {
     (-2 * u3 + 3 * u2) * b.alt +
     (u3 - u2) * h * mb
   );
+}
+
+/** An end tangent of `altitude`: vr blended with the mean slope s, then limited. */
+function limitedSlope(vr: number, s: number, w: number): number {
+  const m = w * vr + (1 - w) * s;
+  if (s === 0 || Math.sign(m) !== Math.sign(s)) return 0;
+  return Math.sign(s) * Math.min(Math.abs(m), 3 * Math.abs(s));
 }
