@@ -81,9 +81,29 @@ Run `npm run lab` to open the smoothing lab at `/lab/`. The lab is a development
 ## Verification
 
 - `npm test` checks route endpoints, time wrapping, altitude, playback modes, the motion model, trace scrubbing, the chase smoothing, the API client, delta merging, flight mode and the trace client, and that the generated API types are current. `tests/chase.test.ts` replays mock-live tracks at 60 fps: in steady flight the drawn speed changes by at most 2 m/s between frames, and a steady climb never moves down.
+- `tests/motion-golden.test.ts` replays a fixed synthetic fleet (`tests/fixtures/motion-golden.json`: every ingest and the expected draw states) through the motion model and checks positions within 1 m, and altitude, heading, speed, opacity and phase. It must pass unchanged when only performance changes. If motion is meant to change, regenerate the fixture with `UPDATE_GOLDEN=1 npx vitest run tests/motion-golden.test.ts` and say why in the pull request.
 - `npm run build` checks TypeScript and writes the production app to `dist/`.
 - `npm run test:browser` builds the app and runs Playwright against a temporary local preview, including `?source=mock-live`. This requires Google Chrome. To use another Chromium build, such as Playwright's, set `E2E_BROWSER_PATH` to its executable. The checks never reach the network: the basemap style is served locally, and any other request to another origin fails the run. They wait on page state, not fixed times, so a slow machine passes too. In `mock-live` they add `&mockStep=0`, which holds the mock's script (which aircraft are present, and the feed status) at that step. Positions still advance. The check moves the script with `window.skyKarenMock.setStep(n)`.
 - `npm run test:e2e` (or `just e2e` from the repository root) runs the whole live chain, FLIGHT mode included, without OpenSky credits or ADSB.lol quota. See below.
+
+## Benchmark
+
+`?bench=1` runs a repeatable load on the real live path (`LiveSource`, the motion model and the scene) on any device, also in the release build. Without the flag, nothing of it loads. The code is in `src/bench/`.
+
+- **Feed.** A seeded synthetic `/api/v1/live` inside the page (`src/bench/feed.ts`): no network for aircraft data. The same seed gives the same fleet on every device. Each aircraft reports like a real feed (most every snapshot, some every second or third), so the motion model keeps interpolating and switching segments. The feed ignores `bbox`, so every phase draws the whole fleet. Aircraft details and traces are 404s.
+- **Script.** For each fleet size: a warm-up, then four phases with a fixed camera: `globe` (overview), `region` (over Frankfurt), `map` (MapLibre close-up) and `chase` (one aircraft). Each phase waits 2 s after the camera move, then is measured. The map phase waits up to 8 s more for its tiles, which come from the network. If they do not load, the run goes on and the phase records `view` and `map.status`.
+- **Measurements.** The frame telemetry (see [docs/opentelemetry.md](../docs/opentelemetry.md#frame-telemetry)) measures each fleet × phase as one window: p50, p95 and p99 of every stage, the frame interval, dropped frames, and the heap on Chrome (Safari reports timings only). Benchmark mode turns tracing on and sends one `bench.phase` span per fleet × phase.
+- **Results.** At the end, a table shows on screen. **Copy JSON** copies every number with the build commit, browser, device pixel ratio, viewport, label, time, seed and fleet sizes. Where the clipboard is not available (for example iPhone Safari over plain http), it shows the JSON selected; copy it from there.
+
+URL options, all optional: `fleet=1000,5000,10000` (fleet sizes, in order), `label=<text>`, `seed=1`, `warmup=20` (s per fleet), `phase=10` (s measured per phase), `settle=2` (s after each camera move), `mapWait=8` (s, most extra wait for map tiles), `poll=10` (s between snapshots; the real feed uses 30). One run with the defaults takes about 4 minutes. Keep the page visible: a hidden page draws no frames, and the results say so.
+
+- **Laptop:** `npm run bench` builds the current tree, serves it locally, runs Chrome 5 times and prints the median table. Options: `--runs N`, `--fleet 1000,5000`, `--out results.json`, `--label text`, `--headed`, and `--warmup`, `--phase`, `--settle`, `--mapWait`, `--poll`, `--seed` as above. For Safari, open the page by hand (see below).
+- **Deployed version:** `npm run bench -- --url https://<host>/ --out deployed.json`, or open `https://<host>/?bench=1&label=macbook-safari` in any browser.
+- **iPhone:** open `https://<host>/?bench=1&label=iphone`, or a local build: `npm run build && npx vite preview --host`, then `http://<laptop-ip>:4173/?bench=1&label=iphone`. Keep the screen on. At the end, tap **Copy JSON** and save the text as a file.
+- **A/B:** `npm run bench:ab -- <baseRef> [--runs N]` builds `<baseRef>` in a temporary git worktree and the current tree, serves both, runs them interleaved (A, B, A, B, …, 5 runs each by default) and prints a markdown table: per fleet and stage, the medians of p50 and p95, base against candidate, and the change in %. It removes the worktree at the end. The base must have the benchmark mode.
+- **Compare saved results:** `npm run bench:compare -- a.json b.json` prints the same table from two files of `--out`, or from two results copied with **Copy JSON** (for example two devices, or two deployed versions).
+
+The table's stage values are, per run, the mean over the phases where the stage ran, then the median over runs. Numbers are only comparable on the same machine, browser, viewport and options.
 
 ## End-to-end run
 

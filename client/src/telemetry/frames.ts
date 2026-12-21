@@ -10,16 +10,20 @@
 // A window lasts WINDOW_MS, or ends early when the view changes (globe,
 // region, map, chase) or the page is hidden, so it describes one view.
 //
+// Benchmark mode (`?bench=1`) marks segments, one per fleet × phase. A
+// segment is one window, whatever its length and view, and becomes a
+// `bench.phase` span with the same attributes plus the segment's own.
+//
 // The stages come from measured adapters of the ports the frame goes
 // through, as with every span here: `LivePorts.drawStates` (the motion
 // model) and the `SceneSteps` of `rendering/scene.ts`. A stage's time is its
 // own: `convert` excludes the motion model run inside its first position
 // call. `other` is the frame's time outside every stage.
-import type { Attributes, Tracer } from "@opentelemetry/api";
+import type { Tracer } from "@opentelemetry/api";
 import type { LivePorts } from "../data/live/source.ts";
 import type { SceneSteps } from "../rendering/scene.ts";
 import { Histogram } from "./histogram.ts";
-import type { FrameContext, FrameTelemetry } from "./index.ts";
+import type { FrameContext, FrameSegment, FrameTelemetry } from "./index.ts";
 
 export const PHASES = [
   "frame",
@@ -148,7 +152,7 @@ export function measuredSceneSteps(
 
 /** Main-thread blocking, from the browser's long-frame or long-task entries. */
 interface Blocking {
-  take(): Attributes;
+  take(): Record<string, string | number>;
   stop(): void;
 }
 
@@ -196,14 +200,14 @@ function observeBlocking(): Blocking | undefined {
 }
 
 /** What a window records about the screen and memory, where the browser says. */
-function screenAttributes(): Attributes {
+function screenAttributes(): Record<string, string | number> {
   const g = globalThis as {
     innerWidth?: number;
     innerHeight?: number;
     devicePixelRatio?: number;
     performance?: { memory?: { usedJSHeapSize: number } };
   };
-  const out: Attributes = {};
+  const out: Record<string, string | number> = {};
   if (g.innerWidth !== undefined)
     out.viewport = `${g.innerWidth}x${g.innerHeight}`;
   if (g.devicePixelRatio !== undefined)
@@ -216,7 +220,11 @@ function screenAttributes(): Attributes {
 const round = (ms: number) => Math.round(ms * 100) / 100;
 
 /** Percentiles of `h` as `<name>.*` attributes. */
-function stats(out: Attributes, name: string, h: Histogram): void {
+function stats(
+  out: Record<string, string | number | boolean>,
+  name: string,
+  h: Histogram,
+): void {
   if (h.count === 0) return;
   out[`${name}.p50_ms`] = round(h.quantile(0.5));
   out[`${name}.p95_ms`] = round(h.quantile(0.95));
@@ -239,6 +247,7 @@ export function frameWindows(
   const blocking = observeBlocking();
   let windowStart = rec.now();
   let view: string | undefined;
+  let segment: FrameSegment | undefined;
   let last: number | undefined;
   let aircraft = 0;
 
@@ -246,23 +255,25 @@ export function frameWindows(
   function flush(end: number) {
     const frames = rec.phases[FRAME].count;
     if (frames > 0 && view !== undefined) {
-      const attributes: Attributes = {
+      const attributes: Record<string, string | number | boolean> = {
         view,
         aircraft,
         frames,
         "frames.dropped": rec.dropped,
         ...screenAttributes(),
         ...blocking?.take(),
+        ...segment?.attributes,
       };
       PHASES.forEach((name, i) => stats(attributes, name, rec.phases[i]));
       stats(attributes, "frame.interval", rec.interval);
       tracer
-        .startSpan("frame.window", {
+        .startSpan(segment ? "bench.phase" : "frame.window", {
           root: true,
           startTime: wall(windowStart),
           attributes,
         })
         .end(wall(end));
+      segment?.done(attributes);
     } else blocking?.take();
     rec.reset();
     windowStart = end;
@@ -282,10 +293,15 @@ export function frameWindows(
   return {
     frame(now, draw) {
       const shown = context.view();
-      if (view !== shown || now - windowStart >= windowMs) {
+      const next = context.segment?.();
+      const cut =
+        next !== segment ||
+        (!next && (view !== shown || now - windowStart >= windowMs));
+      if (cut) {
         flush(now);
-        view = shown;
+        segment = next;
       }
+      view = shown;
       if (last !== undefined) {
         const gap = now - last;
         rec.interval.add(gap);

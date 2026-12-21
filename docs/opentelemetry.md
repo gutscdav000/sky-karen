@@ -233,6 +233,14 @@ commit; `dev` outside the release build), the browser
 (`user_agent.original`, `browser.mobile`) and an optional label from the URL:
 `?trace=1&label=pixel-worker` sets `app.label`, to tell runs apart.
 
+Benchmark mode (`?bench=1`, see [client/README.md](../client/README.md#benchmark))
+turns tracing on and uses the same telemetry: the runner marks segments
+through `FrameContext.segment`, one per fleet size × camera phase. A segment
+is one window, whatever its length and view, and becomes a `bench.phase` span
+instead of `frame.window`: the same attributes, plus `bench.run_id`,
+`bench.fleet`, `bench.phase` (globe, region, map, chase), `bench.seed`,
+`map.status` and `app.label`. The on-screen results are these attributes.
+
 Browsers round `performance.now()` to 0.1 ms or so; the stages that matter
 take milliseconds. With tracing off, the frame loop calls the frame body
 directly and the scene calls its own steps: no timing, no observers.
@@ -269,6 +277,13 @@ Frame telemetry (switch the query type to a table, or use metrics queries):
 { name = "frame.window" } | quantile_over_time(span.frame.p95_ms, .5) by (resource.service.version)
 ```
 
+Benchmark runs (one `bench.phase` span per fleet × phase):
+
+```text
+{ name = "bench.phase" && span.app.label = "iphone" } | select(span.bench.run_id, span.bench.fleet, span.bench.phase, span.view, span.frame.p95_ms, span.model.frame.p95_ms, span.frames.dropped, resource.service.version)
+{ name = "bench.phase" && span.bench.fleet = 10000 && span.bench.phase = "globe" } | quantile_over_time(span.frame.p95_ms, .5) by (resource.service.version)
+```
+
 ## Tests
 
 `server/tests/telemetry.rs` wires the traced adapters as `setup.rs` does and
@@ -283,4 +298,4 @@ spans beside the request, and the fetch and the poll steps as children of
 `live.poll`, the first poll under `page.load`, which ends at the first
 `ready` or at the give-up time. `client/tests/frames.test.ts` covers the
 histogram's error bound, each stage's own time, the measured adapters
-forwarding unchanged, and the `frame.window` spans.
+forwarding unchanged, the `frame.window` spans and the `bench.phase` segments.

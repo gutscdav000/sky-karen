@@ -19,6 +19,7 @@ import {
 } from "../src/telemetry/frames.ts";
 import { clientResource } from "../src/telemetry/otel.ts";
 import type { SceneSteps } from "../src/rendering/scene.ts";
+import type { FrameSegment } from "../src/telemetry/index.ts";
 
 const exporter = new InMemorySpanExporter();
 const tracer = new TracerProvider({
@@ -160,6 +161,49 @@ test("a window becomes one frame.window span, ended early by a view change", () 
   assert.equal(map.attributes.frames, 1);
   loop.stop();
   assert.equal(exporter.getFinishedSpans().length, 3);
+});
+
+test("a benchmark segment is one bench.phase span, whatever its length and view", () => {
+  const clock = manualClock();
+  const rec = new FrameRecorder(clock.now);
+  let view = "globe";
+  const summaries: Record<string, unknown>[] = [];
+  let segment: FrameSegment | undefined;
+  const loop = frameWindows(
+    tracer,
+    rec,
+    { view: () => view, aircraft: () => 5000, segment: () => segment },
+    10_000,
+  );
+  const draw = (ms: number) => () => clock.advance(ms);
+  loop.frame(0, draw(4)); // before the segment: an ordinary window
+  segment = {
+    attributes: { "bench.fleet": 5000, "bench.phase": "region" },
+    done: (s) => summaries.push(s),
+  };
+  loop.frame(100, draw(6));
+  view = "region"; // the camera arrives: same segment
+  loop.frame(133, draw(6));
+  loop.frame(15_000, draw(6)); // longer than a window: same segment
+  assert.deepEqual(
+    exporter.getFinishedSpans().map((s) => s.name),
+    ["frame.window"],
+  );
+  segment = undefined;
+  loop.frame(15_033, draw(4)); // ends the segment
+  const spans = exporter.getFinishedSpans();
+  assert.deepEqual(
+    spans.map((s) => s.name),
+    ["frame.window", "bench.phase"],
+  );
+  const phase = spans[1].attributes;
+  assert.equal(phase["bench.phase"], "region");
+  assert.equal(phase["bench.fleet"], 5000);
+  assert.equal(phase.frames, 3);
+  assert.equal(phase.view, "region");
+  assert.equal(phase["frames.dropped"], 2); // 0 → 100 and 133 → 15000
+  assert.deepEqual(summaries, [phase]);
+  loop.stop();
 });
 
 test("the resource names the build, the label and the browser", () => {

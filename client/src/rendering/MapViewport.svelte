@@ -3,19 +3,21 @@
   import { onMount } from "svelte";
   import type { Explorer } from "../state/explorer.svelte";
   import { gestures } from "./gestures.ts";
-  import { frameProbe } from "./bench.ts";
-  import type { Tracing } from "../telemetry/index.ts";
+  import type { FrameSegment, Tracing } from "../telemetry/index.ts";
   let {
     app,
     controls,
     searchPanel,
     tracing,
+    segment,
   }: {
     app: Explorer;
     controls?: HTMLDivElement;
     searchPanel?: HTMLDivElement;
     /** With `?trace=1`: times each frame and its stages. */
     tracing?: Tracing;
+    /** With `?bench=1`: the fleet × phase being measured. */
+    segment?: () => FrameSegment | undefined;
   } = $props();
   import type { Status } from "./basemap/local.ts";
   let status = $state<Status>("loading");
@@ -64,6 +66,7 @@
         const frames = tracing?.frames({
           view: () => scene.view(),
           aircraft: () => app.shownFlights.length,
+          segment,
         });
         const run = frames
           ? <R,>(now: number, draw: () => R) => frames.frame(now, draw)
@@ -93,23 +96,16 @@
         observer.observe(host);
         let last = performance.now(),
           handle = 0;
-        const canvas = host.querySelector("canvas[data-engine]");
-        const measure =
-          import.meta.env.DEV && canvas instanceof HTMLCanvasElement
-            ? frameProbe(location.search, canvas)
-            : undefined;
         function frame(now: number) {
           handle = requestAnimationFrame(frame);
           if (now - last < 30) return;
           run(now, () => {
-            const draw = () =>
-              scene.render(
-                app.tick((now - last) / 1000),
-                app.drawnSelected,
-                app.join,
-                app.routeLine,
-              );
-            const angle = measure ? measure(draw) : draw();
+            const angle = scene.render(
+              app.tick((now - last) / 1000),
+              app.drawnSelected,
+              app.join,
+              app.routeLine,
+            );
             app.syncFocus();
             app.local = !app.chasing && scene.orbit.local;
             last = now;

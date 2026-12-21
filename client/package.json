@@ -11,6 +11,8 @@
     "test:browser": "npm run build && node tests/e2e/browser.mjs",
     "test:e2e": "npm run build && node tests/e2e/live-e2e.mjs",
     "bench": "node tests/e2e/bench.mjs",
+    "bench:ab": "node tests/e2e/bench-ab.mjs",
+    "bench:compare": "node tests/e2e/bench-compare.mjs",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "gen:api": "openapi-typescript ../contracts/api-v1.openapi.yaml -o src/api/schema.d.ts"
   },

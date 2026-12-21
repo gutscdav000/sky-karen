@@ -114,7 +114,9 @@ function lazyMockFetch(
 }
 
 /**
- * Pick the flight source from the page query string:
+ * Pick the flight source from the page query string. With `benchFetch`
+ * (benchmark mode, `?bench=1`) it is a live source on that synthetic feed,
+ * whatever `source` says. Otherwise:
  * - no `source`: `defaultSource`, which is the build's `VITE_DEFAULT_SOURCE`
  *   (the release build sets `live`), else the simulator;
  * - `?source=sim`: the simulator, whatever the build's default;
@@ -131,9 +133,12 @@ export function sourceFor(
   {
     defaultSource = import.meta.env.VITE_DEFAULT_SOURCE,
     tracing,
-  }: { defaultSource?: string; tracing?: Tracing } = {},
+    benchFetch,
+  }: { defaultSource?: string; tracing?: Tracing; benchFetch?: Fetch } = {},
 ): FlightSource {
   const q = new URLSearchParams(search);
+  if (benchFetch)
+    return liveSource(q, "Benchmark · synthetic", benchFetch, tracing);
   switch (q.get("source") ?? defaultSource) {
     case "stub-live":
       return new StubLiveSource();
