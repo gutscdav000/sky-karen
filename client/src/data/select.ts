@@ -21,6 +21,7 @@ const APP_PARAMS = [
   "probe",
   "trace",
   "motion",
+  "thin",
 ];
 
 /**
