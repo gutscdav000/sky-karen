@@ -1,0 +1,29 @@
+[package]
+name = "motion-kernel"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+description = "The client's motion model in Rust, compiled to WebAssembly for `?motion=wasm`"
+
+# cdylib: the .wasm module the client loads. rlib: native tests, and the
+# server reads EARTH_RADIUS_M from here.
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[lints.rust]
+missing_docs = "warn"
+unreachable_pub = "warn"
+# ffi.rs alone allows the `no_mangle` exports; no other unsafe code.
+unsafe_code = "deny"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+# Ported from TypeScript with the same names and operation order, so that
+# WASM and JS draw the same positions; these lints would reorder or rename.
+many_single_char_names = "allow"
+similar_names = "allow"
+suboptimal_flops = "allow"
+cast_possible_truncation = "allow"
+cast_precision_loss = "allow"
+cast_sign_loss = "allow"

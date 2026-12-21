@@ -1,3 +1,5 @@
 node_modules/
 dist/
 .check/
+# Built by `npm run wasm` from server/motion-kernel
+src/motion/wasm/*.wasm

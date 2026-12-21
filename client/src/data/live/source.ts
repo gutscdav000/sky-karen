@@ -31,6 +31,7 @@ import {
 } from "../../motion/index.ts";
 import type { MotionEngine, MotionMode } from "../../motion/engine.ts";
 import { WorkerMotion, type WorkerLike } from "../../motion/worker/client.ts";
+import type { MotionKernelKind } from "../../motion/worker/protocol.ts";
 import {
   LivePoller,
   type PollEvent,
@@ -74,6 +75,11 @@ export interface LiveSourceOptions {
    * moves there if the worker fails later.
    */
   motionWorker?: () => WorkerLike;
+  /**
+   * The worker's model: TypeScript (default) or the WebAssembly kernel
+   * (motion/wasm/). Only with `motionWorker`.
+   */
+  motionKernel?: MotionKernelKind;
   /**
    * Replaces the ports one poll goes through with other adapters, for
    * example ones that trace each call. Default: unchanged.
@@ -327,11 +333,12 @@ export class LiveSource implements FlightSource {
       try {
         const engine = new WorkerMotion(options.motionWorker(), {
           config: options.motion,
+          kernel: options.motionKernel,
           onFailure: (reason) => this.fallBack(reason),
           onFrame,
         });
         if (!engine.dead) {
-          this.mode = "worker";
+          this.mode = options.motionKernel === "wasm" ? "wasm" : "worker";
           return engine;
         }
       } catch (e) {

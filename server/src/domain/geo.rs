@@ -3,8 +3,9 @@
 use std::fmt;
 
 /// The IUGG mean earth radius in meters: the sphere every great-circle
-/// distance uses. The client uses the same value (`client/src/domain/earth.ts`).
-pub const EARTH_RADIUS_M: f64 = 6_371_008.8;
+/// distance uses. Defined in motion-kernel, which the client also runs as
+/// WebAssembly; `client/src/domain/earth.ts` holds the same value.
+pub const EARTH_RADIUS_M: f64 = motion_kernel::EARTH_RADIUS_M;
 
 /// A WGS-84 latitude in degrees, within -90 to 90.
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]

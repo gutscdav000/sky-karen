@@ -4,7 +4,7 @@
 // version. No DOM and no Worker here, so it is unit-tested in Node.
 //
 //   main                                   worker
-//   init {config}                    ──▶   new MotionModel
+//   init {config, kernel?}           ──▶   new MotionModel or WasmMotionModel
 //   poll {seq, nextPollS?, ops}      ──▶   setNextPollS, remove / ingest
 //   draw {serverNow, buffer?}        ──▶   adopt buffer, draw, diff ids
 //                                    ◀──   frame {buffer, count, ack,
@@ -17,13 +17,18 @@ import type { MotionConfig } from "../config.ts";
 import type { MotionSample } from "../model.ts";
 
 /** Bumped when a message changes shape. */
-export const PROTOCOL = 1;
+export const PROTOCOL = 2;
 
 export interface InitMessage {
   type: "init";
   protocol: number;
   config: Partial<MotionConfig>;
+  /** The model's math: TypeScript (default), or the WebAssembly kernel. */
+  kernel?: MotionKernelKind;
 }
+
+/** Which implementation of the motion model the worker runs. */
+export type MotionKernelKind = "js" | "wasm";
 
 /**
  * One batch of model changes, in call order. Op k is `ids[k]` with

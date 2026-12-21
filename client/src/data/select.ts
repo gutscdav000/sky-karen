@@ -24,14 +24,15 @@ const APP_PARAMS = [
 ];
 
 /**
- * Where live sources run the motion model by default; `?motion=main` or
- * `?motion=worker` overrides it. See client/README.md ("Motion worker").
+ * Where live sources run the motion model by default; `?motion=main`,
+ * `?motion=worker` or `?motion=wasm` overrides it. See client/README.md
+ * ("Motion worker").
  */
 export const DEFAULT_MOTION_MODE: MotionMode = "worker";
 
 /**
- * The motion mode the URL asks for (`?motion=main|worker`), else the
- * default. The worker needs the `Worker` API; without it, the main thread.
+ * The motion mode the URL asks for (`?motion=main|worker|wasm`), else the
+ * default. Both worker modes need the `Worker` API; without it, the main thread.
  */
 export function motionMode(
   q: URLSearchParams,
@@ -39,8 +40,10 @@ export function motionMode(
 ): MotionMode {
   const asked = q.get("motion");
   const mode =
-    asked === "main" || asked === "worker" ? asked : DEFAULT_MOTION_MODE;
-  return mode === "worker" && hasWorker ? "worker" : "main";
+    asked === "main" || asked === "worker" || asked === "wasm"
+      ? asked
+      : DEFAULT_MOTION_MODE;
+  return mode !== "main" && hasWorker ? mode : "main";
 }
 
 /**
@@ -71,9 +74,18 @@ function liveSource(
     client: new ApiClient("/api/v1", tracing ? tracing.fetch(fetch) : fetch),
     motion,
     fixedPollS: motion.nextPollS !== undefined,
-    ...(motionMode(q) === "worker" ? { motionWorker: spawnMotionWorker } : {}),
+    ...workerOptions(motionMode(q)),
     ...(tracing ? { wrap: (ports) => tracing.live(ports) } : {}),
   });
+}
+
+/** The LiveSource options that run the motion model in a worker. */
+function workerOptions(mode: MotionMode) {
+  if (mode === "main") return {};
+  return {
+    motionWorker: spawnMotionWorker,
+    motionKernel: mode === "wasm" ? ("wasm" as const) : ("js" as const),
+  };
 }
 
 const browserFetch: Fetch = (url, init) => globalThis.fetch(url, init);

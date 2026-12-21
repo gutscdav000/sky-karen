@@ -18,6 +18,7 @@ import {
   SlotTable,
   type FrameMessage,
   type FromWorker,
+  type MotionKernelKind,
   type ToWorker,
 } from "./protocol.ts";
 
@@ -34,6 +35,8 @@ export interface WorkerLike {
 
 export interface WorkerMotionOptions {
   config?: Partial<MotionConfig>;
+  /** The worker's model: TypeScript (default) or WebAssembly. */
+  kernel?: MotionKernelKind;
   /**
    * Called once if the worker fails (an error, a bad message, or no frame
    * within `timeoutMs` and 10 draw calls). The engine stops; the caller replaces it.
@@ -91,7 +94,12 @@ export class WorkerMotion implements MotionEngine {
       (msg) => this.receive(msg),
       (reason) => this.fail(reason),
     );
-    this.post({ type: "init", protocol: PROTOCOL, config: this.cfg });
+    this.post({
+      type: "init",
+      protocol: PROTOCOL,
+      config: this.cfg,
+      kernel: options.kernel ?? "js",
+    });
   }
 
   get config(): Readonly<MotionConfig> {

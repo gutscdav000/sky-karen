@@ -6,7 +6,13 @@ rust-version = "1.100"
 publish = false
 description = "Real-time and historical flight tracking"
 
+# motion-kernel: the client's motion model, compiled to WebAssembly
+# (client `?motion=wasm`). The server uses only its EARTH_RADIUS_M.
+[workspace]
+members = ["motion-kernel"]
+
 [dependencies]
+motion-kernel = { path = "motion-kernel" }
 async-trait = "0.1"
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "matched-path", "tokio", "query", "tracing"] }
 csv = "1"
@@ -48,3 +54,11 @@ pedantic = { level = "warn", priority = -1 }
 # Module paths such as `opensky::OpenSkyError` would be redundant; we avoid them,
 # but the lint also fires on unavoidable cases like `domain::geo::GeoError`.
 module_name_repetitions = "allow"
+
+# The WebAssembly build of motion-kernel (`npm run wasm` in client/):
+# small and fast, and a panic traps instead of unwinding.
+[profile.wasm]
+inherits = "release"
+lto = true
+codegen-units = 1
+panic = "abort"

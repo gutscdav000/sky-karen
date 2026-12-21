@@ -5,3 +5,5 @@
 channel = "1.100.1"
 profile = "minimal"
 components = ["clippy", "rustfmt", "rust-src", "rust-analyzer"]
+# client/ builds motion-kernel to WebAssembly (`npm run wasm`).
+targets = ["wasm32-unknown-unknown"]
