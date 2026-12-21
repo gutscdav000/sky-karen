@@ -11,7 +11,7 @@ import {
   type Vec3Out,
 } from "./geo.ts";
 import {
-  interpolateTo,
+  SegmentCache,
   secantTo,
   toKnot,
   type CurvePoint,
@@ -193,6 +193,8 @@ export class MotionModel {
   private readonly out = new MotionFrame(this.tracks);
   /** Freed slots, reused before the frame grows. */
   private readonly free: number[] = [];
+  /** The constants of each slot's segment being drawn. */
+  private readonly segments = new SegmentCache();
   // Scratch for the curve at a draw time; ingest needs two at once.
   private readonly now = newRaw();
   private readonly then = newRaw();
@@ -213,6 +215,7 @@ export class MotionModel {
   setNextPollS(seconds: number): void {
     if (seconds === this.cfg.nextPollS) return;
     this.cfg = motionConfig({ ...this.cfg, nextPollS: seconds });
+    this.segments.clear();
   }
 
   /** Draw delay D in seconds. */
@@ -397,6 +400,8 @@ export class MotionModel {
     const f = this.out;
     const slot = this.free.pop() ?? f.count++;
     f.reserve(f.count);
+    this.segments.reserve(f.count);
+    this.segments.invalidate(slot);
     f.ids[slot] = id;
     f.drawn[slot] = 0;
     return slot;
@@ -476,7 +481,7 @@ export class MotionModel {
     }
     let i = ks.length - 2;
     while (ks[i].t > tau) i--;
-    interpolateTo(ks[i], ks[i + 1], tau, c, out);
+    this.segments.interpolateTo(tr.slot, ks[i], ks[i + 1], tau, c, out);
     out.phase = "interpolated";
     out.age = tau - last.t;
     return true;
