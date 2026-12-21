@@ -6,7 +6,12 @@ import {
   type AirPoint,
   type Flight,
 } from "../data.ts";
-import { airPoint, headingVector, OrbitCamera } from "./camera/orbit.ts";
+import {
+  airPoint,
+  headingVector,
+  OrbitCamera,
+  positionPoint,
+} from "./camera/orbit.ts";
 import {
   boxAround,
   CHASE_BOX_HALF_DEG,
@@ -14,6 +19,7 @@ import {
 } from "./camera/view-box.ts";
 import type { BBox, ChaseDamping } from "../domain/source.ts";
 import type { Position } from "../domain/flight.ts";
+import { METRES_PER_FOOT } from "../domain/earth.ts";
 import { ChaseSmoother } from "../motion/chase.ts";
 import {
   disposeSurfaces,
@@ -83,7 +89,6 @@ export interface SceneSteps {
   render(): void;
 }
 
-const FOOT = 0.3048;
 const KNOTS_PER_MPS = 3600 / 1852;
 export function createScene(
   host: HTMLElement,
@@ -673,7 +678,7 @@ export function createScene(
           local?.drawChase(
             {
               center: point,
-              elevation: height * 0.3048,
+              elevation: height * METRES_PER_FOOT,
               distance,
               pitch: 90 - T.MathUtils.radToDeg(angle),
               bearing,
@@ -743,10 +748,10 @@ export function createScene(
       {
         lat: now.lat,
         lon: now.lon,
-        alt: now.altitude * FOOT,
+        alt: now.altitude * METRES_PER_FOOT,
         speed: (now.speed ?? 0) / KNOTS_PER_MPS,
         heading: now.heading,
-        vr: ((now.verticalRate ?? 0) * FOOT) / 60,
+        vr: ((now.verticalRate ?? 0) * METRES_PER_FOOT) / 60,
         stale: now.phase === "stale",
       },
       t - smoothedAt,
@@ -756,7 +761,9 @@ export function createScene(
       ...now,
       lat: pose.lat,
       lon: pose.lon,
-      altitude: pose.alt / FOOT,
+      // The smoothed pose moved off the model's unit vector.
+      unit: undefined,
+      altitude: pose.alt / METRES_PER_FOOT,
       heading: pose.heading,
     };
     lastChased = drawn;
@@ -806,7 +813,7 @@ export function createScene(
       const there = other.position(t);
       // Live aircraft fade in when they appear and out when their data is stale.
       if ((there.opacity ?? 1) <= 0) continue;
-      airPoint(there, globeHeight, position);
+      positionPoint(there, globeHeight, position);
       const k = kept.length * 3;
       keptPoints[k] = position.x;
       keptPoints[k + 1] = position.y;

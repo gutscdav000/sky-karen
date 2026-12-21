@@ -29,10 +29,9 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use jiff::{SignedDuration, Timestamp};
 
-use crate::domain::{AircraftState, Heading, Icao24, Meters, MetersPerSecond, Position, Snapshot};
-
-/// Mean earth radius (IUGG) in meters, for great-circle distances.
-const EARTH_RADIUS_M: f64 = 6_371_008.8;
+use crate::domain::{
+    AircraftState, EARTH_RADIUS_M, Heading, Icao24, Meters, MetersPerSecond, Position, Snapshot,
+};
 
 /// Every threshold the store uses. [`StoreConfig::default`] gives the
 /// documented defaults.

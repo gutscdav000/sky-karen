@@ -9,7 +9,7 @@ import {
 } from "three";
 import { drawGeography, pixels } from "./map.ts";
 import type { Airport, Flight, Route } from "../../data.ts";
-import { airPoint, earthPoint } from "../camera/orbit.ts";
+import { earthPoint, positionPoint } from "../camera/orbit.ts";
 
 import type { Style } from "../themes/styles.ts";
 const surfaces = new Map<Style, MeshBasicMaterial>();
@@ -110,7 +110,7 @@ export function annotate(
   const amber = style === "altitude";
   const accent = amber ? "#ffc16a" : "#56e4ff";
   if (style === "blue-hour" && f) {
-    const plane = project(airPoint(f.position(t), globeHeight), camera);
+    const plane = project(positionPoint(f.position(t), globeHeight), camera);
     if (plane) {
       ctx.save();
       ctx.strokeStyle = "#56e4ff88";
@@ -182,7 +182,7 @@ export function annotate(
   for (const flight of ordered) {
     const position = flight.position(t);
     if (position.opacity === 0) continue;
-    const point = airPoint(position, globeHeight);
+    const point = positionPoint(position, globeHeight);
     const plane = project(point, camera);
     if (!plane) continue;
     const base = project(point.normalize(), camera);

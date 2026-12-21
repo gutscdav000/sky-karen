@@ -5,7 +5,10 @@ import {
   OrbitCamera,
   airPoint,
   earthPoint,
+  globePoint,
+  positionPoint,
 } from "../src/rendering/camera/orbit.ts";
+import { fromLatLon, toLatLon } from "../src/motion/geo.ts";
 import { SimSource, flightTrack, start, type Flight } from "../src/data.ts";
 
 const flights = new SimSource().flights();
@@ -182,4 +185,29 @@ test("JFK regional view reaches vector detail before tile handoff, even while lo
     orbit.apply(camera, 0, true);
     assert.ok(Math.abs(camera.position.length() - hold) < 1e-7);
   }
+});
+
+test("the axis swap places a motion vector where the lat/lon path did", () => {
+  let seed = 1;
+  const random = () => {
+    seed = (seed * 16807) % 2147483647;
+    return seed / 2147483647;
+  };
+  for (let i = 0; i < 1000; i++) {
+    const lat = Math.asin(2 * random() - 1) / (Math.PI / 180);
+    const lon = 360 * random() - 180;
+    const altitude = 45000 * random();
+    const unit = fromLatLon(lat, lon);
+    // The old path: motion vector -> lat/lon -> globe point.
+    const [la, lo] = toLatLon(unit);
+    const old = airPoint({ lon: lo, lat: la, altitude }, 60);
+    const swapped = positionPoint({ lon, lat, altitude, heading: 0, unit }, 60);
+    assert.ok(old.distanceTo(swapped) < 1e-9, `${lat}, ${lon}`);
+    assert.ok(globePoint(unit).distanceTo(earthPoint([lon, lat])) < 1e-9);
+  }
+});
+
+test("a position without a unit vector falls back to its lat/lon", () => {
+  const p = { lon: 8.57, lat: 50.03, altitude: 35000, heading: 0 };
+  assert.ok(positionPoint(p, 60).distanceTo(airPoint(p, 60)) === 0);
 });

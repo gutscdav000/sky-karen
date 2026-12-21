@@ -17,7 +17,7 @@ just server serve                    # real data: OpenSky credentials in server/
 
 Tracing is off by default; `OTEL_TRACES_EXPORTER=otlp` exports spans to Grafana Tempo, and `?trace=1` adds the browser's spans to the same traces. See [docs/opentelemetry.md](docs/opentelemetry.md).
 
-Reports implying an impossible speed are dropped. Distance is the haversine, $R = 6\,371\,008.8$ m. It gives the shortest path between two points over the Earth's surface, the great-circle distance, and stays accurate even for points a few metres apart:
+Reports implying an impossible speed are dropped. Distance is the haversine, $R = 6\,371\,008.8$ m, the IUGG mean radius; the client uses the same $R$. It gives the shortest path between two points over the Earth's surface, the great-circle distance, and stays accurate even for points a few metres apart:
 
 ```math
 h=\sin^2\tfrac{\Delta\varphi}{2}+\cos\varphi_1\cos\varphi_2\sin^2\tfrac{\Delta\lambda}{2},\qquad d=2R\arcsin\sqrt h
@@ -99,10 +99,10 @@ The jump $\Delta$ decays: $\mathbf p_\text{drawn}=\text{normalize}\big(\mathbf p
 
 ![Placing a jet, and which map you see at each camera distance](assets/readme/globe.svg)
 
-three.js puts $y$ through the north pole. The globe has radius 1. Altitude $h$ is in feet, drawn 60× taller:
+three.js puts $y$ through the north pole. The globe has radius 1. Altitude $h$ is in feet, drawn 60× taller. A live aircraft's motion vector $\mathbf p$ only swaps axes, with no trigonometry; $20\,902\,260$ ft is $R$:
 
 ```math
-\mathbf P=(\cos\varphi\cos\lambda,\ \sin\varphi,\ -\cos\varphi\sin\lambda)\Big(1+\frac{60\,h}{20\,902\,260}\Big)
+\mathbf P=(p_x,\ p_z,\ -p_y)\Big(1+\frac{60\,h}{20\,902\,260}\Big)=(\cos\varphi\cos\lambda,\ \sin\varphi,\ -\cos\varphi\sin\lambda)\Big(1+\frac{60\,h}{20\,902\,260}\Big)
 ```
 
 Nose direction, with $\mathbf e=(-\sin\lambda,0,-\cos\lambda)$ and $\mathbf n=\hat{\mathbf P}\times\mathbf e$: $\mathbf d=\mathbf n\cos\theta+\mathbf e\sin\theta$.
