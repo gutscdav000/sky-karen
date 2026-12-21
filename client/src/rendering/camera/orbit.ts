@@ -35,7 +35,7 @@ export function headingVector(lon: number, heading: number, up: Vector3) {
     .normalize();
 }
 /** The globe radius of an altitude in feet, scaled by heightScale. */
-const lift = (altitude: number, heightScale: number) =>
+export const altitudeLift = (altitude: number, heightScale: number) =>
   1 + (altitude * heightScale) / EARTH_RADIUS_FT;
 /** A point in the air, with its altitude in feet scaled by heightScale. */
 export function airPoint(
@@ -44,7 +44,7 @@ export function airPoint(
   out?: Vector3,
 ) {
   return earthPoint([lon, lat], out).multiplyScalar(
-    lift(altitude, heightScale),
+    altitudeLift(altitude, heightScale),
   );
 }
 /**
@@ -58,7 +58,7 @@ export function positionPoint(
 ) {
   return position.unit
     ? globePoint(position.unit, out).multiplyScalar(
-        lift(position.altitude, heightScale),
+        altitudeLift(position.altitude, heightScale),
       )
     : airPoint(position, heightScale, out);
 }

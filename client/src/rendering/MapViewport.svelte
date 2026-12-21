@@ -61,6 +61,7 @@
           (value) => (status = value),
           () => app.shownFlights,
           () => app.source.chaseDamping?.(),
+          (t) => app.source.fleetFrame?.(t),
           tracing && ((steps) => tracing.scene(steps)),
         );
         const frames = tracing?.frames({

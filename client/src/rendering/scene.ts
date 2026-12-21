@@ -6,19 +6,14 @@ import {
   type AirPoint,
   type Flight,
 } from "../data.ts";
-import {
-  airPoint,
-  headingVector,
-  OrbitCamera,
-  positionPoint,
-} from "./camera/orbit.ts";
+import { airPoint, headingVector, OrbitCamera } from "./camera/orbit.ts";
 import {
   boxAround,
   CHASE_BOX_HALF_DEG,
   visibleHalfAngle,
 } from "./camera/view-box.ts";
 import type { BBox, ChaseDamping } from "../domain/source.ts";
-import type { Position } from "../domain/flight.ts";
+import type { FleetFrame, Position } from "../domain/flight.ts";
 import { METRES_PER_FOOT } from "../domain/earth.ts";
 import { ChaseSmoother } from "../motion/chase.ts";
 import {
@@ -33,6 +28,7 @@ import { aircraft } from "./aircraft/model.ts";
 import { localJets } from "./aircraft/local-jets.ts";
 import { globeHeight } from "./height.ts";
 import { sceneFleet } from "./aircraft/fleet.ts";
+import { GlobeJets } from "./aircraft/globe-jets.ts";
 import type { Trace } from "../domain/trace.ts";
 import {
   joinPoints,
@@ -69,7 +65,8 @@ type LocalMap = ReturnType<typeof createLocal>;
 export interface SceneSteps {
   /**
    * Pass 1 over the aircraft: each one's position at t (for a live source
-   * the first call also runs the motion model) as a point on the globe.
+   * the first call also runs the motion model) as a point on the globe. A
+   * live source's aircraft come in bulk from its FleetFrame.
    */
   convert(list: readonly Flight[], f: Flight | undefined, t: number): void;
   /**
@@ -98,6 +95,7 @@ export function createScene(
   report: (status: Status) => void,
   flights: () => readonly Flight[],
   damping: () => ChaseDamping | undefined = () => undefined,
+  fleetFrame: (t: number) => FleetFrame | undefined = () => undefined,
   wrap: (steps: SceneSteps) => SceneSteps = (steps) => steps,
 ) {
   const orbit = new OrbitCamera();
@@ -175,21 +173,9 @@ export function createScene(
   const model = aircraft(trim);
   scene.add(model);
   let mapJets: ReturnType<typeof localJets> | undefined;
-  const cells = new Set<number>();
-  const projected = new T.Vector3();
-  const visibleJets: Flight[] = [];
   const pool = sceneFleet(scene);
   let fleet = pool.reserve(0);
-  // Between the two passes over the aircraft: the ones `convert` kept, their
-  // positions, and their globe points (x, y, z each). Reused every frame.
-  const kept: Flight[] = [];
-  const keptAt: Position[] = [];
-  let keptPoints = new Float64Array(0);
-  const position = new T.Vector3(),
-    ahead = new T.Vector3(),
-    up = new T.Vector3(),
-    east = new T.Vector3(),
-    north = new T.Vector3();
+  const jets = new GlobeJets();
   const route = new T.Group();
   scene.add(route);
   // Flight mode: the tracked aircraft's trace, one line per leg.
@@ -510,7 +496,7 @@ export function createScene(
     if (!fleet.mesh.visible) return;
     const first = ray.intersectObjects([earth, fleet.mesh], false)[0];
     if (first?.object !== fleet.mesh || first.instanceId === undefined) return;
-    return visibleJets[first.instanceId];
+    return jets.picked(first.instanceId);
   }
   /** The area in view for a live feed's bbox, or null for the whole world. */
   function viewBox(f: Flight | undefined, t: number): BBox | null {
@@ -801,86 +787,16 @@ export function createScene(
   }
   /** Pass 1: see `SceneSteps.convert`. */
   function convert(list: readonly Flight[], f: Flight | undefined, t: number) {
-    kept.length = keptAt.length = 0;
-    if (chase) return;
-    if (keptPoints.length < list.length * 3)
-      keptPoints = new Float64Array(
-        Math.max(list.length * 3, keptPoints.length * 2),
-      );
-    for (let i = 0; i < list.length; i++) {
-      const other = list[i];
-      if (other === f) continue;
-      const there = other.position(t);
-      // Live aircraft fade in when they appear and out when their data is stale.
-      if ((there.opacity ?? 1) <= 0) continue;
-      positionPoint(there, globeHeight, position);
-      const k = kept.length * 3;
-      keptPoints[k] = position.x;
-      keptPoints[k + 1] = position.y;
-      keptPoints[k + 2] = position.z;
-      kept.push(other);
-      keptAt.push(there);
-    }
+    if (chase) return jets.clear();
+    jets.convert(list, f, t, globeHeight, fleetFrame(t));
   }
 
   /** Pass 2: see `SceneSteps.instances`. */
   function instances(total: number) {
     camera.updateMatrixWorld();
     fleet = pool.reserve(total);
-    cells.clear();
-    visibleJets.length = 0;
-
-    const pixels =
-      (2 * Math.tan(T.MathUtils.degToRad(camera.fov / 2))) / innerHeight;
-    const size = T.MathUtils.clamp(innerHeight * 0.025, 18, 30);
     fleet.mesh.visible = !chase;
-
-    if (!chase) {
-      for (let i = 0; i < kept.length; i++) {
-        const other = kept[i];
-        const there = keptAt[i];
-        position.set(
-          keptPoints[i * 3],
-          keptPoints[i * 3 + 1],
-          keptPoints[i * 3 + 2],
-        );
-        const distance = camera.position.distanceTo(position);
-
-        // Keep one representative per screen cell, in stable source order.
-        projected.copy(position).project(camera);
-        if (
-          Math.abs(projected.x) > 1.05 ||
-          Math.abs(projected.y) > 1.05 ||
-          Math.abs(projected.z) > 1
-        )
-          continue;
-        if (position.dot(camera.position) < 1) continue;
-        const cell =
-          Math.floor((projected.x * innerWidth) / (size * 2.6)) +
-          65536 * Math.floor((projected.y * innerHeight) / (size * 2.6));
-        if (cells.has(cell)) continue;
-        cells.add(cell);
-        const index = visibleJets.push(other) - 1;
-        fleet.fade(index, there.opacity ?? 1);
-        // A point just ahead along the heading, on the local tangent plane.
-        // East is up × the polar axis (world +y): no latitude or longitude.
-        // At a pole it falls back to -z, the east of longitude 0.
-        const heading = there.heading * (Math.PI / 180);
-        up.copy(position).normalize();
-        east.set(position.z, 0, -position.x);
-        if (east.lengthSq() === 0) east.set(0, 0, -1);
-        else east.normalize();
-        north.copy(up).cross(east);
-        ahead
-          .copy(position)
-          .addScaledVector(north, 0.0001 * Math.cos(heading))
-          .addScaledVector(east, 0.0001 * Math.sin(heading));
-
-        fleet.place(index, position, ahead, distance * pixels * size);
-      }
-      fleet.mesh.count = visibleJets.length;
-      fleet.commit();
-    }
+    if (!chase) jets.place(fleet, camera, innerWidth, innerHeight);
   }
 
   const steps = wrap({
