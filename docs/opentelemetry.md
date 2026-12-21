@@ -69,7 +69,10 @@ Two places are not ports and use middleware instead:
 
 - **The request span.** A `tower-http` `TraceLayer` with our own span
   constructor (`server/src/telemetry/http.rs`). It reads `traceparent` and
-  makes the request span a child of the browser's span. A handler adds facts
+  makes the request span a child of the browser's span. It records the
+  visitor's IP as `client.address`: Cloudflare's `CF-Connecting-IP` header in
+  production (the connection itself comes from the proxy), the connection's
+  address in a local run. A handler adds facts
   to its response as a plain extension (`LiveResponse` for `/live`: full or
   delta, body size), and the layer records them. Handlers never touch spans.
 - **The exporter.** `tracing-opentelemetry` turns `tracing` spans into
@@ -289,6 +292,14 @@ Explore → the Tempo data source (`grafanacloud-…-traces`) → TraceQL:
 { name = "live.poll" && span.lane = "overview" }
 { name = "opensky.states" && status = error }
 { name = "GET /api/v1/aircraft/{icao24}/trace" } >> { name = "adsblol.trace" }
+```
+
+Visitors by IP (every page load polls `/live`). As a metrics query, one
+series per address; the number of series is the number of distinct IPs in
+the range:
+
+```text
+{ resource.service.name = "sky-karen-server" && span.http.route = "/api/v1/live" } | count_over_time() by (span.client.address)
 ```
 
 Frame telemetry (switch the query type to a table, or use metrics queries):

@@ -4,9 +4,11 @@
 //! waited for is its own trace, linked from the store read.
 
 use std::future::Future;
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::body::Body;
+use axum::extract::ConnectInfo;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use jiff::Timestamp;
@@ -113,6 +115,7 @@ async fn a_live_request_continues_the_browser_trace_and_links_its_poll() {
 
     let request = Request::get("/api/v1/live")
         .header("x-viewer-id", "viewer-1")
+        .header("cf-connecting-ip", "203.0.113.7")
         .header(
             "traceparent",
             format!("00-{BROWSER_TRACE}-{BROWSER_SPAN}-01"),
@@ -138,6 +141,11 @@ async fn a_live_request_continues_the_browser_trace_and_links_its_poll() {
         Some(&Value::I64(200))
     );
     assert_eq!(attribute(http, "live.full"), Some(&Value::Bool(true)));
+    // The visitor's address, as Cloudflare names it.
+    assert_eq!(
+        attribute(http, "client.address"),
+        Some(&Value::String("203.0.113.7".into()))
+    );
 
     // The store reads are its children.
     let read = named(&spans, "store.read");
@@ -184,7 +192,14 @@ async fn without_a_traceparent_a_request_starts_its_own_trace() {
         BuildInfo::from_crate(),
     )));
 
-    let request = Request::get("/api/v1/status").body(Body::empty()).unwrap();
+    let mut request = Request::get("/api/v1/status")
+        // Not an address: ignored, so the connection's address is used.
+        .header("cf-connecting-ip", "not-an-ip")
+        .body(Body::empty())
+        .unwrap();
+    request
+        .extensions_mut()
+        .insert(ConnectInfo(SocketAddr::from(([192, 0, 2, 1], 5000))));
     let response = app.oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     // The request span ends with the body.
@@ -195,4 +210,8 @@ async fn without_a_traceparent_a_request_starts_its_own_trace() {
     let http = named(&spans, "GET /api/v1/status");
     assert_eq!(http.parent_span_id, SpanId::INVALID);
     assert!(http.span_context.is_valid());
+    assert_eq!(
+        attribute(http, "client.address"),
+        Some(&Value::String("192.0.2.1".into()))
+    );
 }
