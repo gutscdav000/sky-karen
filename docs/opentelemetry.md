@@ -205,16 +205,16 @@ changes or the page is hidden, so it describes one view.
 | --- | --- | --- | --- |
 | `frame` | `FrameTelemetry.frame` | the rAF callback in `MapViewport.svelte` | the whole drawn frame |
 | `model.frame` | `LivePorts.drawStates` | `LiveSource` | the motion model for every aircraft (`MotionModel.draw`) |
-| `convert` | `SceneSteps.convert` | `createScene` | pass 1: each aircraft's position at t, as a globe point |
-| `instances` | `SceneSteps.instances` | `createScene` | pass 2: cull, one jet per screen cell, pose, upload |
+| `convert` | `SceneSteps.convert` | `GlobeJets.convert` | pass 1: each aircraft's position at t, as a globe point; a live source's in bulk from its `FleetFrame` |
+| `instances` | `SceneSteps.instances` | `GlobeJets.place` | pass 2: cull, one jet per screen cell, pose, mark the used range for upload |
 | `overlay` | `SceneSteps.overlay` | `annotate` | the 2D overlay over the globe |
 | `map` | `SceneSteps.map` | `local.draw` | the close-up map, which draws every aircraft itself |
-| `render` | `SceneSteps.render` | `renderer.render` | three.js draws the globe |
+| `render` | `SceneSteps.render` | `renderer.render` | three.js uploads the marked instance ranges and draws the globe |
 | `other` | — | — | the frame's time outside every stage |
 
 The measured adapters (`client/src/telemetry/frames.ts`) time each call and
 record a stage's own time: `convert` excludes the motion model that its first
-position call runs. MapLibre's own drawing runs in its own animation frame,
+`fleetFrame` or position call runs. MapLibre's own drawing runs in its own animation frame,
 outside these stages; the blocking numbers include it.
 
 A `frame.window` span carries:

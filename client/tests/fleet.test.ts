@@ -15,15 +15,14 @@ import { jetGeometry } from "../src/rendering/aircraft/jet.ts";
 const near = (a: number, b: number, eps = 1e-6) =>
   assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
 
-test("a pose puts the glyph on the tangent plane, nose toward the next point", () => {
+test("a pose puts the glyph on the tangent plane, nose along the heading", () => {
   const out = new Float32Array(32);
-  const position = new Vector3(0, 0, 1.1);
-  const ahead = new Vector3(0, 0.01, 1.1);
-  writePose(out, 1, position, ahead, 0.5);
+  // Over the north pole's axis (+y up): at (0, 0, 1.1) north is +y.
+  writePose(out, 1, 0, 0, 1.1, 0, 0.5);
   assert.deepEqual([...out.slice(0, 16)], new Array(16).fill(0));
   const m = new Matrix4().fromArray(out, 16);
   const origin = new Vector3().applyMatrix4(m);
-  near(origin.distanceTo(position), 0);
+  near(origin.distanceTo(new Vector3(0, 0, 1.1)), 0);
   // Local +Y is the nose, local +Z is the outward normal.
   const nose = new Vector3(0, 1, 0).transformDirection(m);
   const normal = new Vector3(0, 0, 1).transformDirection(m);
@@ -35,24 +34,26 @@ test("a pose puts the glyph on the tangent plane, nose toward the next point", (
   assert.ok(m.determinant() > 0);
 });
 
-test("a pose drops the radial part of the heading", () => {
+test("a heading of 90 degrees points east, which is -z at longitude 0", () => {
   const out = new Float32Array(16);
-  const position = new Vector3(1, 0, 0);
-  // The next point climbs and moves east (-Z at longitude 0).
-  writePose(out, 0, position, new Vector3(1.2, 0, -0.01), 1);
+  writePose(out, 0, 1.2, 0, 0, Math.PI / 2, 1);
   const nose = new Vector3(0, 1, 0).transformDirection(
     new Matrix4().fromArray(out),
   );
-  near(nose.dot(position), 0);
+  near(nose.x, 0);
   near(nose.z, -1);
 });
 
-test("a pose without heading still gives a valid basis", () => {
-  const out = new Float32Array(16);
-  writePose(out, 0, new Vector3(0, 1, 0), new Vector3(0, 1, 0), 1);
-  const m = new Matrix4().fromArray(out);
-  assert.ok(out.every(Number.isFinite));
-  near(Math.abs(m.determinant()), 1, 1e-5);
+test("a pose at a pole or without a heading still gives a valid basis", () => {
+  for (const heading of [NaN, 0.7]) {
+    const out = new Float32Array(16);
+    writePose(out, 0, 0, 1, 0, heading, 1);
+    const m = new Matrix4().fromArray(out);
+    assert.ok(out.every(Number.isFinite));
+    near(m.determinant(), 1, 1e-5);
+    const nose = new Vector3(0, 1, 0).transformDirection(m);
+    near(nose.y, 0);
+  }
 });
 
 function overhead() {
@@ -63,21 +64,39 @@ function overhead() {
   return camera;
 }
 
-test("the fleet picks an instance by ray and ignores hidden ones", () => {
+test("the fleet picks an instance by ray, only below its count", () => {
   const fleet = createFleet(3);
   const camera = overhead();
   const ray = new Raycaster();
   ray.setFromCamera(new Vector2(0, 0), camera);
-  const position = new Vector3(0, 0, 1.01);
-  fleet.place(0, new Vector3(0.5, 0, 0.9), new Vector3(0.5, 0.1, 0.9), 0.05);
-  fleet.place(2, position, new Vector3(0, 0.01, 1.01), 0.05);
-  fleet.hide(1);
+  fleet.place(0, 0.5, 0, 0.9, 0, 0.05);
+  fleet.place(1, 0, 0, 1.01, 0, 0.05);
+  fleet.mesh.count = 2;
   fleet.commit();
-  assert.equal(fleet.mesh.count, 3);
-  assert.equal(ray.intersectObject(fleet.mesh)[0]?.instanceId, 2);
-  fleet.hide(2);
+  assert.equal(ray.intersectObject(fleet.mesh)[0]?.instanceId, 1);
+  fleet.mesh.count = 1;
   fleet.commit();
   assert.equal(ray.intersectObject(fleet.mesh).length, 0);
+  fleet.dispose();
+});
+
+test("commit uploads only the instances in use", () => {
+  const fleet = createFleet(8);
+  const alpha = fleet.mesh.geometry.getAttribute(
+    "instanceOpacity",
+  ) as InstancedBufferAttribute;
+  fleet.mesh.count = 3;
+  fleet.fade(2, 0.5);
+  fleet.commit();
+  assert.deepEqual(fleet.mesh.instanceMatrix.updateRanges, [
+    { start: 0, count: 48 },
+  ]);
+  assert.deepEqual(alpha.updateRanges, [{ start: 0, count: 3 }]);
+  // Nothing drawn: nothing to upload.
+  const version = fleet.mesh.instanceMatrix.version;
+  fleet.mesh.count = 0;
+  fleet.commit();
+  assert.equal(fleet.mesh.instanceMatrix.version, version);
   fleet.dispose();
 });
 
@@ -101,8 +120,7 @@ test("3D jets have depth and preserve the flight index when picked", () => {
   shape.computeBoundingBox();
   assert.ok(shape.boundingBox!.max.z > 0.15);
   assert.ok(shape.boundingBox!.min.z < 0);
-  fleet.hide(0);
-  fleet.place(1, new Vector3(0, 0, 1), new Vector3(0, 1, 1), 0.1);
+  fleet.place(1, 0, 0, 1, 0, 0.1);
   const ray = new Raycaster(new Vector3(0.001, 0, 2), new Vector3(0, 0, -1));
   assert.equal(ray.intersectObject(fleet.mesh)[0]?.instanceId, 1);
   fleet.dispose();
