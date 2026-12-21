@@ -7,7 +7,8 @@ import type { LiveResponse } from "../src/api/types.ts";
 import type { Flight } from "../src/domain/flight.ts";
 import { earthPoint } from "../src/rendering/camera/orbit.ts";
 import { createFleet } from "../src/rendering/aircraft/fleet.ts";
-import { CellSet, GlobeJets } from "../src/rendering/aircraft/globe-jets.ts";
+import { GlobeJets } from "../src/rendering/aircraft/globe-jets.ts";
+import { KeyMap } from "../src/rendering/aircraft/thinning.ts";
 import { globeHeight } from "../src/rendering/height.ts";
 
 /** A live source fed two snapshots of the benchmark fleet, 10 s apart. */
@@ -68,8 +69,8 @@ test("the fast path writes the same instances as Flight.position", async () => {
     b = createFleet(list.length);
   fast.convert(list, selected, t, globeHeight, source.fleetFrame(t));
   slow.convert(list, selected, t, globeHeight);
-  const count = fast.place(a, view, 1280, 800);
-  expect(slow.place(b, view, 1280, 800)).toBe(count);
+  const count = fast.place(a, view, 800);
+  expect(slow.place(b, view, 800)).toBe(count);
   expect(count).toBeGreaterThan(20);
 
   const ma = a.mesh.instanceMatrix.array,
@@ -117,12 +118,15 @@ test("a FleetFrame claims only its own source's drawn flights", async () => {
   expect(source.fleetFrame(t + 0.1).slotOf(first)).toBe(-1);
 });
 
-test("a cell set forgets its keys on reset and grows when asked", () => {
-  const cells = new CellSet();
+test("a key map forgets its keys on reset and grows when asked", () => {
+  const cells = new KeyMap();
   cells.reset(4);
   expect(cells.add(-70000)).toBe(true);
   expect(cells.add(-70000)).toBe(false);
   expect(cells.add(65536)).toBe(true);
+  cells.count(65536);
+  expect(cells.get(65536)).toBe(2);
+  expect(cells.get(7)).toBeNaN();
   cells.reset(1000);
   expect(cells.add(-70000)).toBe(true);
   for (let i = 0; i < 1000; i++) expect(cells.add(i * 65536 + 3)).toBe(true);

@@ -796,7 +796,7 @@ export function createScene(
     camera.updateMatrixWorld();
     fleet = pool.reserve(total);
     fleet.mesh.visible = !chase;
-    if (!chase) jets.place(fleet, camera, innerWidth, innerHeight);
+    if (!chase) jets.place(fleet, camera, innerHeight);
   }
 
   const steps = wrap({

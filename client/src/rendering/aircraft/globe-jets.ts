@@ -1,7 +1,7 @@
 // The globe's aircraft markers, drawn in two passes per frame (the `convert`
 // and `instances` stages of `SceneSteps`). Pass 1 turns each aircraft into a
-// globe point, heading and opacity in flat arrays. Pass 2 culls, keeps one
-// aircraft per screen cell and writes the instance matrices. Neither pass
+// globe point, heading and opacity in flat arrays. Pass 2 culls, thins (see
+// thinning.ts) and writes the instance matrices. Neither pass
 // allocates per aircraft. A live source's FleetFrame is read straight from its
 // arrays; other flights (the simulation, a scrubbed aircraft) go through
 // `Flight.position`.
@@ -10,46 +10,9 @@ import type { FleetFrame, Flight } from "../../domain/flight.ts";
 import { FEET_PER_METRE } from "../../domain/earth.ts";
 import { altitudeLift, positionPoint } from "../camera/orbit.ts";
 import type { Fleet } from "./fleet.ts";
+import { Thinning } from "./thinning.ts";
 
 const RAD = Math.PI / 180;
-
-/** A set of integer keys that empties in O(1) and does not allocate once grown. */
-export class CellSet {
-  private keys = new Int32Array(0);
-  private marks = new Uint32Array(0);
-  private mark = 0;
-  private shift = 32;
-
-  /** Empty the set and make room for `n` keys. */
-  reset(n: number): void {
-    let bits = 6;
-    while (1 << bits < 2 * n) bits++;
-    if (1 << bits > this.keys.length) {
-      this.keys = new Int32Array(1 << bits);
-      this.marks = new Uint32Array(1 << bits);
-      this.shift = 32 - bits;
-      this.mark = 0;
-    }
-    if (++this.mark === 0xffffffff) {
-      this.marks.fill(0);
-      this.mark = 1;
-    }
-  }
-
-  /** Add an int32 key; false when it was already in the set. */
-  add(key: number): boolean {
-    const mask = this.keys.length - 1;
-    // Fibonacci hashing: the high bits of the product spread nearby cells.
-    let h = Math.imul(key, 0x9e3779b1) >>> this.shift;
-    while (this.marks[h] === this.mark) {
-      if (this.keys[h] === key) return false;
-      h = (h + 1) & mask;
-    }
-    this.marks[h] = this.mark;
-    this.keys[h] = key;
-    return true;
-  }
-}
 
 export class GlobeJets {
   // Pass 1's output, one entry per kept aircraft, reused every frame.
@@ -63,7 +26,9 @@ export class GlobeJets {
   // Pass 2's output: the aircraft drawn as each instance, for picking.
   private shown: Flight[] = [];
   private shownCount = 0;
-  private readonly cells = new CellSet();
+  /** Longitude and latitude of each kept aircraft, in degrees. */
+  private lonLat = new Float64Array(0);
+  private readonly thin = new Thinning<Flight>();
   private readonly viewProjection = new Matrix4();
   private readonly point = new Vector3();
 
@@ -128,31 +93,26 @@ export class GlobeJets {
   }
 
   /**
-   * Pass 2: cull what `convert` kept to the screen of `camera` (`width` by
-   * `height` CSS pixels) and the near side of the globe, keep the first
-   * aircraft of each screen cell in source order, and pose each as an
-   * instance of `fleet`, the same size on screen at any distance. Returns
-   * the instance count.
+   * Pass 2: cull what `convert` kept to the screen of `camera` (`height`
+   * CSS pixels tall) and the near side of the globe, thin them (see
+   * `Thinning`), and pose each as an instance of `fleet`, the same size on
+   * screen at any distance. Returns the instance count.
    */
-  place(
-    fleet: Fleet,
-    camera: PerspectiveCamera,
-    width: number,
-    height: number,
-  ): number {
+  place(fleet: Fleet, camera: PerspectiveCamera, height: number): number {
     const n = this.count;
-    const { points, headings, opacities, flights, shown, cells } = this;
+    const { points, headings, opacities, flights, shown, thin } = this;
     const e = this.viewProjection.multiplyMatrices(
       camera.projectionMatrix,
       camera.matrixWorldInverse,
     ).elements;
     const { x: cx, y: cy, z: cz } = camera.position;
     const size = MathUtils.clamp(height * 0.025, 18, 30);
-    const cell = size * 2.6;
+    // Screen cells for thinning, in CSS pixels.
+    const cell = size * 1.3;
     // World units per pixel at unit distance, times the jet's pixel size.
     const scale =
       ((2 * Math.tan(MathUtils.degToRad(camera.fov / 2))) / height) * size;
-    cells.reset(n);
+    this.tiles(camera, height, cell);
     let m = 0;
     for (let i = 0; i < n; i++) {
       const x = points[i * 3],
@@ -167,13 +127,7 @@ export class GlobeJets {
         continue;
       // Behind the globe's horizon.
       if (x * cx + y * cy + z * cz < 1) continue;
-      if (
-        !cells.add(
-          Math.floor((px * width) / cell) +
-            65536 * Math.floor((py * height) / cell),
-        )
-      )
-        continue;
+      if (!thin.keep(i, flights[i])) continue;
       shown[m] = flights[i];
       fleet.fade(m, opacities[i]);
       const dx = x - cx,
@@ -195,9 +149,48 @@ export class GlobeJets {
     return i < this.shownCount ? this.shown[i] : undefined;
   }
 
+  /** Count the kept aircraft into tiles; see `Thinning.tiles`. */
+  private tiles(camera: PerspectiveCamera, height: number, cell: number) {
+    const { points, lonLat, count: n } = this;
+    const { x: cx, y: cy, z: cz } = camera.position;
+    // Pixels per unit length at unit distance.
+    const focal = height / (2 * Math.tan(MathUtils.degToRad(camera.fov / 2)));
+    for (let i = 0; i < n; i++) {
+      const x = points[i * 3],
+        y = points[i * 3 + 1],
+        z = points[i * 3 + 2];
+      // The inverse of earthPoint.
+      lonLat[2 * i] = Math.atan2(-z, x) / RAD;
+      lonLat[2 * i + 1] = Math.asin(y / Math.hypot(x, y, z)) / RAD;
+    }
+    const range = Math.hypot(cx, cy, cz);
+    this.thin.tiles(
+      n,
+      lonLat,
+      (focal / Math.max(range - 1, 1e-6)) * RAD,
+      cell,
+      (west, south, degrees) => {
+        // The tile's area seen from the camera, at its centre.
+        const a = (west + degrees / 2) * RAD,
+          b = Math.min(south + degrees / 2, 89.9) * RAD;
+        const tx = Math.cos(b) * Math.cos(a),
+          ty = Math.sin(b),
+          tz = -Math.cos(b) * Math.sin(a);
+        const dx = cx - tx,
+          dy = cy - ty,
+          dz = cz - tz;
+        const distance = Math.hypot(dx, dy, dz);
+        const facing = (tx * dx + ty * dy + tz * dz) / distance;
+        const side = degrees * RAD;
+        return side * side * Math.cos(b) * (focal / distance) ** 2 * facing;
+      },
+    );
+  }
+
   private reserve(n: number): void {
     if (this.headings.length >= n) return;
     const size = Math.max(n, this.headings.length * 2);
+    this.lonLat = new Float64Array(size * 2);
     this.points = new Float64Array(size * 3);
     this.headings = new Float64Array(size);
     this.opacities = new Float64Array(size);

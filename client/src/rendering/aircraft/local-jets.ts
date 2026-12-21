@@ -18,7 +18,6 @@ export function localJets(renderer: T.WebGLRenderer) {
   const pool = sceneFleet(scene, true);
   let fleet = pool.reserve(0);
   const pose = new T.Matrix4();
-  const cells = new Set<number>();
   let pitch = 0,
     size = 0;
   return {
@@ -28,7 +27,6 @@ export function localJets(renderer: T.WebGLRenderer) {
       camera.top = innerHeight;
       camera.updateProjectionMatrix();
       pitch = T.MathUtils.degToRad(degrees);
-      cells.clear();
       fleet.mesh.count = 0;
       size = jetSize(zoom);
       return size;
@@ -40,9 +38,6 @@ export function localJets(renderer: T.WebGLRenderer) {
       opacity: number,
       selected: boolean,
     ) {
-      const cell = Math.floor(x / size) + 65536 * Math.floor(y / size);
-      if (cells.has(cell)) return false;
-      cells.add(cell);
       const i = fleet.mesh.count++;
       const scale = selected ? size * 1.25 : size;
       pose
@@ -53,7 +48,6 @@ export function localJets(renderer: T.WebGLRenderer) {
         .setPosition(x, innerHeight - y, selected ? 80 : 0);
       fleet.mesh.setMatrixAt(i, pose);
       fleet.fade(i, opacity);
-      return true;
     },
     render() {
       fleet.commit();

@@ -1,4 +1,5 @@
 import type { localJets } from "../aircraft/local-jets.ts";
+import { Thinning } from "../aircraft/thinning.ts";
 import { aboveGround, heightLimit, installDepth } from "./depth.ts";
 import {
   MercatorCoordinate,
@@ -17,6 +18,7 @@ import {
 import type { Style } from "../themes/styles.ts";
 import type { OrbitCamera } from "../camera/orbit.ts";
 import { METRES_PER_FOOT } from "../../domain/earth.ts";
+import type { Position } from "../../domain/flight.ts";
 import { altitudeColor, cssColor, type PathPoint } from "../trace/path.ts";
 
 /** The selected live flight's route line, its runs split at the antimeridian. */
@@ -228,6 +230,38 @@ export function createLocal(
     );
     return available;
   }
+  const thin = new Thinning<Flight>();
+  // Each aircraft's position this frame, by list index.
+  const positions: Position[] = [];
+  let lonLat = new Float64Array(0);
+  /** Each aircraft's position, and its count into tiles. */
+  function tiles(
+    flights: readonly Flight[],
+    time: number,
+    zoom: number,
+    cell: number,
+  ) {
+    const n = flights.length;
+    if (lonLat.length < 2 * n) lonLat = new Float64Array(4 * n);
+    positions.length = n;
+    for (let i = 0; i < n; i++) {
+      const position = (positions[i] = flights[i].position(time));
+      const drawn = (position.opacity ?? 1) > 0;
+      lonLat[2 * i] = drawn ? position.lon : NaN;
+      lonLat[2 * i + 1] = position.lat;
+    }
+    // Mercator's 512 px world, along a parallel at the equator.
+    thin.tiles(n, lonLat, (512 * 2 ** zoom) / 360, cell, (w, s, d) => {
+      // The area of the tile's four projected corners (shoelace).
+      let area = 0;
+      for (let c = 0; c < 4; c++) {
+        const p = project(corner(w, s, d, c)),
+          q = project(corner(w, s, d, (c + 1) % 4));
+        area += p.x * q.y - q.x * p.y;
+      }
+      return Math.abs(area) / 2;
+    });
+  }
   function draw(
     ctx: CanvasRenderingContext2D,
     time: number,
@@ -275,12 +309,10 @@ export function createLocal(
     const base = jets.begin(flights.length, camera.zoom, camera.pitch);
     // Skip expensive terrain and telemetry lookups beyond the maximum lift.
     const reach = heightLimit(innerWidth, innerHeight) + base;
-    // Reserve the selected jet's cell before drawing dense traffic.
-    const first = selected ? flights.indexOf(selected) : -1;
-    for (let i = first >= 0 ? -1 : 0; i < flights.length; i++) {
-      if (i >= 0 && i === first) continue;
-      const flight = flights[i < 0 ? first : i];
-      const position = flight.position(time);
+    tiles(flights, time, camera.zoom, base);
+    for (let i = 0; i < flights.length; i++) {
+      const flight = flights[i];
+      const position = positions[i];
       const { lon, lat, heading } = position;
       // Live aircraft fade in when they appear and out when their data is stale.
       const opacity = position.opacity ?? 1;
@@ -306,7 +338,9 @@ export function createLocal(
         y > innerHeight + margin
       )
         continue;
-      if (!jets.add(x, y, heading, opacity, flight === selected)) continue;
+      // The selected jet always shows.
+      if (flight !== selected && !thin.keep(i, flight)) continue;
+      jets.add(x, y, heading, opacity, flight === selected);
       hits.push({ x, y, radius: Math.max(20, size / 2), flight });
       if (flight === selected && Math.hypot(x - ground.x, y - ground.y) > 4) {
         ctx.save();
@@ -489,4 +523,12 @@ export function createLocal(
     hit,
     dispose: () => map.remove(),
   };
+}
+
+/** Corner c (0 to 3, around the tile) of the tile at (west, south). */
+function corner(west: number, south: number, degrees: number, c: number) {
+  return [
+    west + (c === 1 || c === 2 ? degrees : 0),
+    south + (c >= 2 ? degrees : 0),
+  ] as Point;
 }
