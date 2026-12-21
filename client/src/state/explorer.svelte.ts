@@ -249,6 +249,13 @@ export class Explorer {
         );
     });
   }
+  /**
+   * True while a trail coloured by altitude is drawn: the trace in flight
+   * mode, or the flown leg of the selected aircraft's route line.
+   */
+  get altitudeTrail(): boolean {
+    return !!this.shownTrace || this.routeLine?.kind === "flown";
+  }
   /** Flight mode only: the found trace of the tracked aircraft, to draw. */
   get shownTrace(): Trace | undefined {
     const r = this.trace?.result;

@@ -258,6 +258,8 @@ async function phone(browser, url, width, height) {
     await page.locator("canvas[data-engine]").waitFor();
     assert.equal(await page.locator("#panel-toggle").count(), 0);
     await track(page);
+    // No room on phones: the altitude legend is not rendered.
+    assert.equal(await page.locator("#altitude-legend").count(), 0, at);
     const info = page.getByRole("button", { name: "Info", exact: true });
     const history = page.getByRole("button", { name: "History", exact: true });
     const card = page.locator("article.panel");
@@ -466,6 +468,17 @@ async function desktop(browser, url) {
     assert.ok(await page.locator("#untrack").isVisible());
     assert.ok(await page.locator("#trace-credit").isVisible());
     assert.ok(await page.locator("header aside").isVisible());
+    // The trail's altitude legend shows on large screens, clear of the style picker.
+    const legend = page.locator("#altitude-legend");
+    assert.ok(await legend.isVisible(), "altitude legend on desktop");
+    assert.ok(
+      !overlap(
+        await legend.boundingBox(),
+        await page.locator("#style-picker").boundingBox(),
+      ),
+      "altitude legend overlaps the style picker",
+    );
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/desktop-legend.png` });
     assert.equal(
       await page.locator("footer").evaluate((f) => f.offsetHeight),
       76,

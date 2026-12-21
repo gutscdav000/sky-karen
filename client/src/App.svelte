@@ -10,6 +10,7 @@
   import FlightSearch from "./features/flight-search/FlightSearch.svelte";
   import CameraControls from "./features/map-controls/CameraControls.svelte";
   import StylePicker from "./features/map-controls/StylePicker.svelte";
+  import AltitudeLegend from "./features/map-controls/AltitudeLegend.svelte";
   import PlaybackBar from "./features/playback/PlaybackBar.svelte";
   import LiveLoading from "./features/live-loading/LiveLoading.svelte";
   import { sourceFor } from "./data.ts";
@@ -164,6 +165,7 @@
 </section>
 <CameraControls {app} bind:controls />
 <StylePicker {app} />
+<AltitudeLegend {app} />
 <PlaybackBar {app} />
 
 <style>
