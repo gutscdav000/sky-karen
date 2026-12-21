@@ -20,7 +20,7 @@ options must match.
 | P-2.4 | #72 (#78) | Instance matrices straight from the motion buffers | 5.81 → 5.29 |
 | P-2.6 | #73 | Draw at the display rate; 30 fps only when frames are costly | 5.27 → 4.21, and 30 → 60 fps |
 | P-2.5 | #74 | Motion model in a Web Worker | 4.24 → 2.00 on the main thread |
-| P-3 | this PR | Motion kernel in Rust/WebAssembly (`?motion=wasm`), an experiment | see [P-3](#p-3-the-motion-kernel-in-rustwebassembly) |
+| P-3 | this PR | Motion kernel in Rust/WebAssembly (`?motion=wasm`), an experiment | main thread unchanged; worker draw −35 % to −49 % (dev box, see [P-3](#p-3-the-motion-kernel-in-rustwebassembly)) |
 
 In total, the main thread's frame at 10k aircraft went from 9.44 ms to
 2.00 ms (−79 %), while the frame rate doubled from 30 to 60 fps.
@@ -271,7 +271,52 @@ and slot reuse, and compares every field of every frame: over 406 300
 aircraft-frames, positions differ by at most 3.3e-16 (unit vector; about
 2 nm on the Earth), altitude and opacity are identical.
 
-RESULTS_PLACEHOLDER
+**Result.** Measured only on the dev box so far: a DigitalOcean VM with
+2 cores and 4 GB, Chrome for Testing 160 headless, drawing with SwiftShader
+(software, on the same 2 cores). These numbers do not compare with the
+M4 Pro numbers above; only the A/B within each table counts.
+
+The worker's draw time, `npm run bench -- --vary motion=worker,wasm`, 5
+interleaved runs each, one build (ede35cc):
+
+| Fleet | `model.worker` p50, JS → WASM | Δ p50 | p95, JS → WASM | Δ p95 |
+| --- | --- | ---: | --- | ---: |
+| 1k | 0.89 → 0.50 | −44 % | 2.61 → 1.38 | −47 % |
+| 5k | 6.27 → 4.11 | −35 % | 11.90 → 7.54 | −37 % |
+| 10k | 16.38 → 8.35 | −49 % | 28.93 → 12.67 | −56 % |
+
+The same draw without a browser or rendering (Node 24, the benchmark fleet,
+60 draws a second for 30 s after a 45 s warm-up, 5 alternating repeats,
+medians):
+
+| Fleet | draw p50, JS → WASM | Δ p50 | p95, JS → WASM | Δ p95 |
+| --- | --- | ---: | --- | ---: |
+| 1k | 0.61 → 0.41 | −33 % | 0.83 → 0.50 | −40 % |
+| 5k | 4.42 → 2.41 | −45 % | 6.44 → 2.94 | −54 % |
+| 10k | 7.70 → 4.77 | −38 % | 12.03 → 6.00 | −50 % |
+
+So the kernel draws in about half to two thirds of the time, including the
+copy out of WebAssembly memory, and its worst frames gain the most. That is
+more than expected: tight typed-array loops are where JavaScript engines
+are strongest. [guess] The gain comes from fixed `f64` types with no
+deoptimization, no heap numbers, and data kept together per aircraft
+(`Track`, `Segment`) instead of spread over many arrays.
+
+On the main thread nothing changes beyond noise: the draw was already off
+it. On this box the whole frame is dominated by software rendering (frame
+interval about 300 ms), so `frame`, `map` and `model.age` here say little.
+
+**Cost.** One 53 KB module (21 KB gzipped), fetched only with
+`?motion=wasm`. Every client build, `npm test` and `npm run dev` now need
+`cargo` and the `wasm32-unknown-unknown` target; CI's client job installs
+the pinned toolchain. Two implementations of the motion model must change
+together; the equality test enforces it.
+
+**Still to measure.** The M4 Pro and an iPhone:
+`/?bench=1&motion=worker` against `/?bench=1&motion=wasm`, or
+`npm run bench -- --vary motion=worker,wasm` on the Mac. Whether WASM
+becomes the default depends on those numbers; until then the JavaScript
+worker stays the default.
 
 ## Lessons
 
