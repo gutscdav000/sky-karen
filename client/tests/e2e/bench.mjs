@@ -5,15 +5,20 @@
 //   npm run bench -- [--url <url>] [--runs N] [--fleet 1000,5000,10000]
 //                    [--out file.json] [--label text] [--headed]
 //                    [--warmup s] [--phase s] [--settle s] [--mapWait s]
-//                    [--poll s] [--seed n]
+//                    [--poll s] [--seed n] [--fps 30|60] [--motion main|worker]
+//                    [--vary option=a,b]
 //
-// Without --url it builds the current tree and serves it locally.
+// Without --url it builds the current tree and serves it locally. With
+// `--vary option=a,b` (for example `--vary motion=main,worker`) it runs the
+// one build with each value, interleaved (a, b, a, b, …), and prints the
+// A/B table of a against b.
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
   CLIENT,
   RUN_OPTIONS,
+  abTable,
   baselineTable,
   build,
   commitOf,
@@ -25,9 +30,10 @@ import {
 
 const o = parseArgs(
   process.argv.slice(2),
-  { ...RUN_OPTIONS, url: "", out: "" },
+  { ...RUN_OPTIONS, url: "", out: "", vary: "" },
   ["headed"],
 );
+const vary = parseVary(o.vary);
 let server, tmp;
 try {
   let url = o.url;
@@ -37,18 +43,49 @@ try {
     server = await serve(path.join(tmp, "dist"));
     url = server.url;
   }
-  const runs = [];
-  for (let i = 0; i < Number(o.runs); i++) {
-    console.error(`Run ${i + 1} of ${o.runs} on ${url} …`);
-    runs.push(await runOnce(url, o));
-  }
-  const results = { tool: "sky-karen-bench", url, machine: machine(), runs };
+  const variants = vary
+    ? vary.values.map((v) => ({ name: `${vary.key}=${v}`, [vary.key]: v }))
+    : [{ name: "" }];
+  const runs = variants.map(() => []);
+  for (let i = 0; i < Number(o.runs); i++)
+    for (const [k, v] of variants.entries()) {
+      console.error(
+        `Run ${i + 1} of ${o.runs}${v.name && `: ${v.name}`} on ${url} …`,
+      );
+      runs[k].push(await runOnce(url, { ...o, ...v }));
+    }
+  const results = variants.map((v, k) => ({
+    tool: "sky-karen-bench",
+    url,
+    ...(v.name && { variant: v.name }),
+    machine: machine(),
+    runs: runs[k],
+  }));
   if (o.out) {
-    writeFileSync(o.out, JSON.stringify(results, null, 2) + "\n");
+    const out = vary ? results : results[0];
+    writeFileSync(o.out, JSON.stringify(out, null, 2) + "\n");
     console.error(`Wrote ${o.out}`);
   }
-  console.log(baselineTable(results));
+  console.log(
+    vary
+      ? abTable(
+          results[0],
+          results[1],
+          variants.map((v) => v.name),
+        )
+      : baselineTable(results[0]),
+  );
 } finally {
   await server?.close();
   if (tmp) rmSync(tmp, { recursive: true, force: true });
+}
+
+/** `option=a,b` into the run option and its two values. */
+function parseVary(spec) {
+  if (!spec) return undefined;
+  const [key, list = ""] = spec.split("=");
+  const values = list.split(",").filter(Boolean);
+  if (!(key in RUN_OPTIONS) || key === "runs" || values.length !== 2)
+    throw new Error(`--vary takes option=a,b with a run option, not ${spec}`);
+  return { key, values };
 }

@@ -18,6 +18,8 @@ export interface FrameContext {
   segment?(): FrameSegment | undefined;
   /** The frame rate in effect: the URL's choice, and whether it is capped now. */
   rate?(): { readonly mode: string; readonly capped: boolean };
+  /** Where the motion model runs (`main` or `worker`); undefined without one. */
+  motion?(): string | undefined;
 }
 
 /** One measured part of a benchmark run (see frames.ts). */
@@ -47,7 +49,8 @@ export interface Tracing {
    * One trace per live poll: the request, then each stage of applying it.
    * The first live source also traces the first load, from the navigation
    * to the first up-to-date aircraft drawn. The motion model's per-frame
-   * run (`drawStates`) is measured with the frame stages.
+   * run (`drawStates`) and the worker's draw time (`workerDraw`) are
+   * measured with the frame stages.
    */
   live(ports: LivePorts): LivePorts;
   /** Times each stage of drawing a frame. */

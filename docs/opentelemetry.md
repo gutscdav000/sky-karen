@@ -205,7 +205,7 @@ changes or the page is hidden, so it describes one view.
 | Stage | Port | Real adapter | What it covers |
 | --- | --- | --- | --- |
 | `frame` | `FrameTelemetry.frame` | the rAF callback in `MapViewport.svelte` | the whole drawn frame |
-| `model.frame` | `LivePorts.drawStates` | `LiveSource` | the motion model for every aircraft (`MotionModel.draw`) |
+| `model.frame` | `LivePorts.drawStates` | `LiveSource` | on the main thread: the motion model for every aircraft (`MotionModel.draw`); with the motion worker: taking the newest worker frame and asking for the next |
 | `convert` | `SceneSteps.convert` | `GlobeJets.convert` | pass 1: each aircraft's position at t, as a globe point; a live source's in bulk from its `FleetFrame` |
 | `instances` | `SceneSteps.instances` | `GlobeJets.place` | pass 2: cull, one jet per screen cell, pose, mark the used range for upload |
 | `overlay` | `SceneSteps.overlay` | `annotate` | the 2D overlay over the globe |
@@ -215,15 +215,29 @@ changes or the page is hidden, so it describes one view.
 
 The measured adapters (`client/src/telemetry/frames.ts`) time each call and
 record a stage's own time: `convert` excludes the motion model that its first
-`fleetFrame` or position call runs. MapLibre's own drawing runs in its own animation frame,
-outside these stages; the blocking numbers include it.
+`fleetFrame` or position call runs. MapLibre's own drawing runs in its own
+animation frame, outside these stages; the blocking numbers include it.
+
+Two more series use the same `<name>.p50_ms` attributes but are not part of
+`frame`, so `other` does not include them:
+
+| Series | Port | What it records |
+| --- | --- | --- |
+| `model.worker` | `LivePorts.workerDraw` | the motion worker's `MotionModel.draw` time of each frame put to use, measured in the worker; absent on the main-thread path |
+| `model.age` | `LivePorts.drawStates` | per frame, the time asked for minus the time the positions were drawn for (`MotionFrame.serverNow`), at least 0: 0 on the main thread, up to about one frame interval with the worker |
+
+With the worker, a frame's cost on the main thread is `frame`; the worker's
+draw runs at the same time on another core. See
+[client/README.md](../client/README.md#motion-worker).
 
 A `frame.window` span carries:
 
 - `view` (globe, region, map, chase), `aircraft` (the most in the window),
   `frames`, `frames.dropped` (more than 50 ms after the previous frame),
   `frames.capped` (frames drawn while the loop was capped to 30 fps) and
-  `frame.rate.mode` (`auto`, or `30` or `60` when `?fps=` forces the rate);
+  `frame.rate.mode` (`auto`, or `30` or `60` when `?fps=` forces the rate),
+  `motion.mode` (`main` or `worker`: where the motion model ran; live
+  sources only);
 - for every stage that ran and for `frame.interval` (the gap between drawn
   frames): `<stage>.p50_ms`, `.p95_ms`, `.p99_ms`, `.max_ms`, `.count`;
 - `blocking.count`, `blocking.ms`, `blocking.max_ms` and `blocking.source`:
@@ -308,3 +322,6 @@ spans beside the request, and the fetch and the poll steps as children of
 `ready` or at the give-up time. `client/tests/frames.test.ts` covers the
 histogram's error bound, each stage's own time, the measured adapters
 forwarding unchanged, the `frame.window` spans and the `bench.phase` segments.
+`client/tests/motion-worker.test.ts` checks the motion worker's protocol
+in Node: the worker's frames equal a main-thread model drawn at the same
+times, two buffers go back and forth, and the slot table stays in step.

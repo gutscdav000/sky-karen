@@ -29,6 +29,8 @@ import {
   type MotionPhase,
   type Vec3,
 } from "../../motion/index.ts";
+import type { MotionEngine, MotionMode } from "../../motion/engine.ts";
+import { WorkerMotion, type WorkerLike } from "../../motion/worker/client.ts";
 import {
   LivePoller,
   type PollEvent,
@@ -67,6 +69,12 @@ export interface LiveSourceOptions {
   /** Client wall clock, seconds. */
   now?: () => number;
   /**
+   * Runs the motion model in the worker this returns (see motion/worker/).
+   * Without it, or if it throws, the model runs on the main thread; it also
+   * moves there if the worker fails later.
+   */
+  motionWorker?: () => WorkerLike;
+  /**
    * Replaces the ports one poll goes through with other adapters, for
    * example ones that trace each call. Default: unchanged.
    */
@@ -101,9 +109,15 @@ export interface LivePorts {
   /**
    * The motion model's draw state of every aircraft at server time
    * `serverNow`. Runs once per rendered frame: the per-frame motion math.
-   * Returns the model's one reused frame; see `MotionFrame`.
+   * Returns the model's one reused frame; see `MotionFrame`. With the
+   * motion worker, it returns the newest frame the worker drew.
    */
   drawStates: (serverNow: number) => MotionFrame;
+  /**
+   * The motion worker drew the frame just put to use in `drawMs`
+   * milliseconds, off the main thread. Does nothing; telemetry records it.
+   */
+  workerDraw: (drawMs: number) => void;
 }
 
 /**
@@ -222,7 +236,8 @@ class LiveFleetFrame implements FleetFrame {
 export class LiveSource implements FlightSource {
   readonly label: string;
   readonly capabilities = { seek: false, speed: false };
-  private readonly model: MotionModel;
+  private model: MotionEngine;
+  private mode: MotionMode = "main";
   private readonly clock: ClockOffset;
   private readonly store = new LiveStore();
   private readonly client: ApiClient;
@@ -247,11 +262,14 @@ export class LiveSource implements FlightSource {
   private readonly publish: (state: FeedState) => void;
   private readonly drawStates: LivePorts["drawStates"];
   private readonly bulk = new LiveFleetFrame(this);
+  /** The server time of the last poll applied. */
+  private lastServerTime: number | undefined;
+  /** Inside `frame`: tell listeners later; see `emit`. */
+  private inFrame = false;
+  private emitQueued = false;
 
   constructor(options: LiveSourceOptions) {
     this.label = options.label;
-    this.model = new MotionModel(options.motion);
-    this.clock = new ClockOffset(this.model.config);
     this.fixedPollS = options.fixedPollS ?? false;
     this.client = options.client;
     this.aircraft = new AircraftDetailsCache(options.client);
@@ -274,7 +292,10 @@ export class LiveSource implements FlightSource {
         this.emit();
       },
       drawStates: (serverNow) => this.model.draw(serverNow),
+      workerDraw: () => {},
     });
+    this.model = this.startModel(options, ports.workerDraw);
+    this.clock = new ClockOffset(this.model.config);
     this.steps = ports.steps;
     this.publish = ports.publish;
     this.drawStates = ports.drawStates;
@@ -290,6 +311,50 @@ export class LiveSource implements FlightSource {
 
   flights(): readonly Flight[] {
     return this.list;
+  }
+
+  /** Where the motion model runs now. */
+  motionMode(): MotionMode {
+    return this.mode;
+  }
+
+  /** The worker engine if `options` asks for one and it starts, else the main-thread model. */
+  private startModel(
+    options: LiveSourceOptions,
+    onFrame: (drawMs: number) => void,
+  ): MotionEngine {
+    if (options.motionWorker)
+      try {
+        const engine = new WorkerMotion(options.motionWorker(), {
+          config: options.motion,
+          onFailure: (reason) => this.fallBack(reason),
+          onFrame,
+        });
+        if (!engine.dead) {
+          this.mode = "worker";
+          return engine;
+        }
+      } catch (e) {
+        console.warn(`Motion worker unavailable: ${(e as Error).message}`);
+      }
+    return new MotionModel(options.motion);
+  }
+
+  /**
+   * The worker failed: run the model on the main thread from now on. It
+   * starts from the last sample of each aircraft, so aircraft fade in again.
+   */
+  private fallBack(reason: string): void {
+    console.warn(`Motion worker failed, using the main thread: ${reason}`);
+    // During startModel, which then picks the main thread itself.
+    if (this.model === undefined) return;
+    const model = new MotionModel(this.model.config);
+    if (this.lastServerTime !== undefined)
+      for (const row of this.store.rows.values())
+        model.ingest(row.id, toSample(row), this.lastServerTime);
+    this.model = model;
+    this.mode = "main";
+    this.frameT = undefined;
   }
 
   /** The motion model's draw delay D: `nextPollS + marginS` unless `delayS` is set. */
@@ -363,6 +428,7 @@ export class LiveSource implements FlightSource {
     if (!this.fixedPollS) this.model.setNextPollS(body.next_poll_s);
     const change = this.steps.applyStore(body);
     this.steps.ingestModel(change, body.server_time);
+    this.lastServerTime = body.server_time;
     this.frameT = undefined;
     this.serverStatus = body.status;
     this.state = {
@@ -437,16 +503,21 @@ export class LiveSource implements FlightSource {
     this.frameT = t;
     const serverNow = this.clock.serverNow(t + this.model.delayS);
     this.states = this.drawStates(serverNow);
-    // The model drops an aircraft once its stale fade ends.
-    let dropped = false;
-    for (const id of this.byId.keys())
-      if (!this.model.has(id)) {
-        this.store.rows.delete(id);
-        this.store.meta.delete(id);
-        dropped = true;
-      }
-    if (dropped) this.rebuild();
-    this.updateReady();
+    this.inFrame = true;
+    try {
+      // The model drops an aircraft once its stale fade ends.
+      let dropped = false;
+      for (const id of this.byId.keys())
+        if (!this.model.has(id)) {
+          this.store.rows.delete(id);
+          this.store.meta.delete(id);
+          dropped = true;
+        }
+      if (dropped) this.rebuild();
+      this.updateReady();
+    } finally {
+      this.inFrame = false;
+    }
     return this.states;
   }
 
@@ -497,7 +568,21 @@ export class LiveSource implements FlightSource {
     return new LiveFlight(row.id, callsign, meta, this);
   }
 
+  /**
+   * Tells the listeners. Inside `frame` it waits for a microtask: a position
+   * read can draw a frame, and the app may read positions where it must not
+   * change its own state (a Svelte `$derived`).
+   */
   private emit(): void {
+    if (this.inFrame) {
+      if (this.emitQueued) return;
+      this.emitQueued = true;
+      queueMicrotask(() => {
+        this.emitQueued = false;
+        this.emit();
+      });
+      return;
+    }
     for (const listener of this.listeners) listener();
   }
 }

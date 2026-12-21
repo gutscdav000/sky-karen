@@ -118,40 +118,63 @@ const ZERO: Vec3 = [0, 0, 0];
 const MAX_KNOTS_FACTOR = 4;
 const INITIAL_SLOTS = 64;
 
+/** Bytes per slot of a MotionFrame buffer: 12 float64 fields, then 2 bytes. */
+const SLOT_BYTES = 12 * 8 + 2;
+
 /**
  * The draw state of every aircraft at one draw time, as one array per field
  * (struct of arrays). Each aircraft owns a slot for as long as the model
  * holds it; `indexOf` finds it. The model overwrites the buffers on every
  * `draw` and grows them only when the fleet grows, so read what you need
  * before the next `draw`.
+ *
+ * Every array is a view of one `buffer`, so a frame can move to another
+ * thread in one transfer (see `motion/worker/`).
  */
 export class MotionFrame {
   /** Slots in use are below this; a freed slot below it has a null id. */
   count = 0;
   /** Aircraft id of each slot, or null for a free slot. */
   ids: (string | null)[] = [];
-  /** 1 when the slot's aircraft was drawn in this frame, else 0. */
-  drawn = new Uint8Array(INITIAL_SLOTS);
+  /** The server time this frame was drawn for (`draw`'s `serverNow`), or NaN. */
+  serverNow = NaN;
+  /** Slots the buffer holds. */
+  capacity = 0;
+  /** The memory behind every array below. */
+  buffer!: ArrayBuffer;
   /** Unit vector of the position (no altitude): x, y, z per slot. */
-  pos = new Float64Array(INITIAL_SLOTS * 3);
+  pos!: Float64Array;
   /** Velocity along the drawn curve in m/s: x, y, z per slot. */
-  vel = new Float64Array(INITIAL_SLOTS * 3);
+  vel!: Float64Array;
   /** Altitude in metres. */
-  alt = new Float64Array(INITIAL_SLOTS);
+  alt!: Float64Array;
   /** Heading in degrees [0, 360), from the drawn curve's direction. */
-  heading = new Float64Array(INITIAL_SLOTS);
+  heading!: Float64Array;
   /** Speed along the drawn curve in m/s. */
-  speed = new Float64Array(INITIAL_SLOTS);
+  speed!: Float64Array;
   /** Vertical trend in m/s; see `DrawState.vr`. */
-  vr = new Float64Array(INITIAL_SLOTS);
+  vr!: Float64Array;
   /** 0..1. */
-  opacity = new Float64Array(INITIAL_SLOTS);
+  opacity!: Float64Array;
   /** During a cross-fade: the old position's opacity, else NaN. */
-  ghostOpacity = new Float64Array(INITIAL_SLOTS);
+  ghostOpacity!: Float64Array;
+  /** 1 when the slot's aircraft was drawn in this frame, else 0. */
+  drawn!: Uint8Array;
   /** Index into MOTION_PHASES. */
-  phase = new Uint8Array(INITIAL_SLOTS);
+  phase!: Uint8Array;
 
-  constructor(private readonly slots: ReadonlyMap<string, Track>) {}
+  /** `slots` maps each id to its slot. */
+  constructor(
+    private readonly slots: ReadonlyMap<string, { readonly slot: number }>,
+    capacity = INITIAL_SLOTS,
+  ) {
+    this.attach(new ArrayBuffer(MotionFrame.bytes(capacity)));
+  }
+
+  /** The size of a buffer for `capacity` slots. */
+  static bytes(capacity: number): number {
+    return capacity * SLOT_BYTES;
+  }
 
   /** The slot of aircraft `id` if it was drawn in this frame, else -1. */
   indexOf(id: string): number {
@@ -159,26 +182,60 @@ export class MotionFrame {
     return slot !== undefined && this.drawn[slot] === 1 ? slot : -1;
   }
 
-  /** Makes room for `n` slots, keeping the contents. The model calls it. */
+  /**
+   * Points every array at `buffer`, keeping what it holds. Its size must be
+   * `MotionFrame.bytes(n)` for some n, which becomes the capacity.
+   */
+  attach(buffer: ArrayBuffer): void {
+    const n = buffer.byteLength / SLOT_BYTES;
+    if (!Number.isInteger(n))
+      throw new RangeError(`not a MotionFrame buffer: ${buffer.byteLength} B`);
+    const f64 = (k: number, size: number) =>
+      new Float64Array(buffer, k * n * 8, size * n);
+    this.buffer = buffer;
+    this.capacity = n;
+    this.pos = f64(0, 3);
+    this.vel = f64(3, 3);
+    this.alt = f64(6, 1);
+    this.heading = f64(7, 1);
+    this.speed = f64(8, 1);
+    this.vr = f64(9, 1);
+    this.opacity = f64(10, 1);
+    this.ghostOpacity = f64(11, 1);
+    this.drawn = new Uint8Array(buffer, 12 * n * 8, n);
+    this.phase = new Uint8Array(buffer, 12 * n * 8 + n, n);
+  }
+
+  /** True when the buffer moved to another thread: the arrays are empty. */
+  get detached(): boolean {
+    return this.buffer.byteLength === 0;
+  }
+
+  /**
+   * Makes room for `n` slots, keeping the contents. After a transfer it
+   * takes a new buffer of the old capacity, or more. The model calls it.
+   */
   reserve(n: number): void {
-    const size = this.drawn.length;
-    if (n <= size) return;
-    const next = Math.max(n, size * 2);
-    const grow = <A extends Float64Array | Uint8Array>(a: A, k = 1): A => {
-      const b = new (a.constructor as new (n: number) => A)(next * k);
-      b.set(a);
-      return b;
-    };
-    this.drawn = grow(this.drawn);
-    this.pos = grow(this.pos, 3);
-    this.vel = grow(this.vel, 3);
-    this.alt = grow(this.alt);
-    this.heading = grow(this.heading);
-    this.speed = grow(this.speed);
-    this.vr = grow(this.vr);
-    this.opacity = grow(this.opacity);
-    this.ghostOpacity = grow(this.ghostOpacity);
-    this.phase = grow(this.phase);
+    const size = this.capacity;
+    const detached = this.detached;
+    if (n <= size && !detached) return;
+    const old = detached ? undefined : { ...this };
+    this.attach(
+      new ArrayBuffer(
+        MotionFrame.bytes(n <= size ? size : Math.max(n, size * 2)),
+      ),
+    );
+    if (!old) return;
+    this.pos.set(old.pos);
+    this.vel.set(old.vel);
+    this.alt.set(old.alt);
+    this.heading.set(old.heading);
+    this.speed.set(old.speed);
+    this.vr.set(old.vr);
+    this.opacity.set(old.opacity);
+    this.ghostOpacity.set(old.ghostOpacity);
+    this.drawn.set(old.drawn);
+    this.phase.set(old.phase);
   }
 }
 
@@ -232,9 +289,12 @@ export class MotionModel {
     return this.tracks.has(id);
   }
 
-  /** Adds a sample. Samples not newer than the last one are ignored. */
+  /**
+   * Adds a sample. Samples not newer than the last one are ignored, and so
+   * is a sample that fails `usableSample`: it adds no aircraft.
+   */
   ingest(id: string, sample: MotionSample, serverNow: number): void {
-    if (![sample.t, sample.lat, sample.lon].every(Number.isFinite)) return;
+    if (!usableSample(sample)) return;
     const tau = serverNow - this.delayS;
     let tr = this.tracks.get(id);
     if (!tr) {
@@ -310,6 +370,8 @@ export class MotionModel {
     const tau = serverNow - this.delayS;
     const f = this.out;
     const s = this.now;
+    f.reserve(f.count); // A new buffer if the last one was transferred.
+    f.serverNow = serverNow;
     for (const tr of this.tracks.values()) {
       const ks = tr.knots;
       const i = tr.slot;
@@ -328,6 +390,20 @@ export class MotionModel {
       this.write(tr, tau, s, i);
     }
     return f;
+  }
+
+  /**
+   * Draws the next frame into `buffer`, a frame buffer handed back after a
+   * transfer, if it is a MotionFrame buffer with room for every slot. Else
+   * `draw` takes a new one. Clears its `drawn` flags: `draw` sets those of
+   * the aircraft it holds, and a freed slot stays 0.
+   */
+  adopt(buffer: ArrayBuffer): void {
+    const f = this.out;
+    if (buffer.byteLength < MotionFrame.bytes(Math.max(f.count, 1))) return;
+    if (buffer.byteLength % MotionFrame.bytes(1) !== 0) return;
+    f.attach(buffer);
+    f.drawn.fill(0);
   }
 
   /**
@@ -511,5 +587,9 @@ export class MotionModel {
       ks.shift();
   }
 }
+
+/** Whether `ingest` takes the sample: its time and position are finite. */
+export const usableSample = (s: MotionSample): boolean =>
+  Number.isFinite(s.t) && Number.isFinite(s.lat) && Number.isFinite(s.lon);
 
 const clamp01 = (x: number) => Math.max(0, Math.min(1, x));

@@ -72,6 +72,7 @@
           aircraft: () => app.shownFlights.length,
           segment,
           rate: () => pacer.rate,
+          motion: () => app.source.motionMode?.(),
         });
         const run = frames
           ? <R,>(now: number, draw: () => R) => frames.frame(now, draw)

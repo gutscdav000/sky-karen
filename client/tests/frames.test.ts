@@ -17,6 +17,8 @@ import {
   frameWindows,
   measuredDrawStates,
   measuredSceneSteps,
+  measuredWorkerDraw,
+  PHASES,
 } from "../src/telemetry/frames.ts";
 import { clientResource } from "../src/telemetry/otel.ts";
 import type { SceneSteps } from "../src/rendering/scene.ts";
@@ -124,6 +126,35 @@ test("measured adapters forward arguments and results unchanged", () => {
   ]);
   const states = new Map([["a", {}]]);
   assert.equal(measuredDrawStates(rec, () => states as never)(1), states);
+});
+
+test("the worker's draw time and the frame's age are their own series, outside frame", () => {
+  const clock = manualClock();
+  const rec = new FrameRecorder(clock.now);
+  const forwarded: number[] = [];
+  measuredWorkerDraw(rec, (ms) => void forwarded.push(ms))(2.5);
+  assert.deepEqual(forwarded, [2.5]);
+  const frame = { serverNow: 99.99 };
+  const draw = measuredDrawStates(rec, () => frame as never);
+  rec.begin(PHASES.indexOf("frame"));
+  assert.equal(draw(100), frame);
+  clock.advance(4);
+  rec.end();
+  const at = (name: string) => rec.phases[PHASES.indexOf(name as never)];
+  assert.equal(at("model.worker").max, 2.5);
+  assert.ok(Math.abs(at("model.age").max - 10) < 1e-6, "10 ms old");
+  assert.equal(at("frame").max, 4);
+  assert.equal(at("other").max, 4, "the worker time is not nested in frame");
+
+  const loop = frameWindows(tracer, rec, {
+    view: () => "globe",
+    aircraft: () => 1,
+    motion: () => "worker",
+  });
+  loop.frame(0, () => {});
+  loop.stop();
+  const span = exporter.getFinishedSpans()[0];
+  assert.equal(span.attributes["motion.mode"], "worker");
 });
 
 test("a window becomes one frame.window span, ended early by a view change", () => {
