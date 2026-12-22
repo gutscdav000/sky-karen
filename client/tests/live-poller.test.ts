@@ -194,4 +194,141 @@ describe("LivePoller", () => {
       expect(await s.poller.pollOnce()).toBe(full.next_poll_s);
     });
   });
+
+  describe("refresh after a view change (B-2)", () => {
+    /** A fake clock and timer: `advance` runs the timers that come due. */
+    function clocked(responses: (() => Response | Promise<Response>)[]) {
+      let nowS = 1000;
+      const pending = new Map<number, { at: number; fn: () => void }>();
+      let next = 0;
+      const urls: string[] = [];
+      const view: { focus: Focus } = { focus: { bbox: null, sel: null } };
+      const poller = new LivePoller(
+        new ApiClient("/api/v1", async (url) => {
+          urls.push(url);
+          const r = responses.shift();
+          if (!r) throw new Error("no more responses");
+          return r();
+        }),
+        () => view.focus,
+        () => {},
+        {
+          now: () => nowS,
+          timer: {
+            set: (fn, ms) => {
+              pending.set(++next, { at: nowS + ms / 1000, fn });
+              return next;
+            },
+            clear: (h) => void pending.delete(h as number),
+          },
+        },
+      );
+      const settle = () => new Promise((r) => setTimeout(r, 0));
+      async function advance(s: number) {
+        const end = nowS + s;
+        for (;;) {
+          const due = [...pending].filter(([, t]) => t.at <= end);
+          if (!due.length) break;
+          const [h, t] = due.reduce((a, b) => (b[1].at < a[1].at ? b : a));
+          pending.delete(h);
+          nowS = t.at;
+          t.fn();
+          await settle();
+        }
+        nowS = end;
+      }
+      return { poller, urls, view, advance, settle };
+    }
+    const ny: Focus = { bbox: [-80, 35, -70, 45], sel: null };
+
+    test("polls the new box once the view has settled, not at the next scheduled poll", async () => {
+      const s = clocked([() => json(full), () => json(full)]);
+      s.poller.start();
+      await s.settle();
+      expect(s.urls).toEqual(["/api/v1/live"]);
+      await s.advance(5);
+      s.view.focus = ny;
+      s.poller.refresh();
+      await s.advance(0.39);
+      expect(s.urls).toHaveLength(1);
+      await s.advance(0.02);
+      expect(s.urls).toHaveLength(2);
+      expect(s.urls[1]).toContain("bbox=-80.00%2C35.00%2C-70.00%2C45.00");
+      // The next poll comes a whole interval after this one.
+      await s.advance(full.next_poll_s - 1);
+      expect(s.urls).toHaveLength(2);
+    });
+
+    test("refreshes during a camera move make one request, after the move", async () => {
+      const s = clocked([() => json(full), () => json(full)]);
+      s.poller.start();
+      await s.settle();
+      for (let i = 0; i < 60; i++) {
+        s.poller.refresh(); // one call per frame for a second
+        await s.advance(1 / 60);
+      }
+      expect(s.urls).toHaveLength(1);
+      await s.advance(0.4);
+      expect(s.urls).toHaveLength(2);
+    });
+
+    test("a long move never postpones the scheduled poll", async () => {
+      const s = clocked([() => json(full), () => json(full), () => json(full)]);
+      s.poller.start();
+      await s.settle();
+      for (let t = 0; t < full.next_poll_s + 1; t += 0.2) {
+        s.poller.refresh();
+        await s.advance(0.2);
+      }
+      expect(s.urls).toHaveLength(2);
+    });
+
+    test("a refresh during a request polls again after it", async () => {
+      let answer: (r: Response) => void = () => {};
+      const s = clocked([
+        () => json(full),
+        () => new Promise<Response>((r) => (answer = r)),
+        () => json(full),
+      ]);
+      s.poller.start();
+      await s.settle();
+      s.poller.refresh();
+      await s.advance(0.4); // the second request is under way
+      expect(s.urls).toHaveLength(2);
+      s.poller.refresh();
+      answer(json(full));
+      await s.settle();
+      await s.settle();
+      await s.advance(0.4);
+      expect(s.urls).toHaveLength(3);
+    });
+
+    test("does not undercut a backoff or Retry-After", async () => {
+      const s = clocked([
+        () => json(budget, 503),
+        () => json(full, 200, { "Retry-After": "20" }),
+        () => json(full),
+      ]);
+      s.poller.start();
+      await s.settle();
+      const retryS = budget.error.retry_after_s;
+      s.poller.refresh();
+      await s.advance(retryS - 0.1);
+      expect(s.urls).toHaveLength(1);
+      await s.advance(0.1);
+      expect(s.urls).toHaveLength(2);
+      s.poller.refresh();
+      await s.advance(19.9);
+      expect(s.urls).toHaveLength(2);
+      await s.advance(0.1);
+      expect(s.urls).toHaveLength(3);
+    });
+
+    test("does nothing while stopped", async () => {
+      const s = clocked([]);
+      s.poller.refresh();
+      await s.advance(60);
+      expect(s.urls).toEqual([]);
+    });
+  });
 });

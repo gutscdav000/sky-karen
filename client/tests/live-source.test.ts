@@ -394,4 +394,45 @@ describe("LiveSource readiness (the loading overlay)", () => {
     });
     expect(s.feed()).toMatchObject({ status: "error", ready: false });
   });
+
+  test("a view that leaves the requested box polls it at once; a short pan does not (B-2)", async () => {
+    const urls: string[] = [];
+    const timers = new Map<number, () => void>();
+    let next = 0;
+    const s = new LiveSource({
+      label: "test",
+      client: new ApiClient("/api/v1", async (url) => {
+        urls.push(url);
+        return new Response(JSON.stringify(full));
+      }),
+      now: () => 1000,
+      timer: {
+        set: (fn) => (timers.set(++next, fn), next),
+        clear: (h) => void timers.delete(h as number),
+      },
+    });
+    const off = s.subscribe(() => {});
+    const settle = () => new Promise((r) => setTimeout(r, 0));
+    await settle();
+    expect(urls).toEqual(["/api/v1/live"]);
+    // Fire the one pending timer: the debounced refresh or the regular poll.
+    const fire = async () => {
+      expect(timers.size).toBe(1);
+      const [[h, fn]] = [...timers];
+      timers.delete(h);
+      fn();
+      await settle();
+    };
+    s.focus({ bbox: [-10, 35, 30, 60], sel: null });
+    await fire();
+    expect(urls[1]).toBe("/api/v1/live?bbox=-18.00%2C30.00%2C38.00%2C65.00");
+    const scheduled = [...timers.keys()];
+    s.focus({ bbox: [-12, 36, 28, 61], sel: null }); // a short pan
+    expect([...timers.keys()]).toEqual(scheduled); // still the regular poll
+    s.focus({ bbox: [-80, 35, -70, 45], sel: null }); // flew to New York
+    expect([...timers.keys()]).not.toEqual(scheduled);
+    await fire();
+    expect(urls[2]).toBe("/api/v1/live?bbox=-82.00%2C33.00%2C-68.00%2C47.00");
+    off();
+  });
 });
