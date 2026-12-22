@@ -16,6 +16,7 @@
     "bench": "node tests/e2e/bench.mjs",
     "bench:ab": "node tests/e2e/bench-ab.mjs",
     "bench:compare": "node tests/e2e/bench-compare.mjs",
+    "bench:kernel": "npm run wasm && node --experimental-transform-types --no-warnings tests/e2e/bench-kernel.mjs",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "gen:api": "openapi-typescript ../contracts/api-v1.openapi.yaml -o src/api/schema.d.ts"
   },

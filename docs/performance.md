@@ -285,9 +285,9 @@ interleaved runs each, one build (ede35cc):
 | 5k | 6.27 → 4.11 | −35 % | 11.90 → 7.54 | −37 % |
 | 10k | 16.38 → 8.35 | −49 % | 28.93 → 12.67 | −56 % |
 
-The same draw without a browser or rendering (Node 24, the benchmark fleet,
-60 draws a second for 30 s after a 45 s warm-up, 5 alternating repeats,
-medians):
+The same draw without a browser or rendering (`npm run bench:kernel` on the
+dev box: Node 24, the benchmark fleet, 60 draws a second for 30 s after a
+45 s warm-up, 5 alternating repeats, medians):
 
 | Fleet | draw p50, JS → WASM | Δ p50 | p95, JS → WASM | Δ p95 |
 | --- | --- | ---: | --- | ---: |
