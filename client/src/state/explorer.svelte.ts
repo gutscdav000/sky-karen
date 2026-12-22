@@ -14,6 +14,7 @@ import {
   type FlightSource,
   type Position,
 } from "../data.ts";
+import { COMPACT_QUERY } from "../compact.ts";
 import type { TraceState } from "../features/flight-mode/view.ts";
 import { visibleFlights } from "../features/flight-mode/visible.ts";
 import type { Trace } from "../domain/trace.ts";
@@ -95,7 +96,7 @@ export class Explorer {
     | undefined;
   second = $state(start);
   private time = start;
-  compact = $state(matchMedia("(max-width:759px), (max-height:550px)").matches);
+  compact = $state(matchMedia(COMPACT_QUERY).matches);
   collapsed = $state(this.compact);
   open = $state(true);
   chasing = $state(false);

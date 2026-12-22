@@ -166,8 +166,15 @@ async function sheet(browser, url, width, height) {
         `the toolbar rides on the sheet${at}`,
       );
       assert.ok(boxes.card.height <= height * 0.7, `the sheet height${at}`);
-      // The last row scrolls into view inside the sheet.
-      await page.locator("#track").scrollIntoViewIfNeeded();
+      // Everything fits without scrolling, in under half the screen.
+      assert.ok(
+        await card.evaluate((el) => el.scrollHeight <= el.clientHeight),
+        `the sheet does not scroll${at}`,
+      );
+      assert.ok(
+        boxes.card.height <= 360,
+        `a short sheet${at}: ${boxes.card.height}`,
+      );
       const track = await page.locator("#track").boundingBox();
       assert.ok(
         inside(boxes.card, track.x + 1, track.y + track.height - 1),
@@ -309,7 +316,7 @@ async function phone(browser, url, width, height) {
       const controls = await box("#orbit-controls");
       const tools = await box("#tools");
       const toggle = await box("#panel-toggle");
-      const live = await box("#toggle-live");
+      const live = await box("#toggle-exit");
       assert.ok(timeline.width >= 100, `the timeline keeps its width${at}`);
       for (const b of [
         await info.boundingBox(),
@@ -368,7 +375,10 @@ async function phone(browser, url, width, height) {
         expanded,
         `the body is ${state}${at}`,
       );
-      assert.equal(await page.locator("#back-live").isVisible(), expanded);
+      // One way out, on the chip itself: an X, whether or not it is expanded.
+      assert.equal(await page.locator("#back-live").count(), 0);
+      const x = await page.locator("#exit-flight").boundingBox();
+      assert.ok(x.width >= 44 && x.height >= 44, `exit touch target${at}`);
       const c = await chip.boundingBox();
       assert.ok(c.height >= 44, `chip touch target${at}`);
       // The trace credit stays on screen: in the playback bar.
@@ -428,7 +438,7 @@ async function phone(browser, url, width, height) {
     await expectShown("none");
     // Back to live from the toggle, with the history hidden: the toggle goes
     // and the card follows its usual compact rules again.
-    await page.locator("#toggle-live").tap();
+    await page.locator("#toggle-exit").tap();
     await flight.waitFor({ state: "detached" });
     await page.locator("body:not([data-flight-panels])").waitFor();
     assert.equal(await page.locator("#panel-toggle").count(), 0);
@@ -437,7 +447,10 @@ async function phone(browser, url, width, height) {
     await track(page);
     await expectShown("history");
     await expectHistory(false);
-    await page.keyboard.press("Escape");
+    // A tap on the map does not leave the flight; the X on the chip does.
+    await page.touchscreen.tap(width / 2, height / 2);
+    await expectShown("history");
+    await page.locator("#exit-flight").tap();
     await flight.waitFor({ state: "detached" });
     assert.deepEqual(errors, []);
     assert.deepEqual(blocked, [], "requests that left the preview server");

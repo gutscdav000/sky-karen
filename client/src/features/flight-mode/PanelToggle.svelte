@@ -1,12 +1,12 @@
 <script lang="ts">
-  import { History, Info, Radio } from "@lucide/svelte";
+  import { History, Info, X } from "@lucide/svelte";
   import type { Explorer } from "../../state/explorer.svelte";
   import type { FlightPanels } from "./panels.svelte.ts";
   let { app, panels }: { app: Explorer; panels: FlightPanels } = $props();
 </script>
 
 <!-- Compact flight mode only: one of the two panels at a time, and the way
-     back to live even while the flight history (with its own button) is hidden. -->
+     out of the flight even while the history chip (with its own X) is hidden. -->
 <div id="panel-toggle" role="group" aria-label="Flight panels">
   <button
     id="show-info"
@@ -27,12 +27,12 @@
     <History size={18} /><span>History</span>
   </button>
   <button
-    id="toggle-live"
-    title="Back to live"
-    aria-label="Back to live"
+    id="toggle-exit"
+    title="Exit flight history"
+    aria-label="Exit"
     onclick={() => app.untrack()}
   >
-    <Radio size={18} /><span>Live</span>
+    <X size={18} /><span>Exit</span>
   </button>
 </div>
 
@@ -58,7 +58,7 @@
     border-color: var(--accent);
     background: color-mix(in srgb, var(--accent) 14%, transparent);
   }
-  #toggle-live {
+  #toggle-exit {
     color: var(--accent);
   }
   @media (max-width: 370px) {

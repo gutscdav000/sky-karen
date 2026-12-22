@@ -264,9 +264,9 @@
           <dt>Registration</dt>
           <dd id="reg">{text(details?.registration)}</dd>
           <dt>Type</dt>
-          <dd id="type">{typeText}</dd>
-          <dt>Operator</dt>
-          <dd>{text(details?.operator)}</dd>
+          <dd id="type" class="wide">{typeText}</dd>
+          <dt class="operator-row">Operator</dt>
+          <dd class="operator-row">{text(details?.operator)}</dd>
         </dl>
         {#if details}
           <p id="sources" class="sources">
@@ -363,5 +363,45 @@
     margin: 12px 0 0;
     font-size: 11px;
     color: var(--muted);
+  }
+  /* The bottom sheet (portrait phones) is short, so the map stays in view and
+     its details fit without scrolling: three stats and two facts to a row. The
+     operator is already under the callsign. */
+  @media (max-width: 559px), (max-width: 759px) and (min-height: 551px) {
+    #lookup {
+      margin: 8px 0;
+    }
+    .stats:has(#fl) {
+      grid-template-columns: repeat(3, auto);
+      justify-content: space-between;
+      gap: 10px 8px;
+      font-size: 11px;
+    }
+    .stats:has(#fl) div {
+      text-align: left;
+    }
+    .stats:has(#fl) div:last-child strong {
+      justify-content: start;
+    }
+    .facts {
+      grid-template-columns: auto 1fr auto auto;
+      gap: 5px 12px;
+      margin-top: 10px;
+      padding-top: 9px;
+    }
+    .facts .wide {
+      grid-column: 2 / -1;
+    }
+    .facts .operator-row {
+      display: none;
+    }
+    .sources {
+      margin-top: 8px;
+      font-size: 10px;
+    }
+    .track-flight {
+      height: 40px;
+      margin-top: 8px;
+    }
   }
 </style>
