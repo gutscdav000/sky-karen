@@ -6,6 +6,9 @@
 // then doubling up to `next_poll_s`. After idle time the server fetches new
 // data as soon as a viewer asks, so waiting a whole interval would leave the
 // page on old data. A `Retry-After` header is never undercut.
+//
+// When the view moves to another area, `refresh()` polls soon, once the
+// camera has settled, instead of at the next scheduled poll (B-2).
 import type { LiveApi, LiveResult } from "../../api/client.ts";
 import type { LiveResponse } from "../../api/types.ts";
 import type { BBox, Focus } from "../../domain/source.ts";
@@ -22,6 +25,11 @@ export interface PollerTiming {
    * data stays behind, up to the poll interval. Default 2.
    */
   catchUpS: number;
+  /**
+   * After `refresh()`, wait this long for the view to settle, seconds. Each
+   * `refresh()` starts the wait again. Default 0.4.
+   */
+  refreshDebounceS: number;
 }
 
 export const DEFAULT_POLLER_TIMING: Readonly<PollerTiming> = Object.freeze({
@@ -29,6 +37,7 @@ export const DEFAULT_POLLER_TIMING: Readonly<PollerTiming> = Object.freeze({
   backoffMaxS: 60,
   initialPollS: 30,
   catchUpS: 2,
+  refreshDebounceS: 0.4,
 });
 
 /** Seconds to wait after `failures` failed requests in a row (1 or more). */
@@ -75,6 +84,14 @@ export class LivePoller {
   private lastKey: string | undefined;
   private handle: unknown;
   private running = false;
+  /** A request is under way. */
+  private inFlight = false;
+  /** `refresh()` was called during the request under way. */
+  private refreshPending = false;
+  /** Wall-clock second of the poll the last response scheduled. */
+  private dueS = 0;
+  /** No request before this wall-clock second: backoff or `Retry-After`. */
+  private notBeforeS = 0;
   private readonly timing: PollerTiming;
   private readonly timer: Timer;
   private readonly now: () => number;
@@ -109,11 +126,49 @@ export class LivePoller {
     this.handle = undefined;
   }
 
+  /**
+   * The view changed: poll soon instead of at the next scheduled poll. The
+   * poll waits `refreshDebounceS` after the last call, so a camera move
+   * polls once, after it ends. It never comes later than the scheduled poll,
+   * and never before a backoff or `Retry-After` ends.
+   */
+  refresh(): void {
+    if (!this.running) return;
+    if (this.inFlight) {
+      this.refreshPending = true;
+      return;
+    }
+    const nowS = this.now();
+    const atS = Math.max(
+      this.notBeforeS,
+      Math.min(this.dueS, nowS + this.timing.refreshDebounceS),
+    );
+    this.schedule(atS - nowS);
+  }
+
+  private schedule(waitS: number): void {
+    if (this.handle !== undefined) this.timer.clear(this.handle);
+    this.handle = this.timer.set(() => void this.loop(), waitS * 1000);
+  }
+
   private async loop(): Promise<void> {
     if (!this.running) return;
-    const waitS = await this.pollOnce();
+    this.handle = undefined;
+    this.inFlight = true;
+    this.refreshPending = false;
+    let waitS: number;
+    try {
+      waitS = await this.pollOnce();
+    } finally {
+      this.inFlight = false;
+    }
     if (!this.running) return;
-    this.handle = this.timer.set(() => void this.loop(), waitS * 1000);
+    this.dueS = this.now() + waitS;
+    this.schedule(waitS);
+    if (this.refreshPending) {
+      this.refreshPending = false;
+      this.refresh();
+    }
   }
 
   /** One request. Reports it to onEvent and returns the seconds until the next one. */
@@ -177,6 +232,7 @@ export class LivePoller {
           backoffS(this.failures, this.timing),
           result.kind === "error" ? (result.retryAfterS ?? 0) : 0,
         );
+        this.notBeforeS = this.now() + retryInS;
         this.onEvent({ kind: "failure", result, retryInS });
         return retryInS;
       }
@@ -185,6 +241,7 @@ export class LivePoller {
 
   /** Seconds until the next request after a 200 or 304. */
   private nextWaitS(behind: boolean, retryAfterS: number | undefined): number {
+    this.notBeforeS = retryAfterS === undefined ? 0 : this.now() + retryAfterS;
     if (!behind) {
       this.behind = 0;
       return retryAfterS ?? this.intervalS;

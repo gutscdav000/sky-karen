@@ -180,11 +180,54 @@ const utc = (t) => new Date(t * 1000).toISOString().slice(11, 19);
  * through the server, the path is drawn and credited, the bar scrubs it, and
  * Back to live returns to LIVE.
  */
-async function checkFlightMode(page) {
-  const traced = STUB_AIRCRAFT.find((a) => a.icao24 === TRACED);
-  const answer = page.waitForResponse((r) =>
-    r.url().endsWith(`/api/v1/aircraft/${TRACED}/trace`),
+/**
+ * B-2: picking an airport asks the server for its region once the camera
+ * settles, not at the next scheduled poll, and the region's aircraft draw.
+ */
+async function checkAirportRegion(page) {
+  const [lon, lat] = [8.55835, 50.026706]; // FRA, near the turning stub
+  const covers = (r) => {
+    if (!r.url().includes("/api/v1/live")) return false;
+    const bbox = new URL(r.url()).searchParams.get("bbox");
+    if (!bbox) return false;
+    const [w, s, e, n] = bbox.split(",").map(Number);
+    return w <= lon && lon <= e && s <= lat && lat <= n;
+  };
+  await page.locator("header #airport-picker").click();
+  await page.getByRole("textbox").fill("FRA");
+  // Pick just after a poll, so the next scheduled one is POLL_S away.
+  await page.waitForResponse((r) => r.url().includes("/api/v1/live"));
+  const asked = page.waitForRequest(covers, { timeout: 15_000 });
+  const pickedAt = Date.now();
+  await page
+    .getByRole("button", { name: /FRA Frankfurt Main Airport/ })
+    .click();
+  await asked;
+  const afterS = (Date.now() - pickedAt) / 1000;
+  assert.ok(
+    afterS < POLL_S - 1.5,
+    `the airport's box was asked ${afterS.toFixed(1)} s after the pick`,
   );
+  await page.waitForFunction(
+    (id) =>
+      globalThis.skyKarenProbe
+        .flights()
+        .some((f) => f.icao24 === id && (f.opacity ?? 1) > 0),
+    STUB_TURNING,
+    { timeout: 10_000 },
+  );
+  step(
+    `airport FRA: its box asked ${afterS.toFixed(1)} s after the pick, ` +
+      `${STUB_TURNING} drawn ${((Date.now() - pickedAt) / 1000).toFixed(1)} s after`,
+  );
+}
+
+/**
+ * `answer`: the trace response, awaited from before the selection. The
+ * selection may load the trace already, and flight mode then reuses it.
+ */
+async function checkFlightMode(page, answer) {
+  const traced = STUB_AIRCRAFT.find((a) => a.icao24 === TRACED);
   await page.locator("#track").click();
   await page.locator("#flight").waitFor();
   const response = await answer;
@@ -429,6 +472,9 @@ try {
   const details = page.waitForResponse((r) =>
     r.url().endsWith("/api/v1/aircraft/a4d849"),
   );
+  const traceAnswer = page.waitForResponse((r) =>
+    r.url().endsWith(`/api/v1/aircraft/${TRACED}/trace`),
+  );
   await page.locator("input[placeholder]").fill("AAL100");
   await page.locator("#results button", { hasText: "AAL100" }).first().click();
   assert.equal((await details).status(), 200);
@@ -443,9 +489,12 @@ try {
   assert.match([...viewerIds][0], /^[A-Za-z0-9_-]{1,64}$/);
   assert.deepEqual(errors, []);
 
-  await checkFlightMode(page);
+  await checkFlightMode(page, traceAnswer);
   assert.deepEqual(errors, []);
   assert.deepEqual(blocked, [], "requests that left the preview server");
+
+  await checkAirportRegion(page);
+  assert.deepEqual(errors, []);
 
   // /status shows the governor running against the stub.
   const status = await (await fetch(`${api}/api/v1/status`)).json();

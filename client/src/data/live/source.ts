@@ -40,6 +40,7 @@ import {
 import { LiveStore, toSample, type LiveChange, type LiveRow } from "./store.ts";
 import { AircraftDetailsCache } from "./aircraft.ts";
 import { loadTrace } from "./trace.ts";
+import { nextRequestBox } from "./coverage.ts";
 import { FEET_PER_METRE } from "../../domain/earth.ts";
 import type { TraceResult } from "../../domain/trace.ts";
 
@@ -371,8 +372,16 @@ export class LiveSource implements FlightSource {
     return this.state;
   }
 
+  /**
+   * Records the view. The request box changes only when the view leaves the
+   * padded box asked for so far (see `nextRequestBox`); then, and when the
+   * selection changes, the poller asks at once instead of at its next poll.
+   */
   focus(focus: Focus): void {
-    this.wanted = focus;
+    const bbox = nextRequestBox(this.wanted.bbox, focus.bbox);
+    if (bbox === this.wanted.bbox && focus.sel === this.wanted.sel) return;
+    this.wanted = { bbox, sel: focus.sel };
+    this.poller.refresh();
   }
 
   subscribe(listener: () => void): () => void {
