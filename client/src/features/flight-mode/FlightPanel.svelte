@@ -47,18 +47,31 @@
     {@attach (el) => el.scrollIntoView({ block: "nearest" })}
   >
     {#if collapsible}
-      <button
-        id="history-toggle"
-        class="head"
-        title={open ? "Collapse flight history" : "Expand flight history"}
-        aria-expanded={open}
-        aria-controls="flight-body"
-        onclick={ontoggle}
-      >
-        <History size={16} />
-        <strong>History · <code>{label}</code></strong>
-        <ChevronDown size={16} class="chevron" />
-      </button>
+      <div class="chip">
+        <button
+          id="history-toggle"
+          class="head"
+          title={open ? "Collapse flight history" : "Expand flight history"}
+          aria-expanded={open}
+          aria-controls="flight-body"
+          onclick={ontoggle}
+        >
+          <History size={16} />
+          <strong>
+            <span class="word">History ·</span>
+            <code>{label}</code>
+          </strong>
+          <ChevronDown size={16} class="chevron" />
+        </button>
+        <button
+          id="exit-flight"
+          title="Exit flight history"
+          aria-label="Exit flight history"
+          onclick={() => app.untrack()}
+        >
+          <X size={18} />
+        </button>
+      </div>
     {:else}
       <div class="head">
         <History size={18} />
@@ -95,9 +108,11 @@
             />
           </p>
         {/if}
-        <button id="back-live" class="text" onclick={() => app.untrack()}>
-          Back to live
-        </button>
+        {#if !collapsible}
+          <button id="back-live" class="text" onclick={() => app.untrack()}>
+            Back to live
+          </button>
+        {/if}
       </div>
     </div>
   </div>
@@ -193,8 +208,21 @@
     padding: 0 4px;
     border-radius: 22px;
   }
+  .chip {
+    display: flex;
+    align-items: center;
+  }
+  #exit-flight {
+    flex: none;
+    width: 44px;
+    height: 44px;
+    border-left: 1px solid var(--line);
+    border-radius: 0;
+  }
   button.head {
-    width: 100%;
+    flex: 1;
+    width: auto;
+    min-width: 0;
     height: 44px;
     justify-content: flex-start;
     gap: 6px;
@@ -217,6 +245,12 @@
   }
   .open button.head :global(.chevron) {
     transform: rotate(180deg);
+  }
+  /* Landscape phones: the column is narrow. The icon says it is the history. */
+  @media (max-height: 550px) and (min-width: 560px) {
+    .word {
+      display: none;
+    }
   }
   .collapsible p {
     margin-top: 3px;

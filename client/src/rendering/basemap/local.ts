@@ -1,5 +1,7 @@
 import type { localJets } from "../aircraft/local-jets.ts";
+import { LabelPlacer, type LabelItem } from "../aircraft/labels.ts";
 import { Thinning } from "../aircraft/thinning.ts";
+import { COMPACT_QUERY } from "../../compact.ts";
 import { aboveGround, heightLimit, installDepth } from "./depth.ts";
 import {
   MercatorCoordinate,
@@ -62,6 +64,12 @@ const themes = {
     accent: "#ffb549",
   },
 };
+/** The compact tags: fonts, and the advance of one IBM Plex Mono character. */
+const TAG_FONT = 'bold 11px "IBM Plex Mono",monospace';
+const TAG_CHAR = 6.6;
+const TAG_SMALL_FONT = '10px "IBM Plex Mono",monospace';
+const TAG_SMALL_CHAR = 6;
+const TAG_HEIGHT = 25;
 export type Status = "loading" | "ready" | "unavailable";
 export function createLocal(
   container: HTMLElement,
@@ -231,6 +239,37 @@ export function createLocal(
     return available;
   }
   const thin = new Thinning<Flight>();
+  const compact = matchMedia(COMPACT_QUERY);
+  const placer = new LabelPlacer();
+  /**
+   * Compact screens: small two-line tags, callsign over altitude, only where
+   * they fit (see LabelPlacer).
+   */
+  function drawTags(
+    ctx: CanvasRenderingContext2D,
+    items: readonly LabelItem[],
+    lines: readonly (readonly [string, string])[],
+    selected: number,
+    accent: string,
+  ) {
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "#081424";
+    for (const { index, left, top } of placer.place(
+      items,
+      selected,
+      innerWidth,
+    )) {
+      const [callsign, altitude] = lines[index];
+      ctx.font = TAG_FONT;
+      ctx.fillStyle = index === selected ? accent : "#fff";
+      ctx.strokeText(callsign, left, top + 10);
+      ctx.fillText(callsign, left, top + 10);
+      ctx.font = TAG_SMALL_FONT;
+      ctx.fillStyle = index === selected ? accent : "#b1cee9";
+      ctx.strokeText(altitude, left, top + 22);
+      ctx.fillText(altitude, left, top + 22);
+    }
+  }
   // Each aircraft's position this frame, by list index.
   const positions: Position[] = [];
   let lonLat = new Float64Array(0);
@@ -310,6 +349,10 @@ export function createLocal(
     // Skip expensive terrain and telemetry lookups beyond the maximum lift.
     const reach = heightLimit(innerWidth, innerHeight) + base;
     tiles(flights, time, camera.zoom, base);
+    const tagged = compact.matches;
+    const tags: LabelItem[] = [];
+    const lines: [string, string][] = [];
+    let selectedTag = -1;
     for (let i = 0; i < flights.length; i++) {
       const flight = flights[i];
       const position = positions[i];
@@ -364,8 +407,29 @@ export function createLocal(
         ctx.arc(x, y, size * 0.57, 0, Math.PI * 2);
         ctx.stroke();
       }
+      const labelled = camera.zoom >= 8 || flight === selected;
+      if (tagged) {
+        if (flight === selected) selectedTag = tags.length;
+        if (labelled) {
+          const altitude = position.altitude + " ft";
+          lines.push([flight.callsign, altitude]);
+          tags.push({
+            id: flight.icao24,
+            x,
+            y,
+            // The selected aircraft's tag also clears its ring.
+            half: size * (flight === selected ? 0.6 : 0.5),
+            width: Math.max(
+              flight.callsign.length * TAG_CHAR,
+              altitude.length * TAG_SMALL_CHAR,
+            ),
+            height: TAG_HEIGHT,
+          });
+        }
+        continue;
+      }
       const gap = size * 0.6 + 4;
-      if (camera.zoom < 8 && flight !== selected) continue;
+      if (!labelled) continue;
       const text = flight.callsign + " · " + position.altitude + " ft";
       const tx =
         x + ctx.measureText(text).width + gap > innerWidth
@@ -377,6 +441,7 @@ export function createLocal(
       ctx.fillStyle = flight === selected ? accent : "#fff";
       ctx.fillText(text, tx, y + 4);
     }
+    if (tagged) drawTags(ctx, tags, lines, selectedTag, accent);
     jets.render();
     ctx.restore();
   }

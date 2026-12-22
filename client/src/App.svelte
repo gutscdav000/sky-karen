@@ -13,6 +13,7 @@
   import AltitudeLegend from "./features/map-controls/AltitudeLegend.svelte";
   import PlaybackBar from "./features/playback/PlaybackBar.svelte";
   import LiveLoading from "./features/live-loading/LiveLoading.svelte";
+  import { COMPACT_QUERY } from "./compact.ts";
   import { sourceFor } from "./data.ts";
   import type { Tracing } from "./telemetry/index.ts";
   import type { Bench } from "./bench/index.ts";
@@ -55,7 +56,7 @@
   onMount(() => app.connect());
   onMount(() => bench?.start(app));
   onMount(() => {
-    const media = matchMedia("(max-width:759px), (max-height:550px)");
+    const media = matchMedia(COMPACT_QUERY);
     const change = () => {
       app.collapsed = app.compact = media.matches;
     };
