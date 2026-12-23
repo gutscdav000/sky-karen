@@ -10,6 +10,9 @@
 // When the view moves to another area, `refresh()` polls soon, once the
 // camera has settled, instead of at the next scheduled poll (B-2).
 //
+// When the page is back after a pause, `snapshot()` asks for a full snapshot
+// at once instead of a delta at the next scheduled poll (B-4).
+//
 // Nothing ends the loop but `stop()` (B-6): a request without an answer is
 // aborted after `requestTimeoutS`, and an `onEvent` that throws counts as a
 // failed poll. Both wait out the backoff, then poll again.
@@ -98,6 +101,8 @@ export class LivePoller {
   private inFlight = false;
   /** `refresh()` was called during the request under way. */
   private refreshPending = false;
+  /** `snapshot()` was called: the next request sends no `since` and no ETag. */
+  private wantFull = false;
   /** Wall-clock second of the poll the last response scheduled. */
   private dueS = 0;
   /** No request before this wall-clock second: backoff or `Retry-After`. */
@@ -154,6 +159,22 @@ export class LivePoller {
       Math.min(this.dueS, nowS + this.timing.refreshDebounceS),
     );
     this.schedule(atS - nowS);
+  }
+
+  /**
+   * The data is too old to continue from, for example after the device
+   * slept: ask for a full snapshot now, not for a delta at the next
+   * scheduled poll. A request under way is followed by the snapshot
+   * request. It never comes before a backoff or `Retry-After` ends.
+   */
+  snapshot(): void {
+    if (!this.running) return;
+    this.wantFull = true;
+    if (this.inFlight) {
+      this.refreshPending = true;
+      return;
+    }
+    this.schedule(Math.max(0, this.notBeforeS - this.now()));
   }
 
   private schedule(waitS: number): void {
@@ -244,8 +265,10 @@ export class LivePoller {
     const focus = this.focus();
     const bbox = focus.bbox ? formatBBox(focus.bbox) : undefined;
     const key = `${bbox ?? "world"}|${focus.sel ?? ""}`;
-    if (key !== this.lastKey) {
+    if (key !== this.lastKey || this.wantFull) {
       // Another area or selection: a delta against the old one would be wrong.
+      // Or `snapshot()` asked for all of it.
+      this.wantFull = false;
       this.since = undefined;
       this.etag = undefined;
       this.newestT = undefined;
