@@ -14,7 +14,8 @@
 //!    request of that epoch. It holds one pre-rendered row per aircraft and
 //!    its label metadata.
 //! 4. The response is a full snapshot when `since` is missing or outside the
-//!    store's change history, else a delta.
+//!    store's change history, or when a `bbox` delta could not name every
+//!    aircraft that left the box (see below), else a delta.
 //!
 //! # Encoding once
 //!
@@ -38,12 +39,19 @@
 //! The store keeps only the last few positions of each aircraft, not where
 //! each client last saw it. A delta with a `bbox` therefore puts an updated
 //! aircraft that is now outside the box in `rm` when any of its kept
-//! positions is inside the box. When every kept position is newer than
-//! `since` (the client polled slowly, or the track is new or was restarted),
-//! the store no longer knows where the client last saw the aircraft, and it
-//! goes in `rm` as well; `rm` can then name an aircraft the client never
-//! had. A delta with a `bbox` sends `meta` for every row in `upd`. A client
-//! that changes its `bbox` should ask for a full snapshot (no `since`).
+//! positions is inside the box.
+//!
+//! That only works while the position the client last saw is still kept.
+//! - When `since` is as many epochs back as the store keeps positions per
+//!   aircraft, or more, an aircraft may have dropped that position. The
+//!   response is then a full snapshot of the box: naming every updated
+//!   aircraft outside the box in `rm` would be far larger.
+//! - Otherwise, an updated aircraft outside the box whose kept positions
+//!   are all newer than `since` has a new or restarted track. It goes in
+//!   `rm` too, so `rm` can name an aircraft the client never had.
+//!
+//! A delta with a `bbox` sends `meta` for every row in `upd`. A client that
+//! changes its `bbox` should ask for a full snapshot (no `since`).
 
 use std::collections::HashMap;
 use std::collections::hash_map::RandomState;
@@ -537,7 +545,7 @@ impl LiveEndpoint {
 
     /// Brings the table up to the store's epoch and reads what the request
     /// needs. `None` while the store has no snapshot yet.
-    fn read(&self, sources: &AircraftSources, since: Option<u64>) -> Option<Read> {
+    fn read(&self, sources: &AircraftSources, query: &LiveQuery) -> Option<Read> {
         let mut cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
         let mut result = None;
         self.feed.with_store(&mut |store| {
@@ -548,7 +556,15 @@ impl LiveEndpoint {
                 rebuild(&mut cache, store, sources);
             }
             let table = Arc::clone(cache.table.as_ref().expect("rebuilt above"));
-            let delta = since
+            // With a `bbox`, a delta is only exact while every aircraft
+            // still holds the position the client last saw.
+            let kept =
+                u64::try_from(store.config().samples_per_aircraft.max(1)).unwrap_or(u64::MAX);
+            let exact =
+                |since: &u64| query.bbox.is_none() || store.epoch().saturating_sub(*since) < kept;
+            let delta = query
+                .since
+                .filter(exact)
                 .and_then(|since| store.changes_since(since))
                 .map(|changes| Delta {
                     since: changes.since,
@@ -859,7 +875,7 @@ pub(super) async fn get_live(
 
     let selected = query.sel.and_then(|sel| {
         endpoint
-            .read(&state.aircraft, query.since)?
+            .read(&state.aircraft, &query)?
             .table
             .get(sel)
             .map(Row::position)
@@ -868,7 +884,7 @@ pub(super) async fn get_live(
     // A viewer after idle time (or the first one) has just woken the poll
     // loop: answer with the data that poll brings, not the old snapshot.
     endpoint.feed.wait_for_current(CURRENT_WAIT).await;
-    let read = endpoint.read(&state.aircraft, query.since);
+    let read = endpoint.read(&state.aircraft, &query);
     let status = endpoint.feed.live_status();
     let Some(read) = read else {
         return Err(no_data_error(&status));

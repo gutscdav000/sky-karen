@@ -923,3 +923,53 @@ async fn an_aircraft_whose_track_restarts_outside_the_box_is_removed() {
         "the client keeps showing 4ca1b2 after its track restarted outside the box: {body}"
     );
 }
+
+/// B-8: a delta for a viewer three epochs behind would have to name every
+/// updated aircraft outside the box in `rm`. The box's full snapshot is
+/// smaller: about 3.5 kB against 93 kB with 10,000 aircraft tracked.
+#[tokio::test]
+async fn a_bbox_viewer_too_far_behind_gets_a_full_snapshot_not_a_long_rm() {
+    let fleet = |step: i64| -> Vec<AircraftState> {
+        let mut states = vec![state("4ca1b2", Some("RYR12KP"), 30 * step - 1, 50.0, 8.5)];
+        for i in 0..20 {
+            #[allow(clippy::cast_precision_loss)]
+            let lon = 0.01f64.mul_add(step as f64, -100.0);
+            states.push(state(
+                &format!("a000{i:02x}"),
+                None,
+                30 * step - 1,
+                40.0 + f64::from(i),
+                lon,
+            ));
+        }
+        states
+    };
+    let feed = TestFeed::with_retention(600);
+    for step in 0..4 {
+        feed.ingest(&snapshot(30 * step, fleet(step)));
+    }
+    feed.set_status(live_status(at(90), Status::Ok, 30));
+    let app = app(&feed);
+
+    // Two epochs behind: every aircraft still holds the position it had.
+    let body = get(&app, "/api/v1/live?bbox=8,49,9,51&since=2")
+        .await
+        .json();
+    assert_eq!(body["full"], false);
+    assert_eq!(ids(&body), ["4ca1b2"]);
+    assert_eq!(body["rm"], json!([]));
+
+    // Three epochs behind, with the store keeping three positions.
+    let body = get(&app, "/api/v1/live?bbox=8,49,9,51&since=1")
+        .await
+        .json();
+    assert_live_body(&body, "live-full.json");
+    assert_eq!(body["full"], true);
+    assert_eq!(ids(&body), ["4ca1b2"]);
+    assert_eq!(body["rm"], json!([]));
+
+    // Without a box nothing leaves it: the whole-world delta stays a delta.
+    let body = get(&app, "/api/v1/live?since=1").await.json();
+    assert_eq!(body["full"], false);
+    assert_eq!(body["upd"]["id"].as_array().unwrap().len(), 21);
+}
