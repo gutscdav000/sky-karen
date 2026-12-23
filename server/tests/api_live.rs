@@ -835,3 +835,170 @@ async fn whole_world_bodies_are_shared_but_server_time_is_fresh() {
     assert_eq!(first["server_time"], json!(T0));
     assert_eq!(second["server_time"], json!(T0 + 1));
 }
+
+// ---- B-8: a slow poller and an aircraft leaving the box -----------------------
+
+/// Whether a client that applies `body` stops showing `id`: a delta lists it
+/// in `rm`, a full snapshot leaves it out of `upd`.
+fn stops_showing(body: &Value, id: &str) -> bool {
+    if body["full"] == json!(true) {
+        !ids(body).contains(&id)
+    } else {
+        body["rm"].as_array().unwrap().contains(&json!(id))
+    }
+}
+
+/// B-8: the viewer saw the aircraft inside its box, then `gap` upstream
+/// samples arrive, all outside the box, before the viewer polls again.
+async fn poll_after_leaving_the_box(gap: i64) -> Value {
+    let feed = TestFeed::with_retention(600);
+    feed.ingest(&snapshot(
+        0,
+        vec![state("4ca1b2", Some("RYR12KP"), -1, 50.0, 8.99)],
+    ));
+    let app = app(&feed);
+    let first = get(&app, "/api/v1/live?bbox=8,49,9,51").await.json();
+    assert_eq!(ids(&first), ["4ca1b2"]);
+    assert_eq!(first["epoch"], 1);
+
+    // Eastwards at about 140 m/s, one sample every 30 s.
+    for step in 1..=gap {
+        #[allow(clippy::cast_precision_loss)]
+        let lon = 0.06f64.mul_add(step as f64, 8.99);
+        feed.ingest(&snapshot(
+            30 * step,
+            vec![state("4ca1b2", Some("RYR12KP"), 30 * step - 1, 50.0, lon)],
+        ));
+    }
+    feed.set_status(live_status(at(30 * gap), Status::Ok, 30));
+    let body = get(&app, "/api/v1/live?bbox=8,49,9,51&since=1")
+        .await
+        .json();
+    assert_live_body(
+        &body,
+        if body["full"] == json!(true) {
+            "live-full.json"
+        } else {
+            "live-delta.json"
+        },
+    );
+    body
+}
+
+#[tokio::test]
+async fn an_aircraft_leaving_the_box_is_removed_whatever_the_poll_gap() {
+    let mut ghosts = Vec::new();
+    for gap in [1, 2, 3, 4, 10, 12, 13] {
+        let body = poll_after_leaving_the_box(gap).await;
+        assert_eq!(ids(&body), Vec::<&str>::new(), "gap {gap}: {body}");
+        if !stops_showing(&body, "4ca1b2") {
+            ghosts.push(format!(
+                "gap {gap}: full={} rm={}",
+                body["full"], body["rm"]
+            ));
+        }
+    }
+    assert!(
+        ghosts.is_empty(),
+        "the client keeps showing 4ca1b2 after it left the box:\n{}",
+        ghosts.join("\n")
+    );
+}
+
+#[tokio::test]
+async fn an_aircraft_whose_track_restarts_outside_the_box_is_removed() {
+    let feed = TestFeed::with_retention(600);
+    feed.ingest(&snapshot(
+        0,
+        vec![state("4ca1b2", Some("RYR12KP"), -1, 50.0, 8.5)],
+    ));
+    let app = app(&feed);
+    let first = get(&app, "/api/v1/live?bbox=8,49,9,51").await.json();
+    assert_eq!(ids(&first), ["4ca1b2"]);
+
+    // Two positions 250 km away are rejected as implausible: nothing changes.
+    for step in 1..=2 {
+        feed.ingest(&snapshot(
+            30 * step,
+            vec![state("4ca1b2", Some("RYR12KP"), 30 * step - 1, 50.0, 12.0)],
+        ));
+    }
+    let body = get(&app, "/api/v1/live?bbox=8,49,9,51&since=1")
+        .await
+        .json();
+    assert_eq!(body["epoch"], 3);
+    assert_eq!(body["full"], false);
+    assert_eq!(ids(&body), Vec::<&str>::new());
+    assert_eq!(body["rm"], json!([]));
+
+    // The third makes the store restart the track there, outside the box.
+    feed.ingest(&snapshot(
+        90,
+        vec![state("4ca1b2", Some("RYR12KP"), 89, 50.0, 12.0)],
+    ));
+    let world = get(&app, "/api/v1/live").await.json();
+    assert_eq!(
+        world["upd"]["lon"][0].as_f64(),
+        Some(12.0),
+        "the track restarted"
+    );
+    let body = get(&app, "/api/v1/live?bbox=8,49,9,51&since=3")
+        .await
+        .json();
+
+    assert_eq!(ids(&body), Vec::<&str>::new());
+    assert!(
+        stops_showing(&body, "4ca1b2"),
+        "the client keeps showing 4ca1b2 after its track restarted outside the box: {body}"
+    );
+}
+
+/// B-8: a delta for a viewer three epochs behind would have to name every
+/// updated aircraft outside the box in `rm`. The box's full snapshot is
+/// smaller: about 3.5 kB against 93 kB with 10,000 aircraft tracked.
+#[tokio::test]
+async fn a_bbox_viewer_too_far_behind_gets_a_full_snapshot_not_a_long_rm() {
+    let fleet = |step: i64| -> Vec<AircraftState> {
+        let mut states = vec![state("4ca1b2", Some("RYR12KP"), 30 * step - 1, 50.0, 8.5)];
+        for i in 0..20 {
+            #[allow(clippy::cast_precision_loss)]
+            let lon = 0.01f64.mul_add(step as f64, -100.0);
+            states.push(state(
+                &format!("a000{i:02x}"),
+                None,
+                30 * step - 1,
+                40.0 + f64::from(i),
+                lon,
+            ));
+        }
+        states
+    };
+    let feed = TestFeed::with_retention(600);
+    for step in 0..4 {
+        feed.ingest(&snapshot(30 * step, fleet(step)));
+    }
+    feed.set_status(live_status(at(90), Status::Ok, 30));
+    let app = app(&feed);
+
+    // Two epochs behind: every aircraft still holds the position it had.
+    let body = get(&app, "/api/v1/live?bbox=8,49,9,51&since=2")
+        .await
+        .json();
+    assert_eq!(body["full"], false);
+    assert_eq!(ids(&body), ["4ca1b2"]);
+    assert_eq!(body["rm"], json!([]));
+
+    // Three epochs behind, with the store keeping three positions.
+    let body = get(&app, "/api/v1/live?bbox=8,49,9,51&since=1")
+        .await
+        .json();
+    assert_live_body(&body, "live-full.json");
+    assert_eq!(body["full"], true);
+    assert_eq!(ids(&body), ["4ca1b2"]);
+    assert_eq!(body["rm"], json!([]));
+
+    // Without a box nothing leaves it: the whole-world delta stays a delta.
+    let body = get(&app, "/api/v1/live?since=1").await.json();
+    assert_eq!(body["full"], false);
+    assert_eq!(body["upd"]["id"].as_array().unwrap().len(), 21);
+}

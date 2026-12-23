@@ -117,6 +117,8 @@ impl Sample {
 pub struct TrackedAircraft {
     /// Oldest first, strictly increasing in time, never empty.
     samples: VecDeque<Sample>,
+    /// The epoch at which each of `samples` was accepted, in the same order.
+    epochs: VecDeque<u64>,
     stale: bool,
     latest: AircraftState,
     rejections_in_row: u32,
@@ -124,9 +126,10 @@ pub struct TrackedAircraft {
 }
 
 impl TrackedAircraft {
-    fn new(sample: Sample, latest: AircraftState) -> Self {
+    fn new(sample: Sample, epoch: u64, latest: AircraftState) -> Self {
         Self {
             samples: VecDeque::from([sample]),
+            epochs: VecDeque::from([epoch]),
             stale: false,
             latest,
             rejections_in_row: 0,
@@ -147,6 +150,21 @@ impl TrackedAircraft {
     pub fn newest(&self) -> &Sample {
         self.samples
             .back()
+            .expect("a tracked aircraft always has a sample")
+    }
+
+    /// The epoch at which the oldest kept sample was accepted. A caller that
+    /// last looked at an earlier epoch cannot tell from [`Self::samples`]
+    /// where the aircraft was then: the track is new, was restarted, or has
+    /// since dropped that position.
+    ///
+    /// # Panics
+    /// Never: a tracked aircraft always has at least one sample.
+    #[must_use]
+    pub fn oldest_sample_epoch(&self) -> u64 {
+        *self
+            .epochs
+            .front()
             .expect("a tracked aircraft always has a sample")
     }
 
@@ -428,7 +446,7 @@ impl AircraftStore {
         let sample = Sample::from_state(state, time, position);
 
         let Some(tracked) = self.aircraft.get_mut(&icao24) else {
-            let tracked = TrackedAircraft::new(sample, state.clone());
+            let tracked = TrackedAircraft::new(sample, self.epoch, state.clone());
             changes.upsert(icao24, tracked.update());
             self.aircraft.insert(icao24, tracked);
             counts.accepted += 1;
@@ -448,9 +466,11 @@ impl AircraftStore {
         match check_motion(&self.config, newest, &sample) {
             Ok(()) => {
                 tracked.samples.push_back(sample);
+                tracked.epochs.push_back(self.epoch);
                 let cap = self.config.samples_per_aircraft.max(1);
                 while tracked.samples.len() > cap {
                     tracked.samples.pop_front();
+                    tracked.epochs.pop_front();
                 }
                 tracked.rejections_in_row = 0;
                 tracked.last_rejected_at = None;
@@ -467,6 +487,7 @@ impl AircraftStore {
                     return;
                 }
                 tracked.samples = VecDeque::from([sample]);
+                tracked.epochs = VecDeque::from([self.epoch]);
                 tracked.rejections_in_row = 0;
                 tracked.last_rejected_at = None;
                 counts.track_resets += 1;
@@ -606,6 +627,26 @@ mod tests {
         }
         assert_eq!(times(&store, 1), vec![t(20), t(30), t(40)]);
         assert_eq!(store.totals().accepted, 5);
+    }
+
+    #[test]
+    fn the_oldest_sample_epoch_follows_the_kept_samples() {
+        let mut store = AircraftStore::default();
+        let oldest = |store: &AircraftStore| store.get(icao(1)).unwrap().oldest_sample_epoch();
+        store.ingest(&snapshot(0, vec![]));
+        for (k, north_m) in (0..3).zip([0.0, 2_000.0, 4_000.0]) {
+            store.ingest(&snapshot(k * 10 + 7, vec![row(1, k * 10, north_m)]));
+            assert_eq!(oldest(&store), 2, "the first sample is still kept");
+        }
+        // A fourth sample pushes out the one accepted at epoch 2.
+        store.ingest(&snapshot(37, vec![row(1, 30, 6_000.0)]));
+        assert_eq!(oldest(&store), 3);
+        // Three implausible positions restart the track at the last one.
+        for k in 4..7 {
+            store.ingest(&snapshot(k * 10 + 7, vec![row(1, k * 10, 900_000.0)]));
+        }
+        assert_eq!(times(&store, 1), vec![t(60)]);
+        assert_eq!(oldest(&store), store.epoch());
     }
 
     #[test]
