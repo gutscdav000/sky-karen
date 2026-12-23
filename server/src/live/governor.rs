@@ -97,6 +97,11 @@ use crate::opensky::{Area, StatesQuery};
 /// The shortest poll interval: OpenSky states have a 5-second resolution.
 pub const MIN_INTERVAL: SignedDuration = SignedDuration::from_secs(5);
 
+/// A viewer counts for at least the overview interval plus this fraction of
+/// it (a quarter), so a client that polls every `next_poll_s` stays a viewer
+/// between its requests, also when a request is a little late.
+const IDLE_MARGIN_DIVISOR: i32 = 4;
+
 /// The window the governor assumes for the daily budget.
 const BUDGET_WINDOW: SignedDuration = SignedDuration::from_hours(24);
 
@@ -113,7 +118,9 @@ pub struct GovernorConfig {
     /// Credits that scheduled polls never use. Default 400.
     pub reserve: u32,
     /// A viewer not seen for this long no longer counts. When no viewer
-    /// counts, both lanes stop. Default 90 s.
+    /// counts, both lanes stop. Default 90 s. The governor uses a longer
+    /// time while the overview interval is long: see
+    /// [`Governor::idle_timeout`].
     pub idle_timeout: SignedDuration,
     /// Credits per rolling 24 hours. Default 4,000.
     pub daily_budget: u32,
@@ -273,7 +280,8 @@ impl fmt::Display for Tier {
 /// The health of the live data, for clients.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Status {
-    /// Polling runs as planned.
+    /// Polling runs as planned. The plan can be slower than the full rate:
+    /// [`Tier::Reduced`] and [`Tier::Low`] save credits and are not failures.
     Ok,
     /// A lane is paused after a 429.
     Degraded,
@@ -555,20 +563,21 @@ impl<J: Jitter> Governor<J> {
 
     /// Decides what each lane does at `now`, given the current viewers.
     ///
-    /// Viewers not seen within the idle timeout do not count. Without a
-    /// counting viewer, both lanes are [`LaneAction::Off`].
+    /// Viewers not seen within the [idle timeout](Self::idle_timeout) do not
+    /// count. Without a counting viewer, both lanes are [`LaneAction::Off`].
     pub fn decide(&mut self, now: Timestamp, viewers: &[Viewer]) -> Decision {
         self.prune(now);
+        let balance = self.balance(now);
+        let tier = self.tier_for(balance);
+        let overview_interval = self.overview_interval_for(tier);
+        let idle_timeout = self.idle_timeout_for(overview_interval);
         let active: Vec<&Viewer> = viewers
             .iter()
-            .filter(|viewer| now.duration_since(viewer.last_seen) < self.config.idle_timeout)
+            .filter(|viewer| now.duration_since(viewer.last_seen) < idle_timeout)
             .collect();
         self.update_session(now, !active.is_empty());
 
-        let balance = self.balance(now);
-        let tier = self.tier_for(balance);
         let status = self.status_for(now, tier);
-        let overview_interval = self.overview_interval_for(tier);
         let mut decision = Decision {
             overview: LaneAction::Off,
             focus: LaneAction::Off,
@@ -694,6 +703,16 @@ impl<J: Jitter> Governor<J> {
         self.overview_interval_for(self.tier(now))
     }
 
+    /// How long a viewer counts after it was last seen, at `now`: the
+    /// configured idle timeout, or 1.25 overview intervals if that is longer
+    /// (150 s at the default low-tier interval of 120 s). Clients poll once
+    /// per overview interval (`next_poll_s`), so a shorter time would count
+    /// a polling viewer as gone between its polls.
+    #[must_use]
+    pub fn idle_timeout(&self, now: Timestamp) -> SignedDuration {
+        self.idle_timeout_for(self.overview_interval(now))
+    }
+
     /// Whether the overview lane can send a poll at `now` once one is due: it
     /// is not paused after a 429, and the tier pays for it or a cold start is
     /// pending.
@@ -727,6 +746,13 @@ impl<J: Jitter> Governor<J> {
         } else {
             Status::Ok
         }
+    }
+
+    fn idle_timeout_for(&self, overview_interval: SignedDuration) -> SignedDuration {
+        let margin = overview_interval / IDLE_MARGIN_DIVISOR;
+        self.config
+            .idle_timeout
+            .max(overview_interval.saturating_add(margin))
     }
 
     fn overview_interval_for(&self, tier: Tier) -> SignedDuration {

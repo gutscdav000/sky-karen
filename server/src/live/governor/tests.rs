@@ -264,6 +264,35 @@ fn a_viewer_polling_every_next_poll_s_in_the_low_tier_stays_active() {
     assert_eq!(poll(d.overview).kind, PollKind::Scheduled);
 }
 
+#[test]
+fn the_idle_timeout_is_never_shorter_than_one_and_a_quarter_poll_intervals() {
+    let at = t0();
+    // Full (30 s) and reduced (60 s): the configured 90 s.
+    assert_eq!(with_header(3_000).idle_timeout(at), secs(90));
+    assert_eq!(with_header(1_500).idle_timeout(at), secs(90));
+    // Low and exhausted (120 s): the interval plus a quarter of it.
+    assert_eq!(with_header(500).idle_timeout(at), secs(150));
+    assert_eq!(with_header(100).idle_timeout(at), secs(150));
+
+    // The end-to-end run: 5 s polls and a 6 s timeout.
+    let config = GovernorConfig {
+        overview_interval: secs(5),
+        idle_timeout: secs(6),
+        ..GovernorConfig::default()
+    };
+    assert_eq!(
+        governor_with(config).idle_timeout(at),
+        SignedDuration::from_millis(6_250)
+    );
+
+    // A longer configured timeout wins.
+    let config = GovernorConfig {
+        idle_timeout: secs(300),
+        ..GovernorConfig::default()
+    };
+    assert_eq!(governor_with(config).idle_timeout(at), secs(300));
+}
+
 // ---- Schedules and tiers ----------------------------------------------------
 
 #[test]

@@ -1,7 +1,7 @@
 {
   "server_time": 1797432608.4,
   "status": "ok",
-  "governor": { "tier": "normal" },
+  "governor": { "tier": "full" },
   "budgets": [
     { "provider": "opensky", "bucket": "states", "remaining": 3212, "ledger_spent": 788, "ledger_limit": 4000, "ledger_remaining": 3212 },
     { "provider": "opensky", "bucket": "tracks", "remaining": null, "ledger_spent": 0, "ledger_limit": 4000, "ledger_remaining": 4000 },

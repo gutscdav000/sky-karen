@@ -22,7 +22,7 @@
 //! | `LIVE_OVERVIEW_INTERVAL_SECS` | no | Seconds between global polls at the full rate, at least 5 (default 30) |
 //! | `LIVE_FOCUS_INTERVAL_SECS` | no | Seconds between focus-box polls at the full rate, at least 5 (default 10) |
 //! | `LIVE_CREDIT_RESERVE` | no | OpenSky states credits that scheduled polls never use, below the daily budget (default 400) |
-//! | `LIVE_IDLE_TIMEOUT_SECS` | no | Seconds after which an unseen viewer stops counting, a positive integer (default 90) |
+//! | `LIVE_IDLE_TIMEOUT_SECS` | no | Seconds after which an unseen viewer stops counting, a positive integer (default 90); never less than 1.25 times the current overview interval |
 //! | `LIVE_MAX_POSITION_AGE_SECS` | no | Oldest position the store accepts, in seconds, a positive integer (default 60) |
 //! | `HTTP_BIND_ADDR` | no | Address the HTTP server listens on (default `127.0.0.1:8080`) |
 //! | `ENRICHMENT_DATA_DIR` | no | Folder of static enrichment data from `just enrichment-data` (default `data`, relative to the working directory, so `server/data` under `just serve`) |

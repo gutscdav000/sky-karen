@@ -170,6 +170,7 @@ describe("LiveSource", () => {
     s.onPoll({ kind: "not-modified" });
     expect(s.feed()).toEqual({
       status: "stale",
+      tier: "reduced",
       attribution: ["OpenSky Network"],
       ready: false,
     });

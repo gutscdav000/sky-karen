@@ -767,10 +767,11 @@ fn write_head(out: &mut String, epoch: u64, full: bool, now: Timestamp, status: 
     let _ = write!(
         out,
         "{{\"v\":1,\"epoch\":{epoch},\"full\":{full},\"server_time\":{},\"next_poll_s\":{},\
-         \"status\":\"{}\",\"attribution\":[\"{}\"],",
+         \"status\":\"{}\",\"tier\":\"{}\",\"attribution\":[\"{}\"],",
         unix_seconds(now),
         status.next_poll_s.max(1),
         status_name(status.status),
+        status.tier,
         source::OPENSKY,
     );
 }
@@ -794,6 +795,7 @@ fn etag(epoch: u64, query: &LiveQuery, status: &LiveStatus) -> String {
         .hash(&mut hasher);
     query.sel.hash(&mut hasher);
     status_name(status.status).hash(&mut hasher);
+    status.tier.hash(&mut hasher);
     status.next_poll_s.hash(&mut hasher);
     format!("\"{epoch}-{:016x}\"", hasher.finish())
 }

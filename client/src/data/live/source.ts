@@ -452,6 +452,7 @@ export class LiveSource implements FlightSource {
       if (this.state.status === "error")
         this.publish({
           status: this.serverStatus,
+          tier: this.state.tier,
           attribution: this.state.attribution,
           ready: this.state.ready,
         });
@@ -484,6 +485,7 @@ export class LiveSource implements FlightSource {
     this.serverStatus = body.status;
     this.state = {
       status: body.status,
+      tier: body.tier,
       attribution: body.attribution.length
         ? body.attribution
         : this.state.attribution,

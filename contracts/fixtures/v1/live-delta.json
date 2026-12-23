@@ -5,6 +5,7 @@
   "server_time": 1797432638.2,
   "next_poll_s": 30,
   "status": "ok",
+  "tier": "full",
   "attribution": ["OpenSky Network"],
   "upd": {
     "id": ["3c6444", "3c66b1"],

@@ -32,6 +32,12 @@ export interface FeedState {
    * server reports; `error` while requests fail (old aircraft fade out).
    */
   status: "connecting" | "ok" | "degraded" | "stale" | "error";
+  /**
+   * The server's credit governor tier from the last response. `reduced` and
+   * `low` mean slower polling to save credits, which is not a failure.
+   * Undefined until the first response.
+   */
+  tier?: "full" | "reduced" | "low" | "exhausted" | "not_started";
   /** Data sources that the app must credit while it shows this data. */
   attribution: readonly string[];
   /** A short text for the last failure, if status is `error`. */
