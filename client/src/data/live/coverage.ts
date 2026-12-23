@@ -14,6 +14,12 @@ export const MIN_PAD_DEG = 0.1;
  * padding never turns the server's focus lane off for that viewer.
  */
 export const FOCUS_AREA_SQ_DEG = 24;
+/**
+ * The smallest span of a request box on each axis, degrees. The `bbox`
+ * format has two decimals, and two edges more than 0.01° apart never round
+ * to the same value; the server rejects a box whose edges are equal (B-3).
+ */
+export const MIN_SPAN_DEG = 0.02;
 /** Ask for a tighter box once the padded view is this many times smaller. */
 export const SHRINK_RATIO = 2;
 
@@ -45,11 +51,34 @@ function grow(b: BBox, padLon: number, padLat: number): BBox {
 }
 
 /**
+ * The range lo..hi, widened around its centre to `MIN_SPAN_DEG` if it is
+ * narrower, and moved to stay within ±limit.
+ */
+function atLeastMinSpan(lo: number, hi: number, limit: number) {
+  const missing = MIN_SPAN_DEG - (hi - lo);
+  if (missing <= 0) return [lo, hi] as const;
+  const from = Math.max(
+    -limit,
+    Math.min(lo - missing / 2, limit - MIN_SPAN_DEG),
+  );
+  return [from, Math.min(limit, from + MIN_SPAN_DEG)] as const;
+}
+
+/**
  * The view with a margin on each side, cut at the poles and the
  * antimeridian. If the view fits the focus area, the margin shrinks so the
- * result fits it too.
+ * result fits it too. Each span is at least `MIN_SPAN_DEG`.
  */
 export function padBox(view: BBox): BBox {
+  const b = padToFocus(view);
+  const [w, e] = atLeastMinSpan(b[0], b[2], 180);
+  const [s, n] = atLeastMinSpan(b[1], b[3], 90);
+  return w === b[0] && e === b[2] && s === b[1] && n === b[3]
+    ? b
+    : [w, s, e, n];
+}
+
+function padToFocus(view: BBox): BBox {
   const lonSpan = view[2] - view[0];
   const latSpan = view[3] - view[1];
   const padded = grow(
