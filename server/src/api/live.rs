@@ -38,9 +38,12 @@
 //! The store keeps only the last few positions of each aircraft, not where
 //! each client last saw it. A delta with a `bbox` therefore puts an updated
 //! aircraft that is now outside the box in `rm` when any of its kept
-//! positions is inside the box, and sends `meta` for every row in `upd`. A
-//! client that changes its `bbox` should ask for a full snapshot (no
-//! `since`).
+//! positions is inside the box. When every kept position is newer than
+//! `since` (the client polled slowly, or the track is new or was restarted),
+//! the store no longer knows where the client last saw the aircraft, and it
+//! goes in `rm` as well; `rm` can then name an aircraft the client never
+//! had. A delta with a `bbox` sends `meta` for every row in `upd`. A client
+//! that changes its `bbox` should ask for a full snapshot (no `since`).
 
 use std::collections::HashMap;
 use std::collections::hash_map::RandomState;
@@ -347,6 +350,8 @@ struct Row {
     store_stale: bool,
     /// Every kept position, oldest first; the last is the current one.
     positions: Vec<Position>,
+    /// The epoch at which the oldest of `positions` was accepted.
+    oldest_epoch: u64,
     /// The `meta` object as JSON, `None` when every field is unknown.
     meta: Option<Arc<str>>,
     /// The epoch at which `meta` last changed.
@@ -435,6 +440,7 @@ fn render_row(icao24: Icao24, tracked: &TrackedAircraft, meta: &MetaEntry) -> Ro
         t: sample.time.as_second(),
         store_stale: tracked.is_stale(),
         positions: tracked.samples().map(|s| s.position).collect(),
+        oldest_epoch: tracked.oldest_sample_epoch(),
         meta: meta.json.clone(),
         meta_changed: meta.changed,
     }
@@ -695,7 +701,9 @@ fn select<'a>(table: &'a EpochTable, read: &Read, query: &LiveQuery) -> Selectio
                     || selected.is_some_and(|s| s.icao24 == row.icao24)
                 {
                     selection.upd.push(row);
-                } else if row.positions.iter().any(|p| contains(bbox, *p)) {
+                } else if row.oldest_epoch > delta.since
+                    || row.positions.iter().any(|p| contains(bbox, *p))
+                {
                     selection.rm.push(row.icao24);
                 }
             }
