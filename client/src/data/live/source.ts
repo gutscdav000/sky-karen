@@ -171,7 +171,11 @@ class LivePosition implements Position {
   #lat = NaN;
   #lon = NaN;
 
-  constructor(f: MotionFrame, i: number) {
+  constructor(
+    f: MotionFrame,
+    i: number,
+    readonly altitudeKnown: boolean,
+  ) {
     this.unit = [f.pos[i * 3], f.pos[i * 3 + 1], f.pos[i * 3 + 2]];
     this.altitude = Math.round(f.alt[i] * FEET_PER_METRE);
     this.heading = f.heading[i];
@@ -459,13 +463,15 @@ export class LiveSource implements FlightSource {
   positionOf(id: string, t: number): Position {
     const f = this.frame(t);
     const i = f.indexOf(id);
-    if (i >= 0) return new LivePosition(f, i);
-    // Not drawable yet (or any more): the last reported position, hidden.
     const row = this.store.rows.get(id);
+    // The model draws a report without an altitude at the last known one, or 0.
+    if (i >= 0) return new LivePosition(f, i, row?.alt !== null);
+    // Not drawable yet (or any more): the last reported position, hidden.
     return {
       lon: row?.lon ?? 0,
       lat: row?.lat ?? 0,
       altitude: Math.round((row?.alt ?? 0) * FEET_PER_METRE),
+      altitudeKnown: row?.alt != null,
       heading: row?.trk ?? 0,
       speed: row?.gs == null ? undefined : row.gs * KNOTS_PER_MPS,
       opacity: 0,

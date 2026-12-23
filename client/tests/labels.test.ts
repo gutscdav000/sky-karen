@@ -1,8 +1,15 @@
 import { expect, test } from "vitest";
 import {
   LabelPlacer,
+  feetTag,
+  levelTag,
+  mapLabel,
   type LabelItem,
 } from "../src/rendering/aircraft/labels.ts";
+import { ApiClient } from "../src/api/client.ts";
+import type { LiveResponse } from "../src/api/types.ts";
+import { LiveSource } from "../src/data/live/source.ts";
+import fullJson from "../../contracts/fixtures/v1/live-full.json";
 
 const WIDTH = 402;
 const plane = (id: string, x: number, y: number): LabelItem => ({
@@ -77,4 +84,62 @@ test("a shown tag stays where a new one would not appear", () => {
   expect(ids(items(200), placer)).toEqual(["a", "b"]);
   expect(ids(items(near), placer)).toEqual(["a", "b"]);
   expect(ids(items(110), placer)).toHaveLength(1);
+});
+
+// B-7: the label text.
+const at = (altitude: number) => ({ altitude });
+const unknown = { altitude: 0, altitudeKnown: false };
+
+test("the globe label is a flight level of three digits", () => {
+  expect(levelTag(at(35000))).toBe("FL350");
+  expect(levelTag(at(3500))).toBe("FL035");
+  expect(levelTag(at(400))).toBe("FL004");
+});
+
+test("the map label gives the callsign and the altitude in feet", () => {
+  expect(feetTag(at(3500))).toBe("3500 ft");
+  expect(mapLabel("DLH4AB", at(35000))).toBe("DLH4AB · 35000 ft");
+});
+
+test("an unknown altitude leaves the altitude part out of every label", () => {
+  expect(levelTag(unknown)).toBe("");
+  expect(feetTag(unknown)).toBe("");
+  expect(mapLabel("DLH4AB", unknown)).toBe("DLH4AB");
+});
+
+test("a reported altitude of zero is not an unknown one", () => {
+  expect(levelTag(at(0))).toBe("FL000");
+  expect(feetTag(at(0))).toBe("0 ft");
+  expect(mapLabel("DLH4AB", at(0))).toBe("DLH4AB · 0 ft");
+  expect(mapLabel("DLH4AB", { altitude: 0, altitudeKnown: true })).toBe(
+    "DLH4AB · 0 ft",
+  );
+});
+
+test("a live aircraft whose report has no altitude is labelled without one", () => {
+  const body = fullJson as LiveResponse;
+  const source = new LiveSource({
+    label: "test",
+    client: new ApiClient("/api/v1", () => Promise.reject(new Error("unused"))),
+    motion: {},
+    fixedPollS: false,
+  });
+  source.onPoll({
+    kind: "data",
+    body,
+    sentS: body.server_time,
+    receivedS: body.server_time,
+  });
+  // The fixture reports DLH4AB at 10,668 m and A1B2C3 with no altitude.
+  const [dlh, , silent] = source.flights();
+  silent.position(1797432599); // the first drawn frame starts the fade-in
+  for (const t of [1797432600, 1797432640]) {
+    const drawn = silent.position(t);
+    expect(drawn.opacity).toBe(1);
+    expect(mapLabel(silent.callsign, drawn)).toBe("A1B2C3");
+    expect(levelTag(drawn)).toBe("");
+    expect(levelTag(dlh.position(t))).toBe("FL350");
+  }
+  // Not drawn (no such time in the feed): still no made-up altitude.
+  expect(mapLabel(silent.callsign, silent.position(0))).toBe("A1B2C3");
 });
