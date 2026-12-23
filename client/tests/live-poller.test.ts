@@ -163,9 +163,14 @@ describe("LivePoller", () => {
     );
     poller.start();
     await new Promise((r) => setTimeout(r, 0));
-    expect(timers).toEqual([full.next_poll_s * 1000]);
-    poller.stop();
+    // The request's timeout, cleared when the answer came, then the next poll.
+    expect(timers).toEqual([
+      DEFAULT_POLLER_TIMING.requestTimeoutS * 1000,
+      full.next_poll_s * 1000,
+    ]);
     expect(cleared).toBe(1);
+    poller.stop();
+    expect(cleared).toBe(2);
   });
 
   test("formatBBox matches the contract pattern", () => {

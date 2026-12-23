@@ -9,7 +9,11 @@
 //
 // When the view moves to another area, `refresh()` polls soon, once the
 // camera has settled, instead of at the next scheduled poll (B-2).
-import type { LiveApi, LiveResult } from "../../api/client.ts";
+//
+// Nothing ends the loop but `stop()` (B-6): a request without an answer is
+// aborted after `requestTimeoutS`, and an `onEvent` that throws counts as a
+// failed poll. Both wait out the backoff, then poll again.
+import type { LiveApi, LiveRequest, LiveResult } from "../../api/client.ts";
 import type { LiveResponse } from "../../api/types.ts";
 import type { BBox, Focus } from "../../domain/source.ts";
 
@@ -30,6 +34,8 @@ export interface PollerTiming {
    * `refresh()` starts the wait again. Default 0.4.
    */
   refreshDebounceS: number;
+  /** Give up on a request without an answer after this long, seconds. Default 15. */
+  requestTimeoutS: number;
 }
 
 export const DEFAULT_POLLER_TIMING: Readonly<PollerTiming> = Object.freeze({
@@ -38,6 +44,7 @@ export const DEFAULT_POLLER_TIMING: Readonly<PollerTiming> = Object.freeze({
   initialPollS: 30,
   catchUpS: 2,
   refreshDebounceS: 0.4,
+  requestTimeoutS: 15,
 });
 
 /** Seconds to wait after `failures` failed requests in a row (1 or more). */
@@ -50,12 +57,15 @@ export function formatBBox(b: BBox): string {
   return b.map((v) => v.toFixed(2)).join(",");
 }
 
+/** Why a poll failed. Status 0 with code `unknown`: `onEvent` threw. */
+export type PollFailure = Extract<LiveResult, { kind: "error" | "network" }>;
+
 export type PollEvent =
   | { kind: "data"; body: LiveResponse; sentS: number; receivedS: number }
   | { kind: "not-modified" }
   | {
       kind: "failure";
-      result: Extract<LiveResult, { kind: "error" | "network" }>;
+      result: PollFailure;
       /** Seconds until the next attempt. */
       retryInS: number;
     };
@@ -159,6 +169,8 @@ export class LivePoller {
     let waitS: number;
     try {
       waitS = await this.pollOnce();
+    } catch (e) {
+      waitS = this.recover(e);
     } finally {
       this.inFlight = false;
     }
@@ -168,6 +180,62 @@ export class LivePoller {
     if (this.refreshPending) {
       this.refreshPending = false;
       this.refresh();
+    }
+  }
+
+  /**
+   * `pollOnce()` threw, so `onEvent` did: its response was not applied, or
+   * only in part. Counts as a failed poll; the next one asks for a full
+   * snapshot. Returns the seconds until then.
+   */
+  private recover(thrown: unknown): number {
+    this.lastKey = undefined;
+    const message = String((thrown as Error)?.message ?? thrown);
+    try {
+      return this.failed({
+        kind: "error",
+        status: 0,
+        code: "unknown",
+        message,
+      });
+    } catch {
+      // The failure could not be reported either; `failed` has counted it.
+      return backoffS(this.failures, this.timing);
+    }
+  }
+
+  /** Counts a failed poll, reports it and returns the seconds until the next one. */
+  private failed(result: PollFailure): number {
+    this.failures++;
+    this.behind = 0;
+    const retryInS = Math.max(
+      backoffS(this.failures, this.timing),
+      result.kind === "error" ? (result.retryAfterS ?? 0) : 0,
+    );
+    this.notBeforeS = this.now() + retryInS;
+    this.onEvent({ kind: "failure", result, retryInS });
+    return retryInS;
+  }
+
+  /** `client.live`, given up and aborted after `requestTimeoutS`. */
+  private async request(request: LiveRequest): Promise<LiveResult> {
+    const abort = new AbortController();
+    const timeoutS = this.timing.requestTimeoutS;
+    let handle: unknown;
+    const timeout = new Promise<LiveResult>((resolve) => {
+      handle = this.timer.set(() => {
+        abort.abort();
+        resolve({ kind: "network", message: `no answer after ${timeoutS} s` });
+      }, timeoutS * 1000);
+    });
+    try {
+      // The race also ends a request whose fetch ignores the signal.
+      return await Promise.race([
+        this.client.live({ ...request, signal: abort.signal }),
+        timeout,
+      ]);
+    } finally {
+      this.timer.clear(handle);
     }
   }
 
@@ -184,7 +252,7 @@ export class LivePoller {
       this.lastKey = key;
     }
     const sentS = this.now();
-    const result = await this.client.live({
+    const result = await this.request({
       ...(bbox === undefined ? {} : { bbox }),
       ...(this.since === undefined ? {} : { since: this.since }),
       ...(focus.sel ? { sel: focus.sel } : {}),
@@ -193,7 +261,6 @@ export class LivePoller {
     switch (result.kind) {
       case "data": {
         const body = result.body;
-        this.failures = 0;
         this.since = body.epoch;
         this.etag = result.etag ?? undefined;
         this.intervalS = body.next_poll_s;
@@ -213,29 +280,22 @@ export class LivePoller {
           sentS,
           receivedS: this.now(),
         });
+        // Only now: a response that could not be applied is a failure too.
+        this.failures = 0;
         return this.nextWaitS(behind, result.retryAfterS);
       }
       case "not-modified":
-        this.failures = 0;
         this.onEvent({ kind: "not-modified" });
+        this.failures = 0;
         // Same epoch and status: still as far behind as before, or not.
         return this.nextWaitS(this.behind > 0, result.retryAfterS);
-      default: {
-        this.failures++;
+      default:
         if (result.kind === "error" && result.status === 400) {
           // The server rejected the request; do not repeat a since or ETag.
           this.since = undefined;
           this.etag = undefined;
         }
-        this.behind = 0;
-        const retryInS = Math.max(
-          backoffS(this.failures, this.timing),
-          result.kind === "error" ? (result.retryAfterS ?? 0) : 0,
-        );
-        this.notBeforeS = this.now() + retryInS;
-        this.onEvent({ kind: "failure", result, retryInS });
-        return retryInS;
-      }
+        return this.failed(result);
     }
   }
 
