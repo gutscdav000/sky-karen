@@ -54,10 +54,12 @@ function clocked(
   const pending = new Map<number, { at: number; fn: () => void }>();
   let next = 0;
   const urls: string[] = [];
+  const etags: (string | null)[] = [];
   const view: { focus: Focus } = { focus: { bbox: null, sel: null } };
   const poller = new LivePoller(
     new ApiClient("/api/v1", async (url, init) => {
       urls.push(url);
+      etags.push(new Headers(init?.headers).get("If-None-Match"));
       const r = responses.shift();
       if (!r) throw new Error("no more responses");
       return r(init?.signal ?? undefined);
@@ -89,7 +91,7 @@ function clocked(
     }
     nowS = end;
   }
-  return { poller, urls, view, advance, settle };
+  return { poller, urls, etags, view, advance, settle };
 }
 
 describe("LivePoller", () => {
@@ -244,6 +246,79 @@ describe("LivePoller", () => {
       expect(await s.poller.pollOnce()).toBe(2);
       s.view.focus = { bbox: [5.8, 47.2, 15.1, 55.1], sel: null };
       expect(await s.poller.pollOnce()).toBe(full.next_poll_s);
+    });
+  });
+
+  describe("snapshot after a pause (B-4)", () => {
+    test("asks for a full snapshot at once: no since, no If-None-Match", async () => {
+      const s = clocked([
+        () => json(full, 200, { ETag: '"a"' }),
+        () => json(full, 200, { ETag: '"b"' }),
+        () => json(delta),
+      ]);
+      s.poller.start();
+      await s.settle();
+      await s.advance(5);
+      s.poller.snapshot();
+      await s.advance(0);
+      expect(s.urls).toEqual(["/api/v1/live", "/api/v1/live"]);
+      expect(s.etags).toEqual([null, null]);
+      // Then deltas again, a whole interval later.
+      await s.advance(full.next_poll_s - 0.1);
+      expect(s.urls).toHaveLength(2);
+      await s.advance(0.1);
+      expect(s.urls[2]).toBe(`/api/v1/live?since=${full.epoch}`);
+      expect(s.etags[2]).toBe('"b"');
+    });
+
+    test("a snapshot request that fails is repeated as one", async () => {
+      const s = clocked([
+        () => json(full),
+        () => Promise.reject(new TypeError("offline")),
+        () => json(full),
+      ]);
+      s.poller.start();
+      await s.settle();
+      s.poller.snapshot();
+      await s.advance(0);
+      expect(s.urls).toHaveLength(2);
+      await s.advance(DEFAULT_POLLER_TIMING.backoffBaseS);
+      expect(s.urls).toEqual(["/api/v1/live", "/api/v1/live", "/api/v1/live"]);
+    });
+
+    test("during a request, the snapshot request follows it", async () => {
+      let answer: (r: Response) => void = () => {};
+      const s = clocked([
+        () => json(full),
+        () => new Promise<Response>((r) => (answer = r)),
+        () => json(full),
+      ]);
+      s.poller.start();
+      await s.settle();
+      await s.advance(full.next_poll_s); // the delta request is under way
+      expect(s.urls[1]).toBe(`/api/v1/live?since=${full.epoch}`);
+      s.poller.snapshot();
+      answer(json(delta));
+      await s.settle();
+      await s.settle();
+      await s.advance(DEFAULT_POLLER_TIMING.refreshDebounceS);
+      expect(s.urls[2]).toBe("/api/v1/live");
+    });
+
+    test("does not undercut a backoff, and does nothing when stopped", async () => {
+      const s = clocked([() => json(budget, 503), () => json(full)]);
+      s.poller.start();
+      await s.settle();
+      const retryS = budget.error.retry_after_s;
+      s.poller.snapshot();
+      await s.advance(retryS - 0.1);
+      expect(s.urls).toHaveLength(1);
+      await s.advance(0.1);
+      expect(s.urls).toHaveLength(2);
+      s.poller.stop();
+      s.poller.snapshot();
+      await s.advance(120);
+      expect(s.urls).toHaveLength(2);
     });
   });
 
