@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
   FOCUS_AREA_SQ_DEG,
+  MIN_SPAN_DEG,
   areaSqDeg,
   contains,
   nextRequestBox,
@@ -33,6 +34,25 @@ describe("padBox", () => {
     const b = padBox(view);
     expect(areaSqDeg(b)).toBeCloseTo(FOCUS_AREA_SQ_DEG, 9);
     expect(contains(b, view)).toBe(true);
+  });
+});
+
+describe("padBox minimum span", () => {
+  test("a thin strip across every longitude keeps 0.02° of latitude", () => {
+    // What the camera's view box is within 1° of a pole at deep zoom.
+    const b = padBox([-180, 89.4995, 180, 89.5005]);
+    expect(b[3] - b[1]).toBeCloseTo(MIN_SPAN_DEG, 9);
+    expect((b[1] + b[3]) / 2).toBeCloseTo(89.5, 9);
+    expect(areaSqDeg(b)).toBeLessThanOrEqual(FOCUS_AREA_SQ_DEG);
+  });
+
+  test("at a limit the box moves inwards instead of crossing it", () => {
+    const b = padBox([-180, 89.9999, 180, 90]);
+    expect(b[3]).toBe(90);
+    expect(b[1]).toBeCloseTo(90 - MIN_SPAN_DEG, 9);
+    const c = padBox([-180, -90, 180, -89.9999]);
+    expect(c[1]).toBe(-90);
+    expect(c[3]).toBeCloseTo(-90 + MIN_SPAN_DEG, 9);
   });
 });
 
