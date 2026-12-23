@@ -8,6 +8,7 @@ import {
 import { Thinning } from "../aircraft/thinning.ts";
 import { COMPACT_QUERY } from "../../compact.ts";
 import { aboveGround, heightLimit, installDepth } from "./depth.ts";
+import { pick, type Hit } from "./pick.ts";
 import {
   MercatorCoordinate,
   Map as VectorMap,
@@ -152,9 +153,9 @@ export function createLocal(
     }
     theme = style;
   }
-  const hits: { x: number; y: number; radius: number; flight: Flight }[] = [];
+  const hits: Hit<Flight>[] = [];
   function hit(x: number, y: number) {
-    return hits.find((h) => Math.hypot(x - h.x, y - h.y) < h.radius)?.flight;
+    return pick(hits, x, y);
   }
   function project([lon, lat]: Point) {
     const center = map.getCenter().lng;
@@ -389,7 +390,7 @@ export function createLocal(
       // The selected jet always shows.
       if (flight !== selected && !thin.keep(i, flight)) continue;
       jets.add(x, y, heading, opacity, flight === selected);
-      hits.push({ x, y, radius: Math.max(20, size / 2), flight });
+      hits.push({ x, y, radius: Math.max(20, size / 2), value: flight });
       if (flight === selected && Math.hypot(x - ground.x, y - ground.y) > 4) {
         ctx.save();
         ctx.strokeStyle = accent;
