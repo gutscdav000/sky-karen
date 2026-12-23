@@ -399,16 +399,19 @@ fn overview_and_focus_never_overdraw_the_reserve_together() {
 // ---- Balance ----------------------------------------------------------------
 
 #[test]
-fn balance_is_the_smaller_of_header_and_ledger() {
+fn balance_follows_the_header_and_the_spends_after_it() {
     let mut gov = governor();
     let p = Poll {
         lane: Lane::Overview,
         query: StatesQuery::latest(Area::Global),
         kind: PollKind::Scheduled,
     };
-    // Header higher than the ledger: the ledger wins.
+    // No header yet: the own ledger.
+    gov.record_poll(t0() - secs(30), &p, ok(None));
+    assert_eq!(gov.balance(t0() - secs(30)), 3_996);
+    // Header higher than the ledger: the header wins.
     gov.record_poll(t0(), &p, ok(Some(4_000)));
-    assert_eq!(gov.balance(t0()), 3_996);
+    assert_eq!(gov.balance(t0()), 4_000);
     // Header lower than the ledger: the header wins.
     gov.record_poll(t0() + secs(30), &p, ok(Some(1_000)));
     assert_eq!(gov.balance(t0() + secs(30)), 1_000);
@@ -534,6 +537,15 @@ fn a_repeated_header_value_is_not_a_new_reading() {
         gov.record_poll(t0() + secs(30 * n), &overview_poll(), ok(Some(3_000)));
     }
     assert_eq!(gov.balance(t0() + secs(90)), 2_988);
+}
+
+#[test]
+fn an_expired_header_does_not_block_a_new_one_of_the_same_value() {
+    let mut gov = governor();
+    gov.record_poll(t0(), &overview_poll(), ok(Some(3_000)));
+    let later = t0() + SignedDuration::from_hours(25);
+    gov.record_poll(later, &overview_poll(), ok(Some(3_000)));
+    assert_eq!(gov.balance(later), 3_000);
 }
 
 #[test]

@@ -17,6 +17,11 @@ const DEFAULT_API_BASE_URL: &str = "https://opensky-network.org/api/";
 const DEFAULT_TOKEN_URL: &str =
     "https://auth.opensky-network.org/auth/realms/opensky-network/protocol/openid-connect/token";
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
+/// The limit for opening a connection. It is shorter than the request
+/// timeout, so that a host that does not answer fails as a connect error
+/// ([`Error::not_sent`]) and not as a timeout of a request that may have
+/// been sent.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const USER_AGENT: &str = concat!("sky-karen/", env!("CARGO_PKG_VERSION"));
 
 /// A client for the OpenSky Network REST API.
@@ -192,6 +197,7 @@ impl ClientBuilder {
 
         let http = reqwest::Client::builder()
             .timeout(self.timeout)
+            .connect_timeout(CONNECT_TIMEOUT.min(self.timeout))
             .user_agent(USER_AGENT)
             .build()
             .map_err(|e| configuration(&e))?;

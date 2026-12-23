@@ -25,19 +25,34 @@
 //! # Budget
 //!
 //! OpenSky gives 4,000 states credits per day. The reset time is unknown, so
-//! the governor assumes a rolling 24-hour window. The balance is the smaller of
-//! two estimates:
+//! the governor assumes a rolling 24-hour window. The balance is one of two
+//! estimates:
 //!
 //! - the last `X-Rate-Limit-Remaining` header, less the credits the governor
-//!   spent after it (a header older than 24 hours is ignored);
-//! - the daily budget less the governor's own spends in the last 24 hours.
+//!   spent after it. This is OpenSky's own count, so the balance follows it
+//!   up and down.
+//! - the daily budget less the governor's own spends in the last 24 hours:
+//!   the own ledger. It is used when no header is known, or when the header
+//!   is older than 24 hours.
+//!
+//! A header only ages while no response brings a new one. In that time the
+//! header estimate can only be too low, never too high: every charged poll
+//! comes off it, and it does not count credits that OpenSky gives back. A
+//! value equal to the last one is not a new reading, because the source
+//! reports the last value it saw even if a response had no header.
+//!
+//! A poll is charged when OpenSky answered with data or may have worked on
+//! the request: an error status other than 429, a timeout after the request
+//! went out, a body that does not parse. A poll that never reached OpenSky
+//! ([`Outcome::NotSent`]: no connection, rejected credentials) and a 429 cost
+//! nothing.
 //!
 //! The governor never starts a scheduled poll that would take the balance below
 //! the reserve (400 credits). Only two kinds of poll can use the reserve: the
 //! cold-start global poll when the first viewer arrives (at most once per hour)
 //! and the hourly 1-credit probe when the budget is exhausted. Each poll needs
-//! the balance to cover its cost, so no rolling 24-hour window has spends above
-//! the daily budget.
+//! the balance to cover its cost. Without a header, no rolling 24-hour window
+//! has spends above the daily budget; with one, OpenSky's count decides.
 //!
 //! At the default rates the cost is:
 //!
@@ -427,10 +442,12 @@ pub enum Outcome {
         /// The `X-Rate-Limit-Retry-After-Seconds` value, if any.
         retry_after: Option<SignedDuration>,
     },
-    /// Any other failure. The governor counts the cost as spent, because it
-    /// cannot know whether OpenSky charged for the request.
+    /// A failure after the request may have reached OpenSky. The governor
+    /// counts the cost as spent, because it cannot know whether OpenSky
+    /// charged for the request.
     Failed,
-    /// The request never reached OpenSky.
+    /// The request never reached OpenSky, so it cost nothing. See
+    /// [`Error::not_sent`](crate::opensky::Error::not_sent).
     NotSent,
 }
 
@@ -584,7 +601,12 @@ impl<J: Jitter> Governor<J> {
             Outcome::Ok { remaining } => {
                 lane.paused_until = None;
                 self.spend(at, poll.cost());
-                if let Some(remaining) = remaining {
+                // Within the window only: an expired header must not block
+                // a new one of the same value.
+                let repeated = self.header.is_some_and(|header| {
+                    header.at > at - BUDGET_WINDOW && Some(header.remaining) == remaining
+                });
+                if let Some(remaining) = remaining.filter(|_| !repeated) {
                     self.header = Some(Header {
                         at,
                         remaining,
@@ -605,7 +627,8 @@ impl<J: Jitter> Governor<J> {
                     .clamp(SignedDuration::ZERO, max_jitter);
                 self.lane_mut(poll.lane).paused_until = Some(at + wait + jitter);
             }
-            Outcome::Failed | Outcome::NotSent => self.spend(at, poll.cost()),
+            Outcome::Failed => self.spend(at, poll.cost()),
+            Outcome::NotSent => {}
         }
         match poll.kind {
             PollKind::Scheduled => {}
@@ -617,8 +640,8 @@ impl<J: Jitter> Governor<J> {
         }
     }
 
-    /// The estimated balance at `now`: the smaller of the header estimate and
-    /// the own-ledger estimate.
+    /// The estimated balance at `now`: the header estimate if a header from
+    /// the last 24 hours is known, the own-ledger estimate otherwise.
     #[must_use]
     pub fn balance(&self, now: Timestamp) -> u32 {
         let window_start = now - BUDGET_WINDOW;
@@ -630,7 +653,7 @@ impl<J: Jitter> Governor<J> {
             .header
             .filter(|header| header.at > window_start)
             .map(|header| header.remaining.saturating_sub(header.spent_since));
-        header.map_or(ledger, |header| header.min(ledger))
+        header.unwrap_or(ledger)
     }
 
     /// Credits the governor's own ledger counts as spent in the 24 hours

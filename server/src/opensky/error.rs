@@ -67,12 +67,23 @@ pub enum Error {
 }
 
 impl Error {
-    /// Whether the request provably never reached OpenSky's API.
+    /// Whether the request provably never reached OpenSky's API, so that
+    /// OpenSky cannot have charged credits for it.
+    ///
+    /// True when no connection was made (refused, DNS failure, TLS handshake
+    /// failure, connect timeout), when the token endpoint rejected the
+    /// credentials, and when the URL could not be built. Every other error
+    /// is false, including a timeout after the request went out and any
+    /// answer from OpenSky: there, OpenSky may have done the work.
     #[must_use]
-    pub const fn not_sent(&self) -> bool {
-        // Placeholder: the classification comes with the S-12 fix.
-        let _ = self;
-        false
+    pub fn not_sent(&self) -> bool {
+        match self {
+            Self::Configuration(_) | Self::CredentialsRejected { .. } => true,
+            Self::Transport(source) => source
+                .downcast_ref::<reqwest::Error>()
+                .is_some_and(reqwest::Error::is_connect),
+            _ => false,
+        }
     }
 }
 
