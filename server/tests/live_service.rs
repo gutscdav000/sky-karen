@@ -135,3 +135,51 @@ async fn without_viewers_nothing_is_requested() {
     assert_eq!(service.status().last_fetch.at, None);
     task.abort();
 }
+
+// ---- The credit ledger (S-12) ----------------------------------------------
+
+/// A client whose token endpoint is the mock and whose API refuses
+/// connections: the port of a listener that was just closed.
+fn client_with_refused_api(server: &MockServer) -> Client {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    Client::builder(Credentials::new("test-client", "test-secret"))
+        .api_base_url(Url::parse(&format!("http://127.0.0.1:{port}/api")).unwrap())
+        .token_url(Url::parse(&format!("{}/token", server.uri())).unwrap())
+        .build()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_poll_that_never_reached_opensky_is_not_charged() {
+    let server = MockServer::start().await;
+    mount_token(&server).await;
+    let service = Arc::new(
+        LiveService::new(client_with_refused_api(&server), LiveConfig::default(), 1).unwrap(),
+    );
+    let task = service.spawn();
+
+    service.register_viewer("viewer-1", north_america(), None);
+    let status = wait_for(&service, |status| status.last_fetch.ok == Some(false)).await;
+
+    assert_eq!(status.budgets[0].ledger_spent, 0);
+    assert_eq!(status.budgets[0].ledger_remaining, 4_000);
+    assert_eq!(status.tier, Tier::Full);
+    task.abort();
+}
+
+#[tokio::test]
+async fn a_poll_that_opensky_answered_with_a_server_error_is_charged() {
+    let server = MockServer::start().await;
+    mount_token(&server).await;
+    mount_states(&server, ResponseTemplate::new(503), 1).await;
+    let (service, task) = start(&server);
+
+    service.register_viewer("viewer-1", north_america(), None);
+    let status = wait_for(&service, |status| status.last_fetch.ok == Some(false)).await;
+
+    assert_eq!(status.budgets[0].ledger_spent, 4, "the global poll's cost");
+    assert_eq!(status.budgets[0].ledger_remaining, 3_996);
+    task.abort();
+}

@@ -451,6 +451,7 @@ impl<S: StatesSource> LiveService<S> {
             Err(opensky::Error::RateLimited { retry_after, .. }) => Outcome::RateLimited {
                 retry_after: retry_after.and_then(|d| SignedDuration::try_from(d).ok()),
             },
+            Err(error) if error.not_sent() => Outcome::NotSent,
             Err(_) => Outcome::Failed,
         };
         log_poll(&poll, &outcome, result, remaining, elapsed_ms);
@@ -538,6 +539,7 @@ fn log_poll(
             credits_remaining,
             elapsed_ms,
             %error,
+            charged = *outcome == Outcome::Failed,
             outcome = "failed",
             "OpenSky states poll",
         ),
