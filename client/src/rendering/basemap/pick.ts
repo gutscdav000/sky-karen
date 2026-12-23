@@ -2,7 +2,17 @@
 // what the tap selects.
 export type Hit<T> = { x: number; y: number; radius: number; value: T };
 
-// What a tap at (x, y) selects.
+// What a tap at (x, y) selects: the nearest of the targets whose radius
+// contains it. On an exact tie the first in list order wins.
 export function pick<T>(hits: readonly Hit<T>[], x: number, y: number) {
-  return hits.find((h) => Math.hypot(x - h.x, y - h.y) < h.radius)?.value;
+  let best: Hit<T> | undefined;
+  let bestDistance = Infinity;
+  for (const h of hits) {
+    const distance = Math.hypot(x - h.x, y - h.y);
+    if (distance < h.radius && distance < bestDistance) {
+      best = h;
+      bestDistance = distance;
+    }
+  }
+  return best?.value;
 }

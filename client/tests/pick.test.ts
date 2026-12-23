@@ -17,7 +17,7 @@ test("pick returns the nearest of the targets that contain the tap", () => {
   // Both radii contain (10, 0); the farther one is drawn first.
   const hits = [hit("far", -5, 0), hit("near", 12, 0)];
   expect(pick(hits, 10, 0)).toBe("near");
-  expect(pick(hits.toReversed(), 10, 0)).toBe("near");
+  expect(pick([...hits].reverse(), 10, 0)).toBe("near");
 });
 
 test("pick ignores a nearer target whose radius does not contain the tap", () => {
