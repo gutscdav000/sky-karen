@@ -117,6 +117,15 @@ const PHASE_CODE: Record<MotionPhase, number> = {
 const ZERO: Vec3 = [0, 0, 0];
 const MAX_KNOTS_FACTOR = 4;
 const INITIAL_SLOTS = 64;
+/**
+ * How fast the draw delay moves to a new value, in seconds per second of
+ * server time. Growing, the draw time runs at half speed: after a poll
+ * interval that doubled, the delay arrives when the next snapshot does, so
+ * the draw time stays behind the newest sample. Shrinking is slower: nothing
+ * waits for it, and the aircraft are drawn a quarter faster than they fly.
+ */
+const DELAY_GROW = 0.5;
+const DELAY_SHRINK = 0.25;
 
 /** Bytes per slot of a MotionFrame buffer: 12 float64 fields, then 2 bytes. */
 const SLOT_BYTES = 12 * 8 + 2;
@@ -256,9 +265,17 @@ export class MotionModel {
   private readonly now = newRaw();
   private readonly then = newRaw();
   private readonly chord = vec3();
+  /** The draw delay in use: `delayS`, or on its way there from `delayFrom`. */
+  private delay: number;
+  /** The delay in use at server time `delayFromT`, when `delayS` last changed. */
+  private delayFrom: number;
+  private delayFromT = 0;
+  /** The newest server time drawn, or NaN before the first `draw`. */
+  private drawnT = NaN;
 
   constructor(config: Partial<MotionConfig> = {}) {
     this.cfg = motionConfig(config);
+    this.delay = this.delayFrom = this.delayS;
   }
 
   get config(): Readonly<MotionConfig> {
@@ -267,17 +284,39 @@ export class MotionModel {
 
   /**
    * Sets the expected seconds between snapshots (the server's `next_poll_s`).
-   * The draw delay follows it unless `delayS` is set. Throws on an invalid value.
+   * The draw delay follows it unless `delayS` is set: at once while nothing
+   * is drawn, else gradually (see `delayAt`), because a step in the delay is
+   * a step in the draw time and every aircraft would jump by the flight of
+   * the difference. Throws on an invalid value.
    */
   setNextPollS(seconds: number): void {
     if (seconds === this.cfg.nextPollS) return;
+    const drawing = this.tracks.size > 0 && !Number.isNaN(this.drawnT);
+    const from = drawing ? this.delayAt(this.drawnT) : null;
     this.cfg = motionConfig({ ...this.cfg, nextPollS: seconds });
     this.segments.clear();
+    this.delayFrom = from ?? this.delayS;
+    this.delayFromT = this.drawnT;
+    if (from === null) this.delay = this.delayS;
   }
 
-  /** Draw delay D in seconds. */
+  /**
+   * Draw delay D in seconds: `nextPollS + marginS` unless the config sets it.
+   * After `setNextPollS` the delay in use takes a while to arrive here.
+   */
   get delayS(): number {
     return drawDelayS(this.config);
+  }
+
+  /** The draw delay in use at `serverNow`: `delayS` unless it changed lately. */
+  private delayAt(serverNow: number): number {
+    const to = this.delayS;
+    const from = this.delayFrom;
+    if (from === to) return to;
+    const dt = Math.max(0, serverNow - this.delayFromT);
+    return from < to
+      ? Math.min(to, from + DELAY_GROW * dt)
+      : Math.max(to, from - DELAY_SHRINK * dt);
   }
 
   /** Number of aircraft held. */
@@ -295,7 +334,8 @@ export class MotionModel {
    */
   ingest(id: string, sample: MotionSample, serverNow: number): void {
     if (!usableSample(sample)) return;
-    const tau = serverNow - this.delayS;
+    this.delay = this.delayAt(serverNow);
+    const tau = serverNow - this.delay;
     let tr = this.tracks.get(id);
     if (!tr) {
       tr = {
@@ -367,7 +407,9 @@ export class MotionModel {
    * steady state.
    */
   draw(serverNow: number): MotionFrame {
-    const tau = serverNow - this.delayS;
+    this.delay = this.delayAt(serverNow);
+    if (!(serverNow <= this.drawnT)) this.drawnT = serverNow;
+    const tau = serverNow - this.delay;
     const f = this.out;
     const s = this.now;
     f.reserve(f.count); // A new buffer if the last one was transferred.
@@ -528,7 +570,7 @@ export class MotionModel {
     if (tau < first.t) {
       const back = first.t - tau;
       // At least D back: a sample as new as the server's poll is about D ahead of tau.
-      if (back > Math.max(c.backExtrapolateMaxS, this.delayS)) return false;
+      if (back > Math.max(c.backExtrapolateMaxS, this.delay)) return false;
       greatCircleTo(first.p, this.velocityAt(ks, 0), -back, out.pos, out.vel);
       out.alt = first.alt - first.vr * Math.min(back, c.altDrMaxS);
       out.vr = back <= c.altDrMaxS ? first.vr : 0;
