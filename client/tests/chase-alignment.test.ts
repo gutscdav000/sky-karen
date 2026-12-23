@@ -243,6 +243,7 @@ describe("chase: the scrubbed aircraft sits on its history line", () => {
       [1, 0],
       [10, 1],
       [60, 2],
+      [600, 3],
     ] as const) {
       test(`${name}, playback ${speed}×`, async () => {
         const { app, frame } = await tracking(trace);
@@ -251,9 +252,11 @@ describe("chase: the scrubbed aircraft sits on its history line", () => {
         for (let i = 0; i < presses; i++) app.dispatch({ type: "speed" });
         expect(app.speed).toBe(speed);
         app.togglePlay();
-        // 15 s of frames: at 60× that is 900 s of the 1200 s trace.
+        // 15 s of frames, or less to stay inside the 1200 s trace: at 60×
+        // that is 900 s of it, at 600× 1.5 s of frames.
+        const seconds = Math.min(15, 900 / speed);
         const frames = [];
-        for (let i = 0; i < 15 * FPS; i++) frames.push(frame());
+        for (let i = 0; i < seconds * FPS; i++) frames.push(frame());
         expect(app.scrub!.phase).toBe("leg");
         expectAligned(worst(frames));
       });
