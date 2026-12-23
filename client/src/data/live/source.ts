@@ -269,6 +269,17 @@ export class LiveSource implements FlightSource {
   private readonly bulk = new LiveFleetFrame(this);
   /** The server time of the last poll applied. */
   private lastServerTime: number | undefined;
+  /** Client wall clock, seconds. */
+  private readonly now: () => number;
+  /** The client time at which the last poll applied was received. */
+  private appliedS: number | undefined;
+  /** The server time of the last frame drawn. */
+  private drawnServerNow: number | undefined;
+  /**
+   * After `resume()`, until the full snapshot is applied or client time
+   * `untilS`: frames are drawn at server time `serverNow`, not later.
+   */
+  private hold: { serverNow: number; untilS: number } | undefined;
   /** Inside `frame`: tell listeners later; see `emit`. */
   private inFrame = false;
   private emitQueued = false;
@@ -277,6 +288,7 @@ export class LiveSource implements FlightSource {
     this.label = options.label;
     this.fixedPollS = options.fixedPollS ?? false;
     this.client = options.client;
+    this.now = options.now ?? (() => Date.now() / 1000);
     this.aircraft = new AircraftDetailsCache(options.client);
     const ports = (options.wrap ?? ((p) => p))({
       api: options.client,
@@ -388,6 +400,27 @@ export class LiveSource implements FlightSource {
     this.poller.refresh();
   }
 
+  /**
+   * The page is visible again. If no poll was applied for more than two poll
+   * intervals (the device slept, or the browser stopped the tab), every
+   * track is older than the motion model keeps one: the next frame would
+   * drop all aircraft, and the selection with them (B-4). Instead the poller
+   * asks for a full snapshot at once, and the aircraft stay where they were
+   * last drawn until it is applied, for `staleRemoveS` at most.
+   */
+  resume(): void {
+    if (this.appliedS === undefined || this.lastServerTime === undefined)
+      return;
+    const nowS = this.now();
+    const { nextPollS, staleRemoveS } = this.model.config;
+    if (nowS - this.appliedS <= 2 * nextPollS) return;
+    this.hold ??= {
+      serverNow: this.drawnServerNow ?? this.lastServerTime,
+      untilS: nowS + staleRemoveS,
+    };
+    this.poller.snapshot();
+  }
+
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
     if (this.listeners.size === 1) this.poller.start();
@@ -398,7 +431,10 @@ export class LiveSource implements FlightSource {
   }
 
   details(icao24: string): Promise<DetailsResult> {
-    return this.aircraft.get(icao24);
+    // With the callsign the feed reports now, so details fetched for an
+    // earlier flight of this aircraft are looked up again.
+    const row = this.store.rows.get(icao24);
+    return this.aircraft.get(icao24, row && (row.cs?.trim() ?? ""));
   }
 
   trace(icao24: string): Promise<TraceResult> {
@@ -442,6 +478,8 @@ export class LiveSource implements FlightSource {
     const change = this.steps.applyStore(body);
     this.steps.ingestModel(change, body.server_time);
     this.lastServerTime = body.server_time;
+    this.appliedS = e.receivedS;
+    if (body.full) this.hold = undefined;
     this.frameT = undefined;
     this.serverStatus = body.status;
     this.state = {
@@ -516,7 +554,13 @@ export class LiveSource implements FlightSource {
     // once per t. A tolerance here would freeze motion between frames.
     if (t === this.frameT && this.states) return this.states;
     this.frameT = t;
-    const serverNow = this.clock.serverNow(t + this.model.delayS);
+    let serverNow = this.clock.serverNow(t + this.model.delayS);
+    if (this.hold) {
+      // Waiting for the snapshot after a pause: time stands still.
+      if (this.now() >= this.hold.untilS) this.hold = undefined;
+      else serverNow = Math.min(serverNow, this.hold.serverNow);
+    }
+    this.drawnServerNow = serverNow;
     this.states = this.drawStates(serverNow);
     this.inFrame = true;
     try {
