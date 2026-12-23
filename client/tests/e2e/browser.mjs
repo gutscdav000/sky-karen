@@ -1,7 +1,7 @@
 import { region } from "./region.mjs";
 import { airport } from "./airport.mjs";
 import { mobile } from "./mobile.mjs";
-import { pick } from "./pick.mjs";
+import { pick, pickNothing } from "./pick.mjs";
 import { live } from "./live.mjs";
 import { mockLive, mockLiveChase } from "./mock-live.mjs";
 import { flightPanels } from "./flight-panels.mjs";
@@ -30,6 +30,7 @@ try {
   await p.locator("canvas[data-engine]").waitFor();
   assert.equal(await p.getByRole("navigation").count(), 0);
   await pick(p);
+  await pickNothing(p);
   await p.locator("input[placeholder]").fill("BA178");
   await p.locator("#results button").first().click();
   assert.equal(await p.locator("h2").textContent(), "BA178");

@@ -19,6 +19,11 @@ export interface Position extends AirPoint {
    * because its data is stale. Missing means fully visible.
    */
   opacity?: number;
+  /**
+   * Live sources only: false when the last report had no altitude. `altitude`
+   * then holds the last known one, or 0, and is not shown. Missing means known.
+   */
+  altitudeKnown?: boolean;
   /** Live sources only: the vertical trend in feet per minute. */
   verticalRate?: number;
   /**

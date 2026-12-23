@@ -1,7 +1,28 @@
-// Labels on compact screens: which aircraft on the local map show their data
-// tag, and on which side. On a phone, dense traffic would bury the map under
-// overlapping text, so a tag shows only where it covers no other tag and no
-// other aircraft. Zooming in makes room for more of them.
+// Aircraft labels: their text, and on compact screens which aircraft on the
+// local map show their data tag, and on which side. On a phone, dense traffic
+// would bury the map under overlapping text, so a tag shows only where it
+// covers no other tag and no other aircraft. Zooming in makes room for more.
+import type { Position } from "../../domain/flight.ts";
+import { flightLevel } from "../../features/flight-details/format.ts";
+
+type Altitude = Pick<Position, "altitude" | "altitudeKnown">;
+const known = (position: Altitude) => position.altitudeKnown !== false;
+
+/** The globe's label: the flight level, or empty for an unknown altitude. */
+export function levelTag(position: Altitude): string {
+  return known(position) ? flightLevel(position.altitude) : "";
+}
+
+/** The altitude part of a local map label, in feet; empty when unknown. */
+export function feetTag(position: Altitude): string {
+  return known(position) ? position.altitude + " ft" : "";
+}
+
+/** The local map's one-line label: the callsign, and the altitude if known. */
+export function mapLabel(callsign: string, position: Altitude): string {
+  const feet = feetTag(position);
+  return feet ? callsign + " · " + feet : callsign;
+}
 
 /** An aircraft on screen this frame, in CSS pixels. */
 export interface LabelItem {
