@@ -173,11 +173,12 @@ function sourceRig(): Rig {
       for (const id of ids) {
         const p = source.positionOf(id, t);
         const phase = source.telemetryOf(id, t).motion;
-        if (p.opacity === 0 && phase === undefined) continue;
+        const opacity = p.opacity ?? 1;
+        if (opacity === 0 && phase === undefined) continue;
         seen.set(id, {
           pos: fromLatLon(p.lat, p.lon),
           alt: p.altitude / FEET_PER_METRE,
-          opacity: p.opacity,
+          opacity,
           phase,
           ghost: false,
         });
