@@ -16,6 +16,8 @@ export type LiveApi = Pick<ApiClient, "live">;
 export interface LiveRequest extends LiveQuery {
   /** The ETag of the last 200 response, sent as If-None-Match. */
   etag?: string;
+  /** Aborts the request; the result is then `network`. */
+  signal?: AbortSignal;
 }
 
 /** An HTTP error, or a body that is not a valid response. */
@@ -84,7 +86,7 @@ export class ApiClient {
     try {
       response = await this.fetch(
         `${this.base}/live${query ? `?${query}` : ""}`,
-        { headers },
+        { headers, ...(request.signal ? { signal: request.signal } : {}) },
       );
     } catch (e) {
       return { kind: "network", message: String((e as Error)?.message ?? e) };

@@ -45,6 +45,53 @@ function setup(
   return { poller, urls, etags, events, view };
 }
 
+/** A fake clock and timer: `advance` runs the timers that come due. */
+function clocked(
+  responses: ((signal?: AbortSignal) => Response | Promise<Response>)[],
+  onEvent: (e: PollEvent) => void = () => {},
+) {
+  let nowS = 1000;
+  const pending = new Map<number, { at: number; fn: () => void }>();
+  let next = 0;
+  const urls: string[] = [];
+  const view: { focus: Focus } = { focus: { bbox: null, sel: null } };
+  const poller = new LivePoller(
+    new ApiClient("/api/v1", async (url, init) => {
+      urls.push(url);
+      const r = responses.shift();
+      if (!r) throw new Error("no more responses");
+      return r(init?.signal ?? undefined);
+    }),
+    () => view.focus,
+    onEvent,
+    {
+      now: () => nowS,
+      timer: {
+        set: (fn, ms) => {
+          pending.set(++next, { at: nowS + ms / 1000, fn });
+          return next;
+        },
+        clear: (h) => void pending.delete(h as number),
+      },
+    },
+  );
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+  async function advance(s: number) {
+    const end = nowS + s;
+    for (;;) {
+      const due = [...pending].filter(([, t]) => t.at <= end);
+      if (!due.length) break;
+      const [h, t] = due.reduce((a, b) => (b[1].at < a[1].at ? b : a));
+      pending.delete(h);
+      nowS = t.at;
+      t.fn();
+      await settle();
+    }
+    nowS = end;
+  }
+  return { poller, urls, view, advance, settle };
+}
+
 describe("LivePoller", () => {
   test("waits next_poll_s, then asks for a delta with since and If-None-Match", async () => {
     const s = setup([
@@ -116,9 +163,14 @@ describe("LivePoller", () => {
     );
     poller.start();
     await new Promise((r) => setTimeout(r, 0));
-    expect(timers).toEqual([full.next_poll_s * 1000]);
-    poller.stop();
+    // The request's timeout, cleared when the answer came, then the next poll.
+    expect(timers).toEqual([
+      DEFAULT_POLLER_TIMING.requestTimeoutS * 1000,
+      full.next_poll_s * 1000,
+    ]);
     expect(cleared).toBe(1);
+    poller.stop();
+    expect(cleared).toBe(2);
   });
 
   test("formatBBox matches the contract pattern", () => {
@@ -196,49 +248,6 @@ describe("LivePoller", () => {
   });
 
   describe("refresh after a view change (B-2)", () => {
-    /** A fake clock and timer: `advance` runs the timers that come due. */
-    function clocked(responses: (() => Response | Promise<Response>)[]) {
-      let nowS = 1000;
-      const pending = new Map<number, { at: number; fn: () => void }>();
-      let next = 0;
-      const urls: string[] = [];
-      const view: { focus: Focus } = { focus: { bbox: null, sel: null } };
-      const poller = new LivePoller(
-        new ApiClient("/api/v1", async (url) => {
-          urls.push(url);
-          const r = responses.shift();
-          if (!r) throw new Error("no more responses");
-          return r();
-        }),
-        () => view.focus,
-        () => {},
-        {
-          now: () => nowS,
-          timer: {
-            set: (fn, ms) => {
-              pending.set(++next, { at: nowS + ms / 1000, fn });
-              return next;
-            },
-            clear: (h) => void pending.delete(h as number),
-          },
-        },
-      );
-      const settle = () => new Promise((r) => setTimeout(r, 0));
-      async function advance(s: number) {
-        const end = nowS + s;
-        for (;;) {
-          const due = [...pending].filter(([, t]) => t.at <= end);
-          if (!due.length) break;
-          const [h, t] = due.reduce((a, b) => (b[1].at < a[1].at ? b : a));
-          pending.delete(h);
-          nowS = t.at;
-          t.fn();
-          await settle();
-        }
-        nowS = end;
-      }
-      return { poller, urls, view, advance, settle };
-    }
     const ny: Focus = { bbox: [-80, 35, -70, 45], sel: null };
 
     test("polls the new box once the view has settled, not at the next scheduled poll", async () => {
@@ -329,6 +338,121 @@ describe("LivePoller", () => {
       s.poller.refresh();
       await s.advance(60);
       expect(s.urls).toEqual([]);
+    });
+  });
+
+  describe("staying alive (B-6)", () => {
+    /** The kinds of the events so far, and a handler that records them. */
+    function recorder(fail: (e: PollEvent) => boolean = () => false) {
+      const events: PollEvent[] = [];
+      const onEvent = (e: PollEvent) => {
+        events.push(e);
+        if (fail(e)) throw new Error("apply failed");
+      };
+      return { events, onEvent, kinds: () => events.map((e) => e.kind) };
+    }
+
+    test("a response that cannot be applied is reported, and the next poll asks for a full snapshot", async () => {
+      let thrown = 0;
+      const r = recorder((e) => e.kind === "data" && thrown++ === 0);
+      const s = clocked(
+        [() => json(full, 200, { ETag: '"a"' }), () => json(full)],
+        r.onEvent,
+      );
+      s.poller.start();
+      await s.settle();
+      expect(r.events[1]).toMatchObject({
+        kind: "failure",
+        result: { kind: "error", status: 0, message: "apply failed" },
+        retryInS: 2,
+      });
+      await s.advance(1.9);
+      expect(s.urls).toHaveLength(1);
+      await s.advance(0.1);
+      // No `since`: the response that failed was not applied, or only in part.
+      expect(s.urls).toEqual(["/api/v1/live", "/api/v1/live"]);
+      expect(r.kinds()).toEqual(["data", "failure", "data"]);
+    });
+
+    test("keeps polling, with backoff, while every event throws", async () => {
+      const r = recorder(() => true);
+      const s = clocked(
+        [() => json(full), () => json(full), () => json(full)],
+        r.onEvent,
+      );
+      s.poller.start();
+      await s.settle();
+      await s.advance(2);
+      expect(s.urls).toHaveLength(2);
+      await s.advance(3.9);
+      expect(s.urls).toHaveLength(2);
+      await s.advance(0.1);
+      expect(s.urls).toHaveLength(3);
+    });
+
+    test("a request without an answer is aborted after 15 s and tried again", async () => {
+      const r = recorder();
+      let signal: AbortSignal | undefined;
+      let answer: (r: Response) => void = () => {};
+      const s = clocked(
+        [
+          (sig) => {
+            signal = sig;
+            return new Promise<Response>((done) => (answer = done));
+          },
+          () => json(full),
+        ],
+        r.onEvent,
+      );
+      s.poller.start();
+      await s.settle();
+      await s.advance(14.9);
+      expect(r.events).toEqual([]);
+      expect(signal?.aborted).toBe(false);
+      await s.advance(0.1);
+      expect(signal?.aborted).toBe(true);
+      expect(r.events).toEqual([
+        {
+          kind: "failure",
+          result: { kind: "network", message: "no answer after 15 s" },
+          retryInS: 2,
+        },
+      ]);
+      await s.advance(2);
+      expect(s.urls).toHaveLength(2);
+      // An answer that comes after all is not applied.
+      answer(json(full));
+      await s.settle();
+      expect(r.kinds()).toEqual(["failure", "data"]);
+    });
+
+    test("an answered request leaves no timeout behind", async () => {
+      const r = recorder();
+      const s = clocked([() => json(full), () => json(full)], r.onEvent);
+      s.poller.start();
+      await s.settle();
+      await s.advance(full.next_poll_s - 0.1);
+      expect(r.kinds()).toEqual(["data"]);
+    });
+
+    test("stop and start during a request: one poll per interval afterwards", async () => {
+      const answers: ((r: Response) => void)[] = [];
+      const hung = () => new Promise<Response>((done) => answers.push(done));
+      const s = clocked([hung, hung, () => json(full), () => json(full)]);
+      s.poller.start();
+      await s.settle();
+      s.poller.stop();
+      s.poller.start();
+      await s.settle();
+      expect(s.urls).toHaveLength(2); // start() polls at once
+      for (const done of answers) done(json(full));
+      await s.settle();
+      await s.advance(full.next_poll_s - 0.1);
+      expect(s.urls).toHaveLength(2);
+      await s.advance(0.1);
+      expect(s.urls).toHaveLength(3);
+      await s.advance(full.next_poll_s - 0.1);
+      expect(s.urls).toHaveLength(3);
     });
   });
 });
