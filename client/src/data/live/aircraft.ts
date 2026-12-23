@@ -1,5 +1,5 @@
-// Static aircraft details from GET /api/v1/aircraft/{icao24}, cached for the
-// session: each address is fetched at most once while answers are kept.
+// Aircraft details from GET /api/v1/aircraft/{icao24}, kept in memory for a
+// few minutes: the route changes when the aircraft flies its next leg.
 import type { ApiClient } from "../../api/client.ts";
 import type { AircraftResponse } from "../../api/types.ts";
 import type {
@@ -33,39 +33,79 @@ export function toDetails(body: AircraftResponse): AircraftDetails {
   return d;
 }
 
+/** How long an answer is served before the address is fetched again. */
+export const DETAILS_TTL_MS = 5 * 60 * 1000;
+/** The most answers kept; the oldest goes first. */
+export const DETAILS_MAX_ENTRIES = 256;
+
+interface Entry {
+  /** When the request started, `now()` milliseconds. */
+  at: number;
+  /** The callsign the request was made for, when the caller gave one. */
+  callsign: string | undefined;
+  result: Promise<DetailsResult>;
+  details?: AircraftDetails;
+}
+
 /**
- * Details lookups for one session. Found aircraft and 404s are kept; failures
- * are not, so the next request for that address tries again.
+ * Details lookups. Found aircraft and 404s are kept for `DETAILS_TTL_MS`,
+ * at most `DETAILS_MAX_ENTRIES` of them; failures are not kept, so the next
+ * request for that address tries again.
  */
 export class AircraftDetailsCache {
-  private readonly results = new Map<string, Promise<DetailsResult>>();
-  private readonly found = new Map<string, AircraftDetails>();
-  constructor(private readonly client: ApiClient) {}
+  /** In request order: the first key is the oldest. */
+  private readonly entries = new Map<string, Entry>();
+  constructor(
+    private readonly client: ApiClient,
+    /** Milliseconds; tests move it. */
+    private readonly now: () => number = Date.now,
+  ) {}
 
-  get(icao24: string): Promise<DetailsResult> {
-    let result = this.results.get(icao24);
-    if (!result) {
-      result = this.load(icao24);
-      this.results.set(icao24, result);
+  get size(): number {
+    return this.entries.size;
+  }
+
+  /**
+   * The details of `icao24`. With `callsign`, an answer fetched for another
+   * callsign is dropped: the aircraft has started another flight.
+   */
+  get(icao24: string, callsign?: string): Promise<DetailsResult> {
+    const kept = this.entries.get(icao24);
+    if (
+      kept &&
+      this.now() - kept.at < DETAILS_TTL_MS &&
+      (callsign === undefined ||
+        kept.callsign === undefined ||
+        kept.callsign === callsign)
+    )
+      return kept.result;
+    const entry: Entry = { at: this.now(), callsign, result: undefined! };
+    entry.result = this.load(icao24, entry);
+    // Delete first, so a refetched address becomes the newest key.
+    this.entries.delete(icao24);
+    this.entries.set(icao24, entry);
+    for (const oldest of this.entries.keys()) {
+      if (this.entries.size <= DETAILS_MAX_ENTRIES) break;
+      this.entries.delete(oldest);
     }
-    return result;
+    return entry.result;
   }
 
   /** Details already found, without a request. */
   loaded(icao24: string): AircraftDetails | undefined {
-    return this.found.get(icao24);
+    return this.entries.get(icao24)?.details;
   }
 
-  private async load(icao24: string): Promise<DetailsResult> {
+  private async load(icao24: string, entry: Entry): Promise<DetailsResult> {
     const r = await this.client.aircraft(icao24);
     if (r.kind === "data") {
-      const details = toDetails(r.body);
-      this.found.set(icao24, details);
-      return { kind: "found", details };
+      entry.details = toDetails(r.body);
+      return { kind: "found", details: entry.details };
     }
     if (r.kind === "error" && r.code === "not_found")
       return { kind: "unknown" };
-    this.results.delete(icao24);
+    // Unless a newer request has replaced this one.
+    if (this.entries.get(icao24) === entry) this.entries.delete(icao24);
     return {
       kind: "unavailable",
       message: r.kind === "network" ? `Network error: ${r.message}` : r.message,

@@ -398,7 +398,10 @@ export class LiveSource implements FlightSource {
   }
 
   details(icao24: string): Promise<DetailsResult> {
-    return this.aircraft.get(icao24);
+    // With the callsign the feed reports now, so details fetched for an
+    // earlier flight of this aircraft are looked up again.
+    const row = this.store.rows.get(icao24);
+    return this.aircraft.get(icao24, row && (row.cs?.trim() ?? ""));
   }
 
   trace(icao24: string): Promise<TraceResult> {
