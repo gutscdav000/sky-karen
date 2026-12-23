@@ -193,7 +193,8 @@ mod tests {
 
     #[test]
     fn only_the_page_origin_may_post() {
-        assert!(same_origin(&headers(&[(header::HOST, "localhost:5173")])));
+        // Neither `Sec-Fetch-Site` nor `Origin`: not a browser's post.
+        assert!(!same_origin(&headers(&[(header::HOST, "localhost:5173")])));
         assert!(same_origin(&headers(&[
             (header::HOST, "localhost:5173"),
             (header::ORIGIN, "http://localhost:5173"),
