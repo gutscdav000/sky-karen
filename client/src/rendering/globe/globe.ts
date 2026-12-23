@@ -199,9 +199,10 @@ export function annotate(
       ctx.fillStyle = accent;
       ctx.fill();
     }
+    const level = levelTag(position);
     const x = plane.x + 33,
       y = plane.y - 11;
-    if (x + 22 > innerWidth || y < 12) continue;
+    if (!level || x + 22 > innerWidth || y < 12) continue;
     if (labels.some((a) => Math.abs(a.x - x) < 56 && Math.abs(a.y - y) < 22))
       continue;
     labels.push({ x, y });
@@ -210,7 +211,7 @@ export function annotate(
     ctx.roundRect(x - 21, y - 10, 42, 18, 4);
     ctx.fill();
     ctx.fillStyle = accent;
-    ctx.fillText(levelTag(position), x, y + 3);
+    ctx.fillText(level, x, y + 3);
   }
 }
 
