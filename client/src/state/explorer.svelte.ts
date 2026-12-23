@@ -457,11 +457,13 @@ export class Explorer {
     this.scene?.orbit.focus(port.point);
   }
   select(f?: Flight, keepView = false) {
-    this.open = true;
-    // A pick of the scrubbed aircraft selects its live flight, if there is one.
+    // A pick of the scrubbed aircraft selects its live flight. Without one
+    // there is nothing to select: the next feed update would clear it again.
     if (f && f === this.scrubbed)
-      f = this.flights.find((live) => live.icao24 === f!.icao24) ?? f;
+      f = this.flights.find((live) => live.icao24 === f!.icao24);
+    // A pick that hit no aircraft changes nothing: a closed card stays closed.
     if (!f) return;
+    this.open = true;
     // Another aircraft (from search) leaves flight mode, so all aircraft show again.
     if (this.mode.kind === "flight" && f.icao24 !== this.mode.icao24)
       this.untrack();
