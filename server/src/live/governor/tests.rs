@@ -419,6 +419,136 @@ fn balance_is_the_smaller_of_header_and_ledger() {
     assert_eq!(gov.balance(t0() + secs(90)), 992);
 }
 
+fn overview_poll() -> Poll {
+    Poll {
+        lane: Lane::Overview,
+        query: StatesQuery::latest(Area::Global),
+        kind: PollKind::Scheduled,
+    }
+}
+
+/// A governor whose own ledger is nearly empty: 950 charged failures, 30 s
+/// apart, ending at the returned time. No response ever carried a header.
+fn with_drained_ledger() -> (Governor<FixedJitter>, Timestamp) {
+    let mut gov = governor();
+    let mut at = t0();
+    for _ in 0..950 {
+        at += secs(30);
+        gov.record_poll(at, &overview_poll(), Outcome::Failed);
+    }
+    assert_eq!(gov.balance(at), 200);
+    assert_eq!(gov.tier(at), Tier::Exhausted);
+    (gov, at)
+}
+
+#[test]
+fn two_hundred_unsent_polls_leave_the_balance_unchanged() {
+    let mut gov = governor();
+    let mut at = t0();
+    for _ in 0..200 {
+        at += secs(30);
+        gov.record_poll(at, &overview_poll(), Outcome::NotSent);
+    }
+    assert_eq!(gov.balance(at), 4_000);
+    assert_eq!(gov.ledger_spent(at), 0);
+    assert_eq!(gov.tier(at), Tier::Full);
+}
+
+#[test]
+fn unsent_polls_do_not_come_off_the_header_estimate() {
+    let mut gov = governor();
+    gov.record_poll(t0(), &overview_poll(), ok(Some(3_000)));
+    for n in 1..=200 {
+        gov.record_poll(t0() + secs(30 * n), &overview_poll(), Outcome::NotSent);
+    }
+    assert_eq!(gov.balance(t0() + secs(6_000)), 3_000);
+}
+
+#[test]
+fn an_unsent_poll_still_waits_one_interval_before_the_retry() {
+    let mut gov = governor();
+    let first = gov.decide(t0(), &[viewer(t0())]);
+    gov.record_poll(t0(), &poll(first.overview), Outcome::NotSent);
+    let next = gov.decide(t0() + secs(1), &[viewer(t0() + secs(1))]);
+    assert_eq!(next.overview, LaneAction::WaitUntil(t0() + secs(30)));
+}
+
+#[test]
+fn a_failure_after_the_request_was_sent_is_still_charged() {
+    let mut gov = governor();
+    gov.record_poll(t0(), &overview_poll(), Outcome::Failed);
+    assert_eq!(gov.balance(t0()), 3_996);
+    assert_eq!(gov.ledger_spent(t0()), 4);
+}
+
+#[test]
+fn a_header_above_the_ledger_raises_the_balance() {
+    let (mut gov, at) = with_drained_ledger();
+    let now = at + secs(30);
+    gov.record_poll(now, &overview_poll(), ok(Some(3_000)));
+    assert_eq!(gov.balance(now), 3_000);
+}
+
+#[test]
+fn the_tier_leaves_exhausted_once_a_header_shows_credits() {
+    let (mut gov, at) = with_drained_ledger();
+    let now = at + SignedDuration::from_hours(1);
+    let exhausted = gov.decide(now, &[viewer(now)]);
+    assert_eq!(exhausted.tier, Tier::Exhausted);
+    assert_eq!(exhausted.status, Status::Stale);
+    // Only reserve polls run: the cold start and the hourly probe.
+    let polls: Vec<Poll> = exhausted.polls().collect();
+    assert!(polls.iter().all(|p| p.kind != PollKind::Scheduled));
+    assert_ne!(polls, []);
+
+    // OpenSky answers them: about 3,000 credits are left.
+    for p in &polls {
+        gov.record_poll(now, p, ok(Some(3_000)));
+    }
+
+    assert_eq!(gov.tier(now), Tier::Full);
+    assert_eq!(gov.status(now), Status::Ok);
+    let later = now + secs(30);
+    let resumed = gov.decide(later, &[viewer(later)]);
+    assert_eq!(resumed.tier, Tier::Full);
+    assert_eq!(poll(resumed.overview).kind, PollKind::Scheduled);
+}
+
+#[test]
+fn spends_after_a_header_come_off_it() {
+    let (mut gov, at) = with_drained_ledger();
+    let now = at + secs(30);
+    gov.record_poll(now, &overview_poll(), ok(Some(3_000)));
+    gov.record_poll(now + secs(30), &overview_poll(), ok(None));
+    gov.record_poll(now + secs(60), &overview_poll(), Outcome::Failed);
+    assert_eq!(gov.balance(now + secs(60)), 2_992);
+}
+
+#[test]
+fn a_repeated_header_value_is_not_a_new_reading() {
+    // The source reports the last value it saw. If responses stop carrying
+    // the header, that old value must not count as fresh on every poll.
+    let mut gov = governor();
+    gov.record_poll(t0(), &overview_poll(), ok(Some(3_000)));
+    for n in 1..=3 {
+        gov.record_poll(t0() + secs(30 * n), &overview_poll(), ok(Some(3_000)));
+    }
+    assert_eq!(gov.balance(t0() + secs(90)), 2_988);
+}
+
+#[test]
+fn a_header_older_than_24_hours_no_longer_raises_the_balance() {
+    let (mut gov, at) = with_drained_ledger();
+    let now = at + secs(30);
+    gov.record_poll(now, &overview_poll(), ok(Some(3_000)));
+    // 24 hours on, 100 charged failures in the last hour and no new header.
+    let day = now + SignedDuration::from_hours(24);
+    for n in 0..100 {
+        gov.record_poll(day - secs(30 * n), &overview_poll(), Outcome::Failed);
+    }
+    assert_eq!(gov.balance(day), 3_600, "the ledger alone: 4,000 - 400");
+}
+
 #[test]
 fn credits_come_back_after_24_hours() {
     let mut gov = governor();

@@ -66,6 +66,16 @@ pub enum Error {
     Decode(#[source] Box<dyn StdError + Send + Sync>),
 }
 
+impl Error {
+    /// Whether the request provably never reached OpenSky's API.
+    #[must_use]
+    pub const fn not_sent(&self) -> bool {
+        // Placeholder: the classification comes with the S-12 fix.
+        let _ = self;
+        false
+    }
+}
+
 /// Shortens a response body for inclusion in an error message.
 pub(super) fn truncate(text: &str) -> String {
     const LIMIT: usize = 200;

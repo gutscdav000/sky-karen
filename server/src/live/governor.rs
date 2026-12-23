@@ -430,6 +430,8 @@ pub enum Outcome {
     /// Any other failure. The governor counts the cost as spent, because it
     /// cannot know whether OpenSky charged for the request.
     Failed,
+    /// The request never reached OpenSky.
+    NotSent,
 }
 
 /// A source of random jitter for 429 pauses. Tests inject a fixed one.
@@ -603,7 +605,7 @@ impl<J: Jitter> Governor<J> {
                     .clamp(SignedDuration::ZERO, max_jitter);
                 self.lane_mut(poll.lane).paused_until = Some(at + wait + jitter);
             }
-            Outcome::Failed => self.spend(at, poll.cost()),
+            Outcome::Failed | Outcome::NotSent => self.spend(at, poll.cost()),
         }
         match poll.kind {
             PollKind::Scheduled => {}
