@@ -261,6 +261,7 @@ export function mockLiveFetch(
       server_time: Math.round(nowS * 10) / 10,
       next_poll_s: pollS,
       status: statusAt(step),
+      tier: full.tier as LiveResponse["tier"],
       attribution: full.attribution,
       upd: columns(rows),
       meta,

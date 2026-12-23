@@ -31,6 +31,9 @@ export interface paths {
          *     - `since` is more than 12 epochs older than the current epoch.
          *     - `since` is greater than the current epoch (for example after a
          *       server restart).
+         *     - `bbox` is sent and `since` is 3 or more epochs older than the
+         *       current epoch. The server then no longer knows every aircraft
+         *       that left the box after `since`.
          *
          *     **Conditional requests.** Each 200 response has an `ETag` header. If
          *     the client sends that value in `If-None-Match` and the response would
@@ -171,15 +174,38 @@ export interface components {
         IcaoAirport: string;
         /**
          * @description Quality of the data in this response:
-         *     - `ok`: the last upstream fetch succeeded on schedule.
-         *     - `degraded`: the server serves data but reduced its service, for
-         *       example a longer interval or a smaller area to save credits, or
-         *       the last fetch failed and the previous snapshot is still recent.
+         *     - `ok`: the last upstream fetch succeeded on schedule. The schedule
+         *       can be slower than the full rate: the governor lengthens the poll
+         *       intervals to save credits (see `GovernorTier`). That is not a
+         *       failure, so the status stays `ok`.
+         *     - `degraded`: an upstream failure, while the data is still recent:
+         *       the last fetch failed, or the upstream provider answered 429 and
+         *       the server pauses its requests. Never used for slower polling
+         *       that saves credits.
          *     - `stale`: the newest upstream data is older than 2 overview
-         *       intervals. Positions are shown, but they can be far behind.
+         *       intervals, or the credit budget is spent (tier `exhausted`).
+         *       Positions are shown, but they can be far behind.
          * @enum {string}
          */
         LiveStatus: "ok" | "degraded" | "stale";
+        /**
+         * @description How fast the credit governor lets the server poll the upstream
+         *     provider. The tier follows the credits left in the daily budget:
+         *     - `full`: the configured poll intervals.
+         *     - `reduced`: longer intervals, to save credits.
+         *     - `low`: a still longer overview interval, and no separate polls
+         *       for the selected aircraft.
+         *     - `exhausted`: the budget is spent. No regular polls run and the
+         *       status is `stale`.
+         *     - `not_started`: the server does not poll, for example because live
+         *       data is not enabled. Only `/api/v1/status` reports it.
+         *
+         *     `reduced` and `low` are not failures: the status stays `ok` unless
+         *     something else is wrong. A client can show them as "conserving
+         *     credits".
+         * @enum {string}
+         */
+        GovernorTier: "full" | "reduced" | "low" | "exhausted" | "not_started";
         /**
          * @description A full snapshot (`full: true`) or the changes after `since`
          *     (`full: false`).
@@ -214,6 +240,12 @@ export interface components {
             /** @description Seconds that the client waits before the next request. */
             next_poll_s: number;
             status: components["schemas"]["LiveStatus"];
+            /**
+             * @description Current governor tier. It explains a long `next_poll_s`: in
+             *     `reduced` and `low` the server polls less often to save credits,
+             *     which is not a failure.
+             */
+            tier: components["schemas"]["GovernorTier"];
             /**
              * @description Names of the data sources that the client must show with the
              *     data. Always includes `OpenSky Network`.
@@ -482,11 +514,10 @@ export interface components {
             /** @description The credit governor, which slows polling to stay within budget. */
             governor: {
                 /**
-                 * @description Current governor tier name, for example `normal`. Each tier
-                 *     sets the poll intervals in `intervals`. Treat an unknown value
-                 *     as an opaque name.
+                 * @description Current governor tier. Each tier sets the poll intervals in
+                 *     `intervals`.
                  */
-                tier: string;
+                tier: components["schemas"]["GovernorTier"];
             };
             /** @description One entry per upstream credit bucket. */
             budgets: components["schemas"]["Budget"][];

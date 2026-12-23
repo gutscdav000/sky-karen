@@ -244,6 +244,55 @@ fn viewers_idle_for_the_timeout_stop_both_lanes() {
     assert_eq!(d.wake_at(), None);
 }
 
+#[test]
+fn a_viewer_polling_every_next_poll_s_in_the_low_tier_stays_active() {
+    let mut gov = with_header(500);
+    let seen = t0();
+    let d = gov.decide(seen, &[viewer(seen)]);
+    assert_eq!(d.tier, Tier::Low);
+    assert_eq!(d.next_poll_s(), 120);
+    send_all(&mut gov, seen, &d, Some(496));
+
+    // The client waits `next_poll_s` between requests, so the server last
+    // saw it almost 120 s ago: longer than the configured idle timeout.
+    assert!(secs(119) > gov.config().idle_timeout);
+    let d = gov.decide(seen + secs(119), &[viewer(seen)]);
+    assert_eq!(d.overview, LaneAction::WaitUntil(seen + secs(120)));
+
+    // Its next request is a little late; the overview poll is due and runs.
+    let d = gov.decide(seen + secs(125), &[viewer(seen)]);
+    assert_eq!(poll(d.overview).kind, PollKind::Scheduled);
+}
+
+#[test]
+fn the_idle_timeout_is_never_shorter_than_one_and_a_quarter_poll_intervals() {
+    let at = t0();
+    // Full (30 s) and reduced (60 s): the configured 90 s.
+    assert_eq!(with_header(3_000).idle_timeout(at), secs(90));
+    assert_eq!(with_header(1_500).idle_timeout(at), secs(90));
+    // Low and exhausted (120 s): the interval plus a quarter of it.
+    assert_eq!(with_header(500).idle_timeout(at), secs(150));
+    assert_eq!(with_header(100).idle_timeout(at), secs(150));
+
+    // The end-to-end run: 5 s polls and a 6 s timeout.
+    let config = GovernorConfig {
+        overview_interval: secs(5),
+        idle_timeout: secs(6),
+        ..GovernorConfig::default()
+    };
+    assert_eq!(
+        governor_with(config).idle_timeout(at),
+        SignedDuration::from_millis(6_250)
+    );
+
+    // A longer configured timeout wins.
+    let config = GovernorConfig {
+        idle_timeout: secs(300),
+        ..GovernorConfig::default()
+    };
+    assert_eq!(governor_with(config).idle_timeout(at), secs(300));
+}
+
 // ---- Schedules and tiers ----------------------------------------------------
 
 #[test]
@@ -354,6 +403,43 @@ fn exhausted_budget_is_stale_and_probes_one_credit_per_hour() {
     let hour = now + SignedDuration::from_hours(1);
     let d = gov.decide(hour, &[v(hour)]);
     assert_eq!(poll(d.focus).kind, PollKind::Probe);
+}
+
+#[test]
+fn slower_polling_to_save_credits_is_not_a_failure() {
+    // Full, reduced and low: the governor polls as planned, so the status
+    // is ok. Only the tier says that it saves credits.
+    for (remaining, tier) in [
+        (3_000, Tier::Full),
+        (1_500, Tier::Reduced),
+        (500, Tier::Low),
+    ] {
+        let mut gov = with_header(remaining);
+        let d = gov.decide(t0(), &[viewer(t0())]);
+        assert_eq!(d.tier, tier);
+        assert_eq!(d.status, Status::Ok, "{tier}");
+        assert_eq!(gov.status(t0()), Status::Ok, "{tier}");
+    }
+    assert_eq!(with_header(401).status(t0()), Status::Stale);
+}
+
+#[test]
+fn a_429_pause_is_degraded_in_every_tier_that_polls() {
+    for remaining in [3_000, 1_500, 500] {
+        let mut gov = with_header(remaining);
+        let now = t0();
+        let d = gov.decide(now, &[viewer(now)]);
+        gov.record_poll(
+            now,
+            &poll(d.overview),
+            Outcome::RateLimited {
+                retry_after: Some(secs(60)),
+            },
+        );
+        assert_eq!(gov.status(now + secs(1)), Status::Degraded, "{remaining}");
+        // Pause: 60 s plus the 3 s test jitter.
+        assert_eq!(gov.status(now + secs(64)), Status::Ok, "{remaining}");
+    }
 }
 
 #[test]

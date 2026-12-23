@@ -312,6 +312,27 @@ async fn polls_follow_the_interval_and_stop_when_the_viewer_goes_idle() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_viewer_polling_every_next_poll_s_stays_counted_in_the_low_tier() {
+    // The header says 500 credits remain: the low tier, one poll per 120 s.
+    let h = start(&[Reply::Ok {
+        remaining: Some(500),
+        delay_s: 0,
+    }]);
+    for _ in 0..4 {
+        h.service.register_viewer("a", europe(), None);
+        sleep_s(119).await;
+        let status = h.service.status();
+        assert_eq!(status.tier, Tier::Low);
+        assert_eq!(status.next_poll_s, 120);
+        assert_eq!(status.viewers, 1, "the viewer is not idle between polls");
+        // Saving credits is not a failure.
+        assert_eq!(status.status, Status::Ok);
+        sleep_s(1).await;
+    }
+    assert_eq!(h.fake.call_times(), [0, 120, 240, 360]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_selection_runs_the_focus_lane_beside_the_overview() {
     let h = start(&[]);
     h.service.register_viewer("a", europe(), Some(frankfurt()));
