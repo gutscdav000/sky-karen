@@ -54,6 +54,14 @@
   let searchPanel = $state<HTMLDivElement>();
   let controls = $state<HTMLDivElement>();
   onMount(() => app.connect());
+  onMount(() => {
+    // Back from sleep or a background tab: the source gets fresh data (B-4).
+    const visible = () => {
+      if (document.visibilityState === "visible") app.source.resume?.();
+    };
+    document.addEventListener("visibilitychange", visible);
+    return () => document.removeEventListener("visibilitychange", visible);
+  });
   onMount(() => bench?.start(app));
   onMount(() => {
     const media = matchMedia(COMPACT_QUERY);
