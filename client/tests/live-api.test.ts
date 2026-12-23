@@ -116,4 +116,16 @@ describe("ApiClient.live", () => {
     expect(liveProblem({ ...full, v: 2 })).toMatch(/version/);
     expect(liveProblem(full)).toBeNull();
   });
+
+  test("hands the request's AbortSignal to fetch", async () => {
+    const signals: (AbortSignal | null | undefined)[] = [];
+    const client = new ApiClient("/api/v1", async (_url, init) => {
+      signals.push(init?.signal);
+      return json(full);
+    });
+    const abort = new AbortController();
+    await client.live({ signal: abort.signal });
+    await client.live();
+    expect(signals).toEqual([abort.signal, undefined]);
+  });
 });
