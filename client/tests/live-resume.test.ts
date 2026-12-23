@@ -28,10 +28,6 @@ const json = (body: unknown) =>
   new Response(JSON.stringify(body), { status: 200 });
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
-/** The page became visible again: what the `visibilitychange` wiring calls. */
-const resume = (s: LiveSource) =>
-  (s as unknown as { resume?: () => void }).resume?.();
-
 /**
  * A live source on a fake clock, timer and server. The server answers as the
  * contract says: a full snapshot with metadata to a request without `since`,
@@ -43,6 +39,7 @@ function harness() {
   let next = 0;
   /** The `/live` request URLs. */
   const requests: string[] = [];
+  const net = { offline: false };
   const answer = (url: string): LiveResponse => {
     if (requests.length === 1) return full;
     const delta = url.includes("since=");
@@ -62,6 +59,7 @@ function harness() {
       if (url.endsWith("/trace")) return json(traceJson);
       if (url.includes("/aircraft/")) return json(aircraftJson);
       requests.push(url);
+      if (net.offline) throw new TypeError("offline");
       return json(answer(url));
     }),
     now: () => nowS,
@@ -77,6 +75,7 @@ function harness() {
   return {
     source,
     requests,
+    net,
     /** The wall clock moves on without any timer running: the page is stopped. */
     sleep: (s: number) => void (nowS += s),
     /** Runs the timers that are due now, as the browser does after a pause. */
@@ -108,7 +107,7 @@ async function slept() {
   await h.frame(1);
   expect(h.source.flights().map((f) => f.icao24)).toEqual(IDS);
   h.sleep(SLEEP_S);
-  resume(h.source);
+  h.source.resume(); // what the `visibilitychange` wiring calls
   return h;
 }
 
@@ -137,7 +136,7 @@ async function sleptApp(track: boolean) {
   expect(app.selected?.icao24).toBe("3c6444");
   if (track) expect(app.scrub?.live).toBe(true);
   h.sleep(SLEEP_S);
-  resume(h.source);
+  h.source.resume(); // what the `visibilitychange` wiring calls
   const end = () => {
     app.untrack();
     off();
@@ -195,5 +194,81 @@ describe("resume after 5 minutes without a poll (B-4)", () => {
       from: "EDDF",
       to: "LEMD",
     });
+  });
+
+  test("the aircraft stand still until the snapshot, then are drawn from it", async () => {
+    const h = await slept();
+    const dlh = h.source.flights()[0];
+    const t = () => full.server_time + 1 + SLEEP_S - h.source.renderDelayS();
+    const before = dlh.position(t() - SLEEP_S);
+    await h.frame();
+    const held = dlh.position(t());
+    expect([held.lat, held.lon, held.opacity]).toEqual([
+      before.lat,
+      before.lon,
+      before.opacity,
+    ]);
+    await h.runDue();
+    await h.frame();
+    await h.frame(1);
+    for (const f of h.source.flights())
+      expect(f.position(t() + 1).opacity).toBeGreaterThan(0);
+    // The snapshot's report: 8 s old, so it moved on from the old position.
+    expect(h.source.flights()[0].position(t() + 1).lon).not.toBe(before.lon);
+  });
+
+  test("a delta that arrives first does not end the wait for the snapshot", async () => {
+    const h = await slept();
+    const now = full.server_time + 1 + SLEEP_S;
+    h.source.onPoll({
+      kind: "data",
+      body: {
+        ...full,
+        epoch: full.epoch + 8,
+        full: false,
+        server_time: now,
+        upd: { ...full.upd, id: [], t: [] },
+        meta: {},
+      },
+      sentS: now,
+      receivedS: now,
+    });
+    await h.frame();
+    expect(h.source.flights().map((f) => f.icao24)).toEqual(IDS);
+  });
+
+  test("without an answer, the aircraft go after staleRemoveS as before", async () => {
+    const h = await slept();
+    h.net.offline = true;
+    await h.frame();
+    await h.runDue();
+    await h.frame(119);
+    expect(h.source.flights().map((f) => f.icao24)).toEqual(IDS);
+    await h.frame(1);
+    expect(h.source.flights()).toEqual([]);
+    expect(h.source.feed().status).toBe("error");
+  });
+
+  test("a short pause changes nothing: no hold, no extra request", async () => {
+    const h = harness();
+    h.source.subscribe(() => {});
+    await settle();
+    await h.frame();
+    h.sleep(20);
+    h.source.resume();
+    await h.runDue();
+    expect(h.requests).toHaveLength(1);
+    const dlh = h.source.flights()[0];
+    const t = full.server_time + 20 - h.source.renderDelayS();
+    // Time is not held: the aircraft moves between frames.
+    expect(dlh.position(t + 5).lon).not.toBe(dlh.position(t).lon);
+  });
+
+  test("before the first poll, resume does nothing", async () => {
+    const h = harness();
+    h.source.resume();
+    h.source.subscribe(() => {});
+    await settle();
+    expect(h.requests).toEqual(["/api/v1/live"]);
   });
 });
