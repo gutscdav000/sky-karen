@@ -595,6 +595,35 @@ async fn a_degraded_service_says_so() {
 }
 
 #[tokio::test]
+async fn the_tier_is_reported_and_is_part_of_the_etag() {
+    let feed = TestFeed::new();
+    feed.ingest(&first_snapshot());
+    let app = app(&feed);
+    let full = get(&app, "/api/v1/live").await;
+    assert_eq!(full.json()["tier"], "full");
+
+    // Slower polling to save credits is not a failure: the status stays
+    // `ok` and the tier says why the polls are slower.
+    for tier in [Tier::Reduced, Tier::Low] {
+        let mut status = live_status(at(1), Status::Ok, 30);
+        status.tier = tier;
+        feed.set_status(status);
+
+        let reply = get(&app, "/api/v1/live").await;
+
+        let body = reply.json();
+        assert_valid("LiveResponse", &body);
+        assert_eq!(body["tier"], tier.to_string());
+        assert_eq!(body["status"], "ok");
+        assert_ne!(
+            reply.header(header::ETAG),
+            full.header(header::ETAG),
+            "a client that holds the {tier} tier does not get 304 for another"
+        );
+    }
+}
+
+#[tokio::test]
 async fn bbox_filters_and_sel_is_always_included() {
     let feed = TestFeed::new();
     feed.ingest(&first_snapshot());
