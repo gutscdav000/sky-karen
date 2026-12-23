@@ -10,6 +10,7 @@ import {
 import { drawGeography, pixels } from "./map.ts";
 import type { Airport, Flight, Route } from "../../data.ts";
 import { earthPoint, positionPoint } from "../camera/orbit.ts";
+import { levelTag } from "../aircraft/labels.ts";
 
 import type { Style } from "../themes/styles.ts";
 const surfaces = new Map<Style, MeshBasicMaterial>();
@@ -198,9 +199,10 @@ export function annotate(
       ctx.fillStyle = accent;
       ctx.fill();
     }
+    const level = levelTag(position);
     const x = plane.x + 33,
       y = plane.y - 11;
-    if (x + 22 > innerWidth || y < 12) continue;
+    if (!level || x + 22 > innerWidth || y < 12) continue;
     if (labels.some((a) => Math.abs(a.x - x) < 56 && Math.abs(a.y - y) < 22))
       continue;
     labels.push({ x, y });
@@ -209,7 +211,7 @@ export function annotate(
     ctx.roundRect(x - 21, y - 10, 42, 18, 4);
     ctx.fill();
     ctx.fillStyle = accent;
-    ctx.fillText("FL" + Math.round(position.altitude / 100), x, y + 3);
+    ctx.fillText(level, x, y + 3);
   }
 }
 

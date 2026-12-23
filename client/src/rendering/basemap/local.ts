@@ -1,5 +1,10 @@
 import type { localJets } from "../aircraft/local-jets.ts";
-import { LabelPlacer, type LabelItem } from "../aircraft/labels.ts";
+import {
+  LabelPlacer,
+  feetTag,
+  mapLabel,
+  type LabelItem,
+} from "../aircraft/labels.ts";
 import { Thinning } from "../aircraft/thinning.ts";
 import { COMPACT_QUERY } from "../../compact.ts";
 import { aboveGround, heightLimit, installDepth } from "./depth.ts";
@@ -411,7 +416,7 @@ export function createLocal(
       if (tagged) {
         if (flight === selected) selectedTag = tags.length;
         if (labelled) {
-          const altitude = position.altitude + " ft";
+          const altitude = feetTag(position);
           lines.push([flight.callsign, altitude]);
           tags.push({
             id: flight.icao24,
@@ -430,7 +435,7 @@ export function createLocal(
       }
       const gap = size * 0.6 + 4;
       if (!labelled) continue;
-      const text = flight.callsign + " · " + position.altitude + " ft";
+      const text = mapLabel(flight.callsign, position);
       const tx =
         x + ctx.measureText(text).width + gap > innerWidth
           ? x - ctx.measureText(text).width - gap
