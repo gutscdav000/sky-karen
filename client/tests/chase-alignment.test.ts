@@ -200,9 +200,10 @@ async function tracking(trace: Trace) {
     wall += elapsed * 1000;
     vi.setSystemTime(wall);
     const t = app.tick(elapsed);
-    const drawn = poser.pose(app.drawnSelected!, t, DAMPING).now;
+    const { now: drawn, smoothed } = poser.pose(app.drawnSelected!, t, DAMPING);
     const want = sampleTrace(trace, app.scrub!.t).position;
     return {
+      smoothed,
       horizontal: metres(drawn, want),
       altitude: Math.abs(drawn.altitude - want.altitude) * METRES_PER_FOOT,
       offLine: offLine(lines, drawn),
@@ -215,7 +216,7 @@ async function tracking(trace: Trace) {
 function worst(
   frames: ReturnType<Awaited<ReturnType<typeof tracking>>["frame"]>[],
 ) {
-  const max = (key: keyof (typeof frames)[number]) =>
+  const max = (key: "horizontal" | "altitude" | "offLine") =>
     Math.max(...frames.map((f) => f[key]));
   return {
     horizontal: max("horizontal"),
@@ -276,9 +277,9 @@ describe("chase: the scrubbed aircraft sits on its history line", () => {
   test("back at the live end the chased aircraft is smoothed again", async () => {
     const { app, frame } = await tracking(flown(PROFILES.cruise));
     app.scrubTo(T0 + 60);
-    frame();
+    expect(frame().smoothed).toBe(false);
     app.toLive();
-    frame();
+    expect(frame().smoothed).toBe(true);
     expect(app.scrub!.phase).toBe("live");
     expect(app.drawnSelected).toBe(app.selected);
   });

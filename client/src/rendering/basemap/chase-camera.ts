@@ -49,14 +49,22 @@ export function chaseCamera(view: ChaseView, viewportHeight: number) {
   };
 }
 
-/** Point the map at the chased aircraft; returns the `jumpTo` options. */
+/**
+ * Point the map at the chased aircraft; returns the `jumpTo` options. The
+ * center is the aircraft, in the air: MapLibre must not clamp it to the
+ * ground, or it draws the ground (without terrain: sea level) at the
+ * aircraft's own height, whatever `elevation` says.
+ */
 export function aimChase(
-  _map: CameraMap,
+  map: CameraMap,
   view: ChaseView,
   viewportHeight: number,
 ) {
+  if (map.getCenterClampedToGround()) map.setCenterClampedToGround(false);
   return chaseCamera(view, viewportHeight);
 }
 
-/** Set the map up for the local (close-up) view, after a chase. */
-export function aimLocal(_map: CameraMap) {}
+/** After a chase: the local (close-up) map looks at a point on the ground again. */
+export function aimLocal(map: CameraMap) {
+  if (!map.getCenterClampedToGround()) map.setCenterClampedToGround(true);
+}

@@ -18,6 +18,11 @@ export interface DrawnPose {
  * The pose of the selected aircraft, frame by frame. With `damping` (chase on
  * a live source) the aircraft is smoothed (see ChaseSmoother) and the camera
  * heading lags it. Without it, the pose is `position(t)`.
+ *
+ * A scrubbed aircraft (flight mode) is never smoothed. The smoother steps in
+ * frame time and feeds forward the real speed, but a scrubbed position moves
+ * at the playback speed or with the slider: smoothed, it trails its history
+ * line by 2 x (speed difference) x chasePosS, about 27 km at 60x.
  */
 export class ChasePoser {
   private smoother: ChaseSmoother | undefined;
@@ -32,7 +37,7 @@ export class ChasePoser {
   /** The pose of f at frame time t (seconds, the source's clock). */
   pose(f: Flight, t: number, damping: ChaseDamping | undefined): DrawnPose {
     const now = f.position(t);
-    if (!damping) {
+    if (!damping || f.scrubbed) {
       this.smoothedFor = undefined;
       return { now, cameraHeading: now.heading, smoothed: false };
     }
