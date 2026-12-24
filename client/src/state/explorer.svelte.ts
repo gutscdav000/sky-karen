@@ -34,6 +34,7 @@ import {
 } from "../features/route-line/selection.ts";
 import { routePlan, type RoutePlan } from "../features/route-line/route.ts";
 import type { Scene } from "../rendering/scene.ts";
+import type { ShareView } from "./share.ts";
 /** Seconds between trace refreshes while flight mode stays open (the server caches 5 min). */
 export const TRACE_REFRESH_S = 300;
 
@@ -149,10 +150,44 @@ export class Explorer {
     this.feed = this.source.feed?.();
     this.renderDelay = this.source.renderDelayS?.();
     const old = this.selected;
-    if (!old || this.flights.includes(old)) return;
-    const same = this.flights.find((f) => f.icao24 === old.icao24);
-    if (same) this.selected = same;
-    else this.deselect();
+    if (old && !this.flights.includes(old)) {
+      const same = this.flights.find((f) => f.icao24 === old.icao24);
+      if (same) this.selected = same;
+      else this.deselect();
+    }
+    this.restoreSelection();
+  }
+  /** A shared link's aircraft, until it is in the feed or the user selects another. */
+  private shared?: ShareView;
+  /**
+   * Open a shared link (F-19): place its camera now, and select its aircraft
+   * (with flight mode or chase) as soon as the feed has it.
+   */
+  restore(view: ShareView) {
+    if (view.camera && !view.chase) this.scene?.orbit.place(view.camera);
+    this.shared = view.sel ? view : undefined;
+    this.restoreSelection();
+  }
+  private restoreSelection() {
+    const view = this.shared;
+    const f = view && this.flights.find((f) => f.icao24 === view.sel);
+    if (!view || !f) return;
+    this.shared = undefined;
+    this.select(f, true);
+    if (view.flight) this.track(f.icao24, !!view.camera);
+    if (view.chase) this.chase(true);
+  }
+  /** What a link to this view restores: see state/share.ts. */
+  shareView(): ShareView {
+    const sel = this.selected?.icao24 ?? this.shared?.sel;
+    const flight = this.mode.kind === "flight" || this.shared?.flight;
+    const chase = this.chasing || this.shared?.chase;
+    return {
+      sel,
+      flight: (sel && flight) || undefined,
+      chase: chase || undefined,
+      camera: chase ? undefined : this.scene?.orbit.view(),
+    };
   }
   /** Clear the selection, for example when the aircraft left the feed. */
   deselect() {
@@ -179,7 +214,7 @@ export class Explorer {
   syncFocus() {
     this.source.focus?.({
       bbox: this.scene?.viewBox(this.selected, this.time) ?? null,
-      sel: this.selected?.icao24 ?? null,
+      sel: this.selected?.icao24 ?? this.shared?.sel ?? null,
     });
   }
   /** The playback time, in seconds of the source's clock. */
@@ -209,10 +244,10 @@ export class Explorer {
     return this.mode.kind === "live" && !!this.source.trace;
   }
   /** Enter flight mode for one aircraft (from live only) and load its trace. */
-  track(icao24: string) {
+  track(icao24: string, keepView = false) {
     if (!this.canTrack) return;
     this.dispatch({ type: "track", icao24 });
-    this.loadTrace(false, true);
+    this.loadTrace(false, true, keepView);
   }
   /** Leave flight mode, back to live. */
   untrack() {
@@ -223,9 +258,10 @@ export class Explorer {
    * refresh keeps the shown trace, the camera and the scrub position, and a
    * failed refresh keeps the old trace. While a trace is shown, it refreshes
    * every TRACE_REFRESH_S. With `reuse`, a fresh answer that the selection
-   * already loaded (or is loading) takes the place of a new request.
+   * already loaded (or is loading) takes the place of a new request. With
+   * `keepView`, the loaded trace is not framed: a shared link's camera stays.
    */
-  loadTrace(refresh = false, reuse = false) {
+  loadTrace(refresh = false, reuse = false, keepView = false) {
     const mode = this.mode;
     const load = this.source.trace;
     clearTimeout(this.refreshTimer);
@@ -242,7 +278,7 @@ export class Explorer {
     answer.then((result) => {
       if (request !== this.traceRequest || this.mode.kind !== "flight") return;
       if (!keep || result.kind === "found") this.trace = { icao24, result };
-      if (result.kind === "found" && !keep) this.frameTrace();
+      if (result.kind === "found" && !keep && !keepView) this.frameTrace();
       if (this.shownTrace)
         this.refreshTimer = setTimeout(
           () => this.loadTrace(true),
@@ -463,6 +499,8 @@ export class Explorer {
       f = this.flights.find((live) => live.icao24 === f!.icao24);
     // A pick that hit no aircraft changes nothing: a closed card stays closed.
     if (!f) return;
+    // The user's choice wins over a shared aircraft that has not arrived yet.
+    this.shared = undefined;
     this.open = true;
     // Another aircraft (from search) leaves flight mode, so all aircraft show again.
     if (this.mode.kind === "flight" && f.icao24 !== this.mode.icao24)

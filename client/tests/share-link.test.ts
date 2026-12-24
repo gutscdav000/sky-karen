@@ -219,8 +219,7 @@ describe("Explorer and a shared link", () => {
     expect(app.selected).toBe(tracked);
     expect(app.mode).toMatchObject({ kind: "flight", icao24: "3c6444" });
     pending[0]({ kind: "found", trace });
-    await Promise.resolve();
-    await Promise.resolve();
+    await new Promise((settled) => setTimeout(settled, 0));
     // The shared camera stays: the loaded trace is not framed over it.
     expect(framedTraces).toEqual([]);
     expect(app.shareView()).toEqual({ sel: "3c6444", flight: true, camera });

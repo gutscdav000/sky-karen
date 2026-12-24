@@ -3,6 +3,7 @@
   import { onMount } from "svelte";
   import type { Explorer } from "../state/explorer.svelte";
   import { gestures } from "./gestures.ts";
+  import { pageUrl, readShare, ShareLink } from "../state/share.ts";
   import { FramePacer, rateMode } from "./frame-pacer.ts";
   import type { FrameSegment, Tracing } from "../telemetry/index.ts";
   let {
@@ -96,6 +97,9 @@
         }
         const airport = airportByCode(params.get("airport") ?? "");
         if (airport) app.visitAirport(airport);
+        // A shared link (F-19): its aircraft, mode and camera.
+        app.restore(readShare(params));
+        const link = new ShareLink(pageUrl);
         const detach = gestures(host, scene, (f) => app.select(f, app.local));
         const observer = new ResizeObserver(() => scene.resize());
         observer.observe(host);
@@ -118,6 +122,7 @@
             if (!app.chasing) app.tilt = Math.round(angle);
           });
           pacer.end();
+          link.sync(now, () => app.shareView());
         }
         handle = requestAnimationFrame(frame);
         cleanup = () => {

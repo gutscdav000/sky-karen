@@ -5,6 +5,7 @@ import { pick, pickNothing } from "./pick.mjs";
 import { live } from "./live.mjs";
 import { mockLive, mockLiveChase } from "./mock-live.mjs";
 import { flightPanels } from "./flight-panels.mjs";
+import { share } from "./share.mjs";
 import { launchBrowser, testPage } from "./harness.mjs";
 import assert from "node:assert/strict";
 import { preview } from "vite";
@@ -19,6 +20,7 @@ try {
   await mockLive(browser, server.resolvedUrls.local[0]);
   await mockLiveChase(browser, server.resolvedUrls.local[0]);
   await flightPanels(browser, server.resolvedUrls.local[0]);
+  await share(browser, server.resolvedUrls.local[0]);
   const { page: p, blocked } = await testPage(
     browser,
     server.resolvedUrls.local[0],

@@ -3,6 +3,7 @@ import { MathUtils, PerspectiveCamera, Ray, Sphere, Vector3 } from "three";
 import type { AirPoint, Point, Position } from "../../domain/flight.ts";
 import { EARTH_RADIUS_FT, EARTH_RADIUS_KM } from "../../domain/earth.ts";
 import type { Vec3 } from "../../motion/geo.ts";
+import type { CameraView } from "../../state/share.ts";
 
 const rad = Math.PI / 180;
 const globe = new Sphere(new Vector3(), 1);
@@ -252,6 +253,21 @@ export class OrbitCamera {
         top: Math.max(0, dy),
         bottom: Math.max(0, -dy),
       },
+    };
+  }
+  /** The camera to share in a link, in degrees (see state/share.ts). */
+  view(): CameraView {
+    const { lon, lat, range, tilt } = this.pose;
+    return { lon: wrap(lon) / rad, lat: lat / rad, range, tilt: tilt / rad };
+  }
+  /** Place the camera at a shared view, without a transition. */
+  place({ lon, lat, range, tilt }: CameraView) {
+    this.manual();
+    this.pose = {
+      lon: lon * rad,
+      lat: clampLat(lat * rad),
+      range,
+      tilt: MathUtils.clamp(tilt, 0, 70) * rad,
     };
   }
   private manual() {
