@@ -34,6 +34,7 @@ import {
 } from "../features/route-line/selection.ts";
 import { routePlan, type RoutePlan } from "../features/route-line/route.ts";
 import type { Scene } from "../rendering/scene.ts";
+import type { SharedView } from "../features/share/link.ts";
 /** Seconds between trace refreshes while flight mode stays open (the server caches 5 min). */
 export const TRACE_REFRESH_S = 300;
 
@@ -105,6 +106,10 @@ export class Explorer {
   /** The route and trace of the explicitly selected aircraft (live sources). */
   private routeState = $state.raw<RouteSelectionState | undefined>();
   private readonly routes: RouteSelection;
+  /** A link's view whose aircraft is not in the feed yet (see restore). */
+  private pending: SharedView | undefined;
+  /** The next found trace keeps the camera: a link placed it. */
+  private holdCamera = false;
   /** The selected address: the same through feed updates that replace the Flight. */
   private readonly selectedId = $derived(this.selected?.icao24);
   /**
@@ -148,11 +153,47 @@ export class Explorer {
     this.flights = this.source.flights();
     this.feed = this.source.feed?.();
     this.renderDelay = this.source.renderDelayS?.();
+    if (this.pending) this.applyPending();
     const old = this.selected;
     if (!old || this.flights.includes(old)) return;
     const same = this.flights.find((f) => f.icao24 === old.icao24);
     if (same) this.selected = same;
     else this.deselect();
+  }
+  /**
+   * Open the view of a shared link. The camera moves at once (once the scene
+   * exists); the aircraft is selected as soon as it is in the feed, unless
+   * the user picks another one first.
+   */
+  restore(view: SharedView) {
+    if (view.cam && !view.chase) this.scene?.orbit.setView(view.cam);
+    this.pending = view.sel ? view : undefined;
+    this.applyPending();
+  }
+  private applyPending() {
+    const view = this.pending;
+    const f = view && this.flights.find((f) => f.icao24 === view.sel);
+    if (!view || !f) return;
+    this.pending = undefined;
+    this.select(f, true);
+    if (view.flight && this.canTrack) {
+      // A found trace would frame itself: the link's camera wins.
+      this.holdCamera = !!view.cam;
+      this.track(f.icao24);
+      if (view.at !== undefined) this.dispatch({ type: "scrub", at: view.at });
+    }
+    if (view.chase) this.chase(true);
+  }
+  /** The view for a shareable link. */
+  sharedView(): SharedView {
+    const mode = this.mode;
+    return {
+      sel: this.selected?.icao24,
+      cam: this.scene?.orbit.view,
+      chase: this.chasing || undefined,
+      flight: mode.kind === "flight" || undefined,
+      at: mode.kind === "flight" ? (mode.at ?? undefined) : undefined,
+    };
   }
   /** Clear the selection, for example when the aircraft left the feed. */
   deselect() {
@@ -179,7 +220,8 @@ export class Explorer {
   syncFocus() {
     this.source.focus?.({
       bbox: this.scene?.viewBox(this.selected, this.time) ?? null,
-      sel: this.selected?.icao24 ?? null,
+      // A linked aircraft that is not in the feed yet: ask for it.
+      sel: this.selected?.icao24 ?? this.pending?.sel ?? null,
     });
   }
   /** The playback time, in seconds of the source's clock. */
@@ -242,7 +284,10 @@ export class Explorer {
     answer.then((result) => {
       if (request !== this.traceRequest || this.mode.kind !== "flight") return;
       if (!keep || result.kind === "found") this.trace = { icao24, result };
-      if (result.kind === "found" && !keep) this.frameTrace();
+      if (!keep) {
+        if (result.kind === "found" && !this.holdCamera) this.frameTrace();
+        this.holdCamera = false;
+      }
       if (this.shownTrace)
         this.refreshTimer = setTimeout(
           () => this.loadTrace(true),
@@ -464,6 +509,7 @@ export class Explorer {
       f = this.flights.find((live) => live.icao24 === f!.icao24);
     // A pick that hit no aircraft changes nothing: a closed card stays closed.
     if (!f) return;
+    this.pending = undefined;
     this.open = true;
     // Another aircraft (from search) leaves flight mode, so all aircraft show again.
     if (this.mode.kind === "flight" && f.icao24 !== this.mode.icao24)

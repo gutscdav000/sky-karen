@@ -1,5 +1,13 @@
 <script lang="ts">
-  import { Plane, ChevronDown, ChevronUp, History, X } from "@lucide/svelte";
+  import {
+    Check,
+    ChevronDown,
+    ChevronUp,
+    History,
+    Link,
+    Plane,
+    X,
+  } from "@lucide/svelte";
   import type { DetailsResult } from "../../data.ts";
   import type { Explorer } from "../../state/explorer.svelte";
   import {
@@ -15,6 +23,7 @@
     verticalRate,
   } from "./format.ts";
   import { SheetDrag } from "./sheet.svelte.ts";
+  import { writeView } from "../share/link.ts";
   let {
     app,
     shown = true,
@@ -86,6 +95,23 @@
         ? peekStats(now.altitude, now.speed)
         : "",
   );
+  /** True for a moment after the link to this view was copied. */
+  let copied = $state(false);
+  let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+  async function copyLink() {
+    const url = new URL(location.href);
+    url.hash = writeView(app.sharedView());
+    try {
+      await navigator.clipboard.writeText(url.href);
+    } catch {
+      // No clipboard (an insecure origin): the address bar has the link.
+      history.replaceState(history.state, "", url);
+      return;
+    }
+    copied = true;
+    clearTimeout(copiedTimer);
+    copiedTimer = setTimeout(() => (copied = false), 1500);
+  }
   // Compact screens: drag or tap the peek row to open or close the sheet.
   const drag = new SheetDrag();
   /** True from the end of a drag to the next press: its click is no tap. */
@@ -162,6 +188,14 @@
           {#if stats}<span>{stats}</span>{/if}
         </small>
       </div>
+      <button
+        id="copy-link"
+        title={copied ? "Link copied" : "Copy link to this view"}
+        aria-label={copied ? "Link copied" : "Copy link to this view"}
+        onclick={copyLink}
+      >
+        {#if copied}<Check size={18} />{:else}<Link size={18} />{/if}
+      </button>
       <button
         title="Toggle details"
         aria-label={app.collapsed ? "Show details" : "Hide details"}
