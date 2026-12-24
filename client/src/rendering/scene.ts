@@ -37,7 +37,8 @@ import {
   tracePaths,
   type PathPoint,
 } from "./trace/path.ts";
-import { arcLine, joinLine, traceLines } from "./trace/mesh.ts";
+import { arcLine, joinLine, tailLines, traceLines } from "./trace/mesh.ts";
+import { CometTail } from "../features/comet-tail/tail.ts";
 import {
   routeSegments,
   type RoutePlan,
@@ -214,6 +215,21 @@ export function createScene(
     opacity: 0.9,
   });
   scene.add(behindArc.line, aheadArc.line);
+  // F-20: the selected live aircraft's last 60 s, from the drawn positions only.
+  const tail = new CometTail();
+  const tailLine = tailLines(0x56e4ff);
+  scene.add(tailLine.line);
+  /**
+   * Record the selected aircraft as drawn this frame (undefined: none) and
+   * return the tail's runs; marks the host for tests.
+   */
+  function syncTail(f: Flight | undefined, t: number, drawn?: Position) {
+    tail.record(f && !f.scrubbed ? f.icao24 : undefined, t, drawn);
+    const runs = tail.runs();
+    if (runs.length) host.dataset.cometTail = String(runs.length);
+    else if (host.dataset.cometTail) delete host.dataset.cometTail;
+    return runs;
+  }
   /** The segments of the route line for this frame, or none; marks the host for tests. */
   function syncRoute(
     next: RoutePlan | undefined,
@@ -302,6 +318,7 @@ export function createScene(
     chasePaint.color.set(palette.route);
     behindArc.material.color.set(palette.route);
     aheadArc.material.color.set(palette.route);
+    tailLine.material.color.set(palette.route);
     trim.color.set(palette.trim);
     sun.color.set(palette.sun);
     earth.material = night;
@@ -536,6 +553,8 @@ export function createScene(
     // Keep the transparent WebGL canvas over MapLibre for close-up jets.
     renderer.domElement.toggleAttribute("data-local-jets", mapVisible);
     if (mapVisible && local) {
+      tailLine.line.visible = false;
+      const tailRuns = syncTail(f, t, f?.position(t));
       container.dataset.mode = "map";
       mapJets ??= localJets(renderer);
       steps.map(
@@ -562,6 +581,7 @@ export function createScene(
               airports: [routeEnds.from, routeEnds.to],
             }
           : undefined,
+        tailRuns,
       );
       return tilt;
     }
@@ -570,6 +590,8 @@ export function createScene(
     if (current !== f) rebuild(f);
     model.visible = !!f;
     if (!f) {
+      syncTail(undefined, t);
+      tailLine.line.visible = false;
       sun.position
         .copy(camera.position)
         .normalize()
@@ -599,6 +621,12 @@ export function createScene(
       chase ? damping() : undefined,
     );
     if (smoothed) lastChased = now;
+    // The tail ends where the aircraft is drawn: in chase, its smoothed pose.
+    tailLine.update(
+      syncTail(f, t, now),
+      chase ? 1 : globeHeight,
+      chase ? 0.0000015 : 0.0002,
+    );
     // An aircraft that just left the feed has no drawable position.
     model.visible = (now.opacity ?? 1) > 0;
     const point: [number, number] = [now.lon, now.lat],
@@ -778,6 +806,7 @@ export function createScene(
     join.dispose();
     behindArc.dispose();
     aheadArc.dispose();
+    tailLine.dispose();
     mapJets?.dispose();
     local?.dispose();
     region?.dispose();

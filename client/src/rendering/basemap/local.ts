@@ -34,6 +34,10 @@ import type { OrbitCamera } from "../camera/orbit.ts";
 import { METRES_PER_FOOT } from "../../domain/earth.ts";
 import type { Position } from "../../domain/flight.ts";
 import { altitudeColor, cssColor, type PathPoint } from "../trace/path.ts";
+import {
+  TAIL_OPACITY,
+  type TailVertex,
+} from "../../features/comet-tail/tail.ts";
 
 /** The selected live flight's route line, its runs split at the antimeridian. */
 export interface MapRouteLine {
@@ -77,6 +81,8 @@ const themes = {
   },
 };
 /** The compact tags: fonts, and the advance of one IBM Plex Mono character. */
+/** Segments of the comet tail per stroke: one opacity each. */
+const TAIL_STROKE = 6;
 const TAG_FONT = 'bold 11px "IBM Plex Mono",monospace';
 const TAG_CHAR = 6.6;
 const TAG_SMALL_FONT = '10px "IBM Plex Mono",monospace';
@@ -293,6 +299,7 @@ export function createLocal(
     trace: readonly (readonly PathPoint[])[] = [],
     join: readonly (readonly PathPoint[])[] = [],
     routeLine?: MapRouteLine,
+    tail: readonly (readonly TailVertex[])[] = [],
   ) {
     const camera = view();
 
@@ -321,6 +328,7 @@ export function createLocal(
     drawJoin(ctx, join);
     if (routeLine)
       drawRouteLine(ctx, routeLine, accent, 256 * 2 ** camera.zoom);
+    drawTail(ctx, tail, accent, 256 * 2 ** camera.zoom);
     hits.length = 0;
     ctx.font = 'bold 12px "IBM Plex Mono",monospace';
     ctx.lineJoin = "round";
@@ -482,6 +490,42 @@ export function createLocal(
       ctx.fill();
       ctx.fillStyle = accent;
       ctx.fillText(code, x, y + 28);
+    }
+    ctx.restore();
+  }
+  /**
+   * The selected aircraft's comet tail (F-20), fading toward its oldest
+   * point: one stroke per few segments, at their mean opacity. A step longer
+   * than half the world is a wrap: skipped.
+   */
+  function drawTail(
+    ctx: CanvasRenderingContext2D,
+    runs: readonly (readonly TailVertex[])[],
+    accent: string,
+    halfWorld: number,
+  ) {
+    if (!runs.length) return;
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 3;
+    for (const run of runs) {
+      let prev = sky(run[0]);
+      for (let k = 1; k < run.length; k += TAIL_STROKE) {
+        const end = Math.min(run.length - 1, k + TAIL_STROKE - 1);
+        ctx.globalAlpha =
+          ((run[k - 1].fade + run[end].fade) / 2) * TAIL_OPACITY;
+        ctx.beginPath();
+        ctx.moveTo(prev.x, prev.y);
+        for (let i = k; i <= end; i++) {
+          const next = sky(run[i]);
+          if (Math.abs(next.x - prev.x) > halfWorld) ctx.moveTo(next.x, next.y);
+          else ctx.lineTo(next.x, next.y);
+          prev = next;
+        }
+        ctx.stroke();
+      }
     }
     ctx.restore();
   }

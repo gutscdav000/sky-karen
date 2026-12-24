@@ -50,7 +50,10 @@ describe("comet tail: one aircraft, at most 60 s, ends at the aircraft (1)", () 
     const first = runs[0][0];
     // The oldest point is 60 s behind the aircraft, no older.
     expect(first.lon).toBeCloseTo(at(1100 - TAIL_S).lon, 6);
-    expect(Math.min(...all(runs).map((v) => v.t))).toBeCloseTo(1100 - TAIL_S, 6);
+    expect(Math.min(...all(runs).map((v) => v.t))).toBeCloseTo(
+      1100 - TAIL_S,
+      6,
+    );
   });
 
   test("ends exactly at the drawn aircraft and never ahead of it", () => {

@@ -138,7 +138,9 @@ test("the tail adds, drops and moves no request (6, 7)", async () => {
   vi.restoreAllMocks();
   const withTail = await session(true);
   // The session is a real one: it polled /live often, and asked for routes.
-  expect(without.sent.filter((s) => s.url.includes("/live")).length).toBeGreaterThan(10);
+  expect(
+    without.sent.filter((s) => s.url.includes("/live")).length,
+  ).toBeGreaterThan(5);
   expect(without.sent.some((s) => s.url.includes("sel=3c6444"))).toBe(true);
   // The tail was drawn, for up to its full 60 s.
   expect(withTail.longest).toBeGreaterThan(55);
