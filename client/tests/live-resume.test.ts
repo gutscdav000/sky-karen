@@ -4,6 +4,7 @@ import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { ApiClient } from "../src/api/client.ts";
 import type { LiveResponse } from "../src/api/types.ts";
 import { LiveSource } from "../src/data/live/source.ts";
+import { followVisibility } from "../src/data/live/visibility.ts";
 import fullJson from "../../contracts/fixtures/v1/live-full.json";
 import aircraftJson from "../../contracts/fixtures/v1/aircraft.json";
 import traceJson from "../../contracts/fixtures/v1/trace.json";
@@ -270,5 +271,93 @@ describe("resume after 5 minutes without a poll (B-4)", () => {
     h.source.subscribe(() => {});
     await settle();
     expect(h.requests).toEqual(["/api/v1/live"]);
+  });
+});
+
+/** A document whose `visibilityState` the test sets; `set` fires the event. */
+function fakeDocument(state: DocumentVisibilityState) {
+  const doc = Object.assign(new EventTarget(), { visibilityState: state });
+  return {
+    doc,
+    set(next: DocumentVisibilityState) {
+      doc.visibilityState = next;
+      doc.dispatchEvent(new Event("visibilitychange"));
+    },
+  };
+}
+
+describe("paused while the tab is hidden, through visibilitychange (F-25)", () => {
+  test("a page that loads hidden asks nothing until it is shown", async () => {
+    const h = harness();
+    const page = fakeDocument("hidden");
+    const off = followVisibility(page.doc, h.source);
+    h.source.subscribe(() => {});
+    await settle();
+    h.sleep(120);
+    await h.runDue();
+    expect(h.requests).toEqual([]);
+    page.set("visible");
+    await h.runDue();
+    expect(h.requests).toEqual(["/api/v1/live"]);
+    off();
+  });
+
+  test("hidden for 5 minutes: no request, then one full snapshot; the selection and flight mode survive", async () => {
+    const h = harness();
+    const page = fakeDocument("visible");
+    const off = followVisibility(page.doc, h.source);
+    const app = new Explorer(h.source);
+    const disconnect = app.connect();
+    const frame = async (dt = 0) => {
+      await h.frame(dt);
+      app.tick(dt);
+      app.syncFocus();
+      await settle();
+    };
+    await settle();
+    app.select(
+      app.flights.find((f) => f.icao24 === "3c6444"),
+      true,
+    );
+    app.track("3c6444");
+    await frame();
+    await frame(1);
+    await h.runDue(); // the request for the new selection
+    await frame(1);
+    const before = h.requests.length;
+    page.set("hidden");
+    for (let i = 0; i < 10; i++) {
+      h.sleep(SLEEP_S / 10);
+      await h.runDue(); // timers that a hidden tab still runs
+    }
+    expect(h.requests).toHaveLength(before);
+    page.set("visible");
+    await h.runDue();
+    expect(h.requests).toHaveLength(before + 1);
+    expect(h.requests.at(-1)).toBe("/api/v1/live?sel=3c6444");
+    await frame();
+    await frame(1);
+    expect(app.selected?.icao24).toBe("3c6444");
+    expect(app.mode).toMatchObject({ kind: "flight", icao24: "3c6444" });
+    expect(h.source.flights()[0].meta).toEqual({
+      model: "A320",
+      from: "EDDF",
+      to: "LEMD",
+    });
+    app.untrack();
+    disconnect();
+    off();
+  });
+
+  test("off() stops following the page", async () => {
+    const h = harness();
+    const page = fakeDocument("visible");
+    followVisibility(page.doc, h.source)();
+    h.source.subscribe(() => {});
+    await settle();
+    page.set("hidden");
+    h.sleep(60);
+    await h.runDue();
+    expect(h.requests).toHaveLength(2);
   });
 });
