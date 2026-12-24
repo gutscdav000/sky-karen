@@ -128,6 +128,12 @@ export interface Flight {
   route?: Route | null;
   plan?: FlightPlan;
   position(t: number): Position;
+  /**
+   * Flight mode only: true when `position` is the recorded position at the
+   * scrubbed time of the aircraft's trace, not the live motion model's.
+   * Chase draws it as it is, with no smoothing, so it stays on its history line.
+   */
+  scrubbed?: boolean;
   /** Live sources only: the reported state at time t, for the details card. */
   telemetry?(t: number): Telemetry;
 }
