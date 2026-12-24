@@ -15,6 +15,7 @@
   import LiveLoading from "./features/live-loading/LiveLoading.svelte";
   import { COMPACT_QUERY } from "./compact.ts";
   import { sourceFor } from "./data.ts";
+  import { followVisibility } from "./data/live/visibility.ts";
   import type { Tracing } from "./telemetry/index.ts";
   import type { Bench } from "./bench/index.ts";
   let { tracing, bench }: { tracing?: Tracing; bench?: Bench } = $props();
@@ -53,15 +54,11 @@
   let search = $state<HTMLInputElement>();
   let searchPanel = $state<HTMLDivElement>();
   let controls = $state<HTMLDivElement>();
+  // No polling while the tab is hidden (F-25); back from sleep or a
+  // background tab, the source gets fresh data (B-4). Before connect(), so a
+  // page that loads hidden makes no request.
+  onMount(() => followVisibility(document, app.source));
   onMount(() => app.connect());
-  onMount(() => {
-    // Back from sleep or a background tab: the source gets fresh data (B-4).
-    const visible = () => {
-      if (document.visibilityState === "visible") app.source.resume?.();
-    };
-    document.addEventListener("visibilitychange", visible);
-    return () => document.removeEventListener("visibilitychange", visible);
-  });
   onMount(() => bench?.start(app));
   onMount(() => {
     const media = matchMedia(COMPACT_QUERY);

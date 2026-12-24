@@ -13,6 +13,10 @@
 // When the page is back after a pause, `snapshot()` asks for a full snapshot
 // at once instead of a delta at the next scheduled poll (B-4).
 //
+// While the page is hidden, between `hide()` and `show()`, no request starts
+// (F-25). A request under way may finish, but nothing is scheduled after it.
+// `show()` polls at once, or when a backoff or `Retry-After` ends.
+//
 // Nothing ends the loop but `stop()` (B-6): a request without an answer is
 // aborted after `requestTimeoutS`, and an `onEvent` that throws counts as a
 // failed poll. Both wait out the backoff, then poll again.
@@ -97,6 +101,8 @@ export class LivePoller {
   private lastKey: string | undefined;
   private handle: unknown;
   private running = false;
+  /** The page is hidden: no request starts until `show()`. */
+  private hidden = false;
   /** A request is under way. */
   private inFlight = false;
   /** `refresh()` was called during the request under way. */
@@ -128,15 +134,37 @@ export class LivePoller {
     this.now = options.now ?? (() => Date.now() / 1000);
   }
 
-  /** Polls now, then keeps polling until stop(). */
+  /** Polls now, then keeps polling until stop(). While hidden, waits for show(). */
   start(): void {
     if (this.running) return;
     this.running = true;
-    void this.loop();
+    if (!this.hidden) void this.loop();
   }
 
   stop(): void {
     this.running = false;
+    this.cancel();
+  }
+
+  /** The page is hidden: start no request until `show()` (F-25). */
+  hide(): void {
+    this.hidden = true;
+    this.cancel();
+  }
+
+  /**
+   * The page is visible again: poll at once, or when a backoff or
+   * `Retry-After` ends. A request under way schedules the next one itself.
+   * Does nothing if the page was not hidden.
+   */
+  show(): void {
+    if (!this.hidden) return;
+    this.hidden = false;
+    if (!this.running || this.inFlight) return;
+    this.schedule(Math.max(0, this.notBeforeS - this.now()));
+  }
+
+  private cancel(): void {
     if (this.handle !== undefined) this.timer.clear(this.handle);
     this.handle = undefined;
   }
@@ -148,7 +176,7 @@ export class LivePoller {
    * and never before a backoff or `Retry-After` ends.
    */
   refresh(): void {
-    if (!this.running) return;
+    if (!this.running || this.hidden) return;
     if (this.inFlight) {
       this.refreshPending = true;
       return;
@@ -170,6 +198,7 @@ export class LivePoller {
   snapshot(): void {
     if (!this.running) return;
     this.wantFull = true;
+    if (this.hidden) return; // `show()` polls at once.
     if (this.inFlight) {
       this.refreshPending = true;
       return;
@@ -183,7 +212,7 @@ export class LivePoller {
   }
 
   private async loop(): Promise<void> {
-    if (!this.running) return;
+    if (!this.running || this.hidden) return;
     this.handle = undefined;
     this.inFlight = true;
     this.refreshPending = false;
@@ -197,6 +226,11 @@ export class LivePoller {
     }
     if (!this.running) return;
     this.dueS = this.now() + waitS;
+    if (this.hidden) {
+      // `show()` polls at once; a refresh is not needed before that.
+      this.refreshPending = false;
+      return;
+    }
     this.schedule(waitS);
     if (this.refreshPending) {
       this.refreshPending = false;

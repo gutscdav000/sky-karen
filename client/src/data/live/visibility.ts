@@ -1,5 +1,5 @@
 // F-25: the live source polls only while the page is visible.
-import type { Source } from "../../domain/source.ts";
+import type { FlightSource } from "../../domain/source.ts";
 
 /** The part of `document` this needs. */
 export type VisibilityTarget = Pick<
@@ -14,7 +14,13 @@ export type VisibilityTarget = Pick<
  */
 export function followVisibility(
   doc: VisibilityTarget,
-  source: Pick<Source, "pause" | "resume">,
+  source: Pick<FlightSource, "pause" | "resume">,
 ): () => void {
-  throw new Error("not implemented");
+  const change = () => {
+    if (doc.visibilityState === "visible") source.resume?.();
+    else source.pause?.();
+  };
+  if (doc.visibilityState !== "visible") source.pause?.();
+  doc.addEventListener("visibilitychange", change);
+  return () => doc.removeEventListener("visibilitychange", change);
 }

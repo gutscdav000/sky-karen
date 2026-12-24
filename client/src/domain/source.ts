@@ -102,9 +102,12 @@ export interface FlightSource {
    * markers. Same values as `position(t)` of each flight.
    */
   fleetFrame?(t: number): FleetFrame;
+  /** Live sources only: the page is hidden; make no requests until `resume()`. */
+  pause?(): void;
   /**
    * Live sources only: the page is visible again, perhaps after a long
-   * pause. The source gets fresh data at once if its data is old.
+   * pause. The source asks at once if it was paused, and gets fresh data at
+   * once if its data is old.
    */
   resume?(): void;
   /** Live sources only: where the motion model runs, `main` or `worker`. */

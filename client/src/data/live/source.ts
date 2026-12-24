@@ -400,25 +400,35 @@ export class LiveSource implements FlightSource {
     this.poller.refresh();
   }
 
+  /** The page is hidden: no request starts until `resume()` (F-25). */
+  pause(): void {
+    this.poller.hide();
+  }
+
   /**
-   * The page is visible again. If no poll was applied for more than two poll
-   * intervals (the device slept, or the browser stopped the tab), every
-   * track is older than the motion model keeps one: the next frame would
-   * drop all aircraft, and the selection with them (B-4). Instead the poller
-   * asks for a full snapshot at once, and the aircraft stay where they were
-   * last drawn until it is applied, for `staleRemoveS` at most.
+   * The page is visible again. After `pause()`, the poller asks at once
+   * (F-25). If no poll was applied for more than two poll intervals (the
+   * device slept, or the browser stopped the tab), every track is older
+   * than the motion model keeps one: the next frame would drop all aircraft,
+   * and the selection with them (B-4). Instead the poller asks for a full
+   * snapshot at once, and the aircraft stay where they were last drawn
+   * until it is applied, for `staleRemoveS` at most.
    */
   resume(): void {
-    if (this.appliedS === undefined || this.lastServerTime === undefined)
-      return;
     const nowS = this.now();
     const { nextPollS, staleRemoveS } = this.model.config;
-    if (nowS - this.appliedS <= 2 * nextPollS) return;
-    this.hold ??= {
-      serverNow: this.drawnServerNow ?? this.lastServerTime,
-      untilS: nowS + staleRemoveS,
-    };
-    this.poller.snapshot();
+    if (
+      this.appliedS !== undefined &&
+      this.lastServerTime !== undefined &&
+      nowS - this.appliedS > 2 * nextPollS
+    ) {
+      this.hold ??= {
+        serverNow: this.drawnServerNow ?? this.lastServerTime,
+        untilS: nowS + staleRemoveS,
+      };
+      this.poller.snapshot();
+    }
+    this.poller.show();
   }
 
   subscribe(listener: () => void): () => void {
