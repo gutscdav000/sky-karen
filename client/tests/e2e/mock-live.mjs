@@ -61,6 +61,8 @@ export async function mockLive(browser, url) {
       (a) => document.querySelector("#alt")?.textContent !== a,
       alt,
     );
+    // F-20: it draws a comet tail behind it from the drawn positions.
+    await page.locator("#map[data-comet-tail]").waitFor();
     await page.locator("#chase").click();
     assert.ok(
       await page.getByRole("button", { name: "Exit chase" }).isVisible(),
@@ -71,6 +73,8 @@ export async function mockLive(browser, url) {
     assert.equal(await page.locator("h2").textContent(), "RYR12KP");
     await setMockStep(page, 4);
     await page.locator("h2").waitFor({ state: "detached" });
+    // The tail goes with it.
+    await page.locator("#map:not([data-comet-tail])").waitFor();
     assert.equal(
       await page.getByRole("button", { name: "Exit chase" }).count(),
       0,
