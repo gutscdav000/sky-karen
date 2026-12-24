@@ -32,6 +32,12 @@ export interface FeedState {
    * server reports; `error` while requests fail (old aircraft fade out).
    */
   status: "connecting" | "ok" | "degraded" | "stale" | "error";
+  /**
+   * The server's credit governor tier from the last response. `reduced` and
+   * `low` mean slower polling to save credits, which is not a failure.
+   * Undefined until the first response.
+   */
+  tier?: "full" | "reduced" | "low" | "exhausted" | "not_started";
   /** Data sources that the app must credit while it shows this data. */
   attribution: readonly string[];
   /** A short text for the last failure, if status is `error`. */
@@ -96,6 +102,11 @@ export interface FlightSource {
    * markers. Same values as `position(t)` of each flight.
    */
   fleetFrame?(t: number): FleetFrame;
+  /**
+   * Live sources only: the page is visible again, perhaps after a long
+   * pause. The source gets fresh data at once if its data is old.
+   */
+  resume?(): void;
   /** Live sources only: where the motion model runs, `main` or `worker`. */
   motionMode?(): "main" | "worker";
   /** The current flights. The array is replaced, not mutated, on update. */

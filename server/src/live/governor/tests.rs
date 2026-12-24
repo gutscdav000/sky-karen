@@ -244,6 +244,55 @@ fn viewers_idle_for_the_timeout_stop_both_lanes() {
     assert_eq!(d.wake_at(), None);
 }
 
+#[test]
+fn a_viewer_polling_every_next_poll_s_in_the_low_tier_stays_active() {
+    let mut gov = with_header(500);
+    let seen = t0();
+    let d = gov.decide(seen, &[viewer(seen)]);
+    assert_eq!(d.tier, Tier::Low);
+    assert_eq!(d.next_poll_s(), 120);
+    send_all(&mut gov, seen, &d, Some(496));
+
+    // The client waits `next_poll_s` between requests, so the server last
+    // saw it almost 120 s ago: longer than the configured idle timeout.
+    assert!(secs(119) > gov.config().idle_timeout);
+    let d = gov.decide(seen + secs(119), &[viewer(seen)]);
+    assert_eq!(d.overview, LaneAction::WaitUntil(seen + secs(120)));
+
+    // Its next request is a little late; the overview poll is due and runs.
+    let d = gov.decide(seen + secs(125), &[viewer(seen)]);
+    assert_eq!(poll(d.overview).kind, PollKind::Scheduled);
+}
+
+#[test]
+fn the_idle_timeout_is_never_shorter_than_one_and_a_quarter_poll_intervals() {
+    let at = t0();
+    // Full (30 s) and reduced (60 s): the configured 90 s.
+    assert_eq!(with_header(3_000).idle_timeout(at), secs(90));
+    assert_eq!(with_header(1_500).idle_timeout(at), secs(90));
+    // Low and exhausted (120 s): the interval plus a quarter of it.
+    assert_eq!(with_header(500).idle_timeout(at), secs(150));
+    assert_eq!(with_header(100).idle_timeout(at), secs(150));
+
+    // The end-to-end run: 5 s polls and a 6 s timeout.
+    let config = GovernorConfig {
+        overview_interval: secs(5),
+        idle_timeout: secs(6),
+        ..GovernorConfig::default()
+    };
+    assert_eq!(
+        governor_with(config).idle_timeout(at),
+        SignedDuration::from_millis(6_250)
+    );
+
+    // A longer configured timeout wins.
+    let config = GovernorConfig {
+        idle_timeout: secs(300),
+        ..GovernorConfig::default()
+    };
+    assert_eq!(governor_with(config).idle_timeout(at), secs(300));
+}
+
 // ---- Schedules and tiers ----------------------------------------------------
 
 #[test]
@@ -357,6 +406,43 @@ fn exhausted_budget_is_stale_and_probes_one_credit_per_hour() {
 }
 
 #[test]
+fn slower_polling_to_save_credits_is_not_a_failure() {
+    // Full, reduced and low: the governor polls as planned, so the status
+    // is ok. Only the tier says that it saves credits.
+    for (remaining, tier) in [
+        (3_000, Tier::Full),
+        (1_500, Tier::Reduced),
+        (500, Tier::Low),
+    ] {
+        let mut gov = with_header(remaining);
+        let d = gov.decide(t0(), &[viewer(t0())]);
+        assert_eq!(d.tier, tier);
+        assert_eq!(d.status, Status::Ok, "{tier}");
+        assert_eq!(gov.status(t0()), Status::Ok, "{tier}");
+    }
+    assert_eq!(with_header(401).status(t0()), Status::Stale);
+}
+
+#[test]
+fn a_429_pause_is_degraded_in_every_tier_that_polls() {
+    for remaining in [3_000, 1_500, 500] {
+        let mut gov = with_header(remaining);
+        let now = t0();
+        let d = gov.decide(now, &[viewer(now)]);
+        gov.record_poll(
+            now,
+            &poll(d.overview),
+            Outcome::RateLimited {
+                retry_after: Some(secs(60)),
+            },
+        );
+        assert_eq!(gov.status(now + secs(1)), Status::Degraded, "{remaining}");
+        // Pause: 60 s plus the 3 s test jitter.
+        assert_eq!(gov.status(now + secs(64)), Status::Ok, "{remaining}");
+    }
+}
+
+#[test]
 fn probe_without_a_focus_target_uses_the_view_centre() {
     let mut gov = with_header(100);
     let d = gov.decide(t0(), &[viewer(t0())]);
@@ -399,16 +485,19 @@ fn overview_and_focus_never_overdraw_the_reserve_together() {
 // ---- Balance ----------------------------------------------------------------
 
 #[test]
-fn balance_is_the_smaller_of_header_and_ledger() {
+fn balance_follows_the_header_and_the_spends_after_it() {
     let mut gov = governor();
     let p = Poll {
         lane: Lane::Overview,
         query: StatesQuery::latest(Area::Global),
         kind: PollKind::Scheduled,
     };
-    // Header higher than the ledger: the ledger wins.
+    // No header yet: the own ledger.
+    gov.record_poll(t0() - secs(30), &p, ok(None));
+    assert_eq!(gov.balance(t0() - secs(30)), 3_996);
+    // Header higher than the ledger: the header wins.
     gov.record_poll(t0(), &p, ok(Some(4_000)));
-    assert_eq!(gov.balance(t0()), 3_996);
+    assert_eq!(gov.balance(t0()), 4_000);
     // Header lower than the ledger: the header wins.
     gov.record_poll(t0() + secs(30), &p, ok(Some(1_000)));
     assert_eq!(gov.balance(t0() + secs(30)), 1_000);
@@ -417,6 +506,145 @@ fn balance_is_the_smaller_of_header_and_ledger() {
     assert_eq!(gov.balance(t0() + secs(60)), 996);
     gov.record_poll(t0() + secs(90), &p, Outcome::Failed);
     assert_eq!(gov.balance(t0() + secs(90)), 992);
+}
+
+fn overview_poll() -> Poll {
+    Poll {
+        lane: Lane::Overview,
+        query: StatesQuery::latest(Area::Global),
+        kind: PollKind::Scheduled,
+    }
+}
+
+/// A governor whose own ledger is nearly empty: 950 charged failures, 30 s
+/// apart, ending at the returned time. No response ever carried a header.
+fn with_drained_ledger() -> (Governor<FixedJitter>, Timestamp) {
+    let mut gov = governor();
+    let mut at = t0();
+    for _ in 0..950 {
+        at += secs(30);
+        gov.record_poll(at, &overview_poll(), Outcome::Failed);
+    }
+    assert_eq!(gov.balance(at), 200);
+    assert_eq!(gov.tier(at), Tier::Exhausted);
+    (gov, at)
+}
+
+#[test]
+fn two_hundred_unsent_polls_leave_the_balance_unchanged() {
+    let mut gov = governor();
+    let mut at = t0();
+    for _ in 0..200 {
+        at += secs(30);
+        gov.record_poll(at, &overview_poll(), Outcome::NotSent);
+    }
+    assert_eq!(gov.balance(at), 4_000);
+    assert_eq!(gov.ledger_spent(at), 0);
+    assert_eq!(gov.tier(at), Tier::Full);
+}
+
+#[test]
+fn unsent_polls_do_not_come_off_the_header_estimate() {
+    let mut gov = governor();
+    gov.record_poll(t0(), &overview_poll(), ok(Some(3_000)));
+    for n in 1..=200 {
+        gov.record_poll(t0() + secs(30 * n), &overview_poll(), Outcome::NotSent);
+    }
+    assert_eq!(gov.balance(t0() + secs(6_000)), 3_000);
+}
+
+#[test]
+fn an_unsent_poll_still_waits_one_interval_before_the_retry() {
+    let mut gov = governor();
+    let first = gov.decide(t0(), &[viewer(t0())]);
+    gov.record_poll(t0(), &poll(first.overview), Outcome::NotSent);
+    let next = gov.decide(t0() + secs(1), &[viewer(t0() + secs(1))]);
+    assert_eq!(next.overview, LaneAction::WaitUntil(t0() + secs(30)));
+}
+
+#[test]
+fn a_failure_after_the_request_was_sent_is_still_charged() {
+    let mut gov = governor();
+    gov.record_poll(t0(), &overview_poll(), Outcome::Failed);
+    assert_eq!(gov.balance(t0()), 3_996);
+    assert_eq!(gov.ledger_spent(t0()), 4);
+}
+
+#[test]
+fn a_header_above_the_ledger_raises_the_balance() {
+    let (mut gov, at) = with_drained_ledger();
+    let now = at + secs(30);
+    gov.record_poll(now, &overview_poll(), ok(Some(3_000)));
+    assert_eq!(gov.balance(now), 3_000);
+}
+
+#[test]
+fn the_tier_leaves_exhausted_once_a_header_shows_credits() {
+    let (mut gov, at) = with_drained_ledger();
+    let now = at + SignedDuration::from_hours(1);
+    let exhausted = gov.decide(now, &[viewer(now)]);
+    assert_eq!(exhausted.tier, Tier::Exhausted);
+    assert_eq!(exhausted.status, Status::Stale);
+    // Only reserve polls run: the cold start and the hourly probe.
+    let polls: Vec<Poll> = exhausted.polls().collect();
+    assert!(polls.iter().all(|p| p.kind != PollKind::Scheduled));
+    assert_ne!(polls, []);
+
+    // OpenSky answers them: about 3,000 credits are left.
+    for p in &polls {
+        gov.record_poll(now, p, ok(Some(3_000)));
+    }
+
+    assert_eq!(gov.tier(now), Tier::Full);
+    assert_eq!(gov.status(now), Status::Ok);
+    let later = now + secs(30);
+    let resumed = gov.decide(later, &[viewer(later)]);
+    assert_eq!(resumed.tier, Tier::Full);
+    assert_eq!(poll(resumed.overview).kind, PollKind::Scheduled);
+}
+
+#[test]
+fn spends_after_a_header_come_off_it() {
+    let (mut gov, at) = with_drained_ledger();
+    let now = at + secs(30);
+    gov.record_poll(now, &overview_poll(), ok(Some(3_000)));
+    gov.record_poll(now + secs(30), &overview_poll(), ok(None));
+    gov.record_poll(now + secs(60), &overview_poll(), Outcome::Failed);
+    assert_eq!(gov.balance(now + secs(60)), 2_992);
+}
+
+#[test]
+fn a_repeated_header_value_is_not_a_new_reading() {
+    // The source reports the last value it saw. If responses stop carrying
+    // the header, that old value must not count as fresh on every poll.
+    let mut gov = governor();
+    gov.record_poll(t0(), &overview_poll(), ok(Some(3_000)));
+    for n in 1..=3 {
+        gov.record_poll(t0() + secs(30 * n), &overview_poll(), ok(Some(3_000)));
+    }
+    assert_eq!(gov.balance(t0() + secs(90)), 2_988);
+}
+
+#[test]
+fn an_expired_header_does_not_block_a_new_one_of_the_same_value() {
+    let mut gov = governor();
+    gov.record_poll(t0(), &overview_poll(), ok(Some(3_000)));
+    let later = t0() + SignedDuration::from_hours(25);
+    gov.record_poll(later, &overview_poll(), ok(Some(3_000)));
+    assert_eq!(gov.balance(later), 3_000);
+}
+
+#[test]
+fn a_header_older_than_24_hours_no_longer_raises_the_balance() {
+    let (mut gov, at) = with_drained_ledger();
+    let now = at + secs(30);
+    gov.record_poll(now, &overview_poll(), ok(Some(3_000)));
+    // 24 hours on, 100 charged failures in the last hour and no new header.
+    let day = now + SignedDuration::from_hours(24);
+    for n in 0..100 {
+        gov.record_poll(day - secs(30 * n), &overview_poll(), Outcome::Failed);
+    }
+    assert_eq!(gov.balance(day), 3_600, "the ledger alone: 4,000 - 400");
 }
 
 #[test]

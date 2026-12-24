@@ -114,6 +114,7 @@ export class BenchFeed {
       server_time: Math.round(nowS * 10) / 10,
       next_poll_s: this.pollS,
       status: "ok",
+      tier: "full",
       attribution: ["Synthetic benchmark feed"],
       upd: {
         id: ids,

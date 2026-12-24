@@ -1,7 +1,7 @@
 //! The request span: one per HTTP request, a child of the caller's span when
 //! the request carries a W3C `traceparent` header.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use axum::Router;
@@ -56,7 +56,7 @@ fn request_span<B>(request: &Request<B>) -> Span {
         live.body_bytes = Empty,
     );
     if let Some(ip) = client_address(request.headers(), request.extensions().get()) {
-        span.record("client.address", ip);
+        span.record("client.address", tracing::field::display(ip));
     }
     let parent = TraceContextPropagator::new().extract(&HeaderExtractor(request.headers()));
     // Fails only when the span is disabled; then there is nothing to link.
@@ -67,14 +67,15 @@ fn request_span<B>(request: &Request<B>) -> Span {
 /// Behind Cloudflare, the visitor's address is the one Cloudflare's
 /// `CF-Connecting-IP` header names: the connection itself comes from the
 /// proxy. Without the header (a local run), the connection's address.
-fn client_address(headers: &HeaderMap, peer: Option<&ConnectInfo<SocketAddr>>) -> Option<String> {
+pub(super) fn client_address(
+    headers: &HeaderMap,
+    peer: Option<&ConnectInfo<SocketAddr>>,
+) -> Option<IpAddr> {
     headers
         .get(CF_CONNECTING_IP)
         .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|ip| ip.parse::<std::net::IpAddr>().is_ok())
-        .map(str::to_owned)
-        .or_else(|| peer.map(|ConnectInfo(addr)| addr.ip().to_string()))
+        .and_then(|ip| ip.trim().parse().ok())
+        .or_else(|| peer.map(|ConnectInfo(addr)| addr.ip()))
 }
 
 const CF_CONNECTING_IP: &str = "cf-connecting-ip";

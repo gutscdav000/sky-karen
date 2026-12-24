@@ -170,11 +170,29 @@ describe("LiveSource", () => {
     s.onPoll({ kind: "not-modified" });
     expect(s.feed()).toEqual({
       status: "stale",
+      tier: "reduced",
       attribution: ["OpenSky Network"],
       ready: false,
     });
     expect(calls).toBe(4);
     stop();
+  });
+
+  test("the governor tier reaches feed() and survives a failure and a 304", () => {
+    const s = source();
+    expect(s.feed().tier).toBeUndefined();
+    data(s, { ...full, tier: "reduced" });
+    expect(s.feed()).toMatchObject({ status: "ok", tier: "reduced" });
+    s.onPoll({
+      kind: "failure",
+      result: { kind: "network", message: "offline" },
+      retryInS: 4,
+    });
+    expect(s.feed()).toMatchObject({ status: "error", tier: "reduced" });
+    s.onPoll({ kind: "not-modified" });
+    expect(s.feed()).toMatchObject({ status: "ok", tier: "reduced" });
+    data(s, { ...delta, tier: "full" });
+    expect(s.feed().tier).toBe("full");
   });
 
   test("a stale aircraft fades and then leaves the list", () => {

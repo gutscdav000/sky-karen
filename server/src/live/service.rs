@@ -101,7 +101,8 @@ pub struct LiveStatus {
     /// The health of the live data, as the contract defines it: `stale` when
     /// the governor is out of budget or the newest overview data is older
     /// than two overview intervals; `degraded` when a lane is paused after a
-    /// 429 or the last poll failed; `ok` otherwise.
+    /// 429 or the last poll failed; `ok` otherwise. Slower polling in the
+    /// reduced and low tiers is not a failure: `tier` reports it.
     pub status: Status,
     /// The governor's own view: it knows only budget and rate limits.
     pub governor_status: Status,
@@ -169,7 +170,7 @@ struct Control {
 
 impl Control {
     fn drop_idle_viewers(&mut self, now: Timestamp) {
-        let idle_timeout = self.governor.config().idle_timeout;
+        let idle_timeout = self.governor.idle_timeout(now);
         self.viewers
             .retain(|_, viewer| now.duration_since(viewer.last_seen) < idle_timeout);
     }
@@ -451,6 +452,7 @@ impl<S: StatesSource> LiveService<S> {
             Err(opensky::Error::RateLimited { retry_after, .. }) => Outcome::RateLimited {
                 retry_after: retry_after.and_then(|d| SignedDuration::try_from(d).ok()),
             },
+            Err(error) if error.not_sent() => Outcome::NotSent,
             Err(_) => Outcome::Failed,
         };
         log_poll(&poll, &outcome, result, remaining, elapsed_ms);
@@ -538,6 +540,7 @@ fn log_poll(
             credits_remaining,
             elapsed_ms,
             %error,
+            charged = *outcome == Outcome::Failed,
             outcome = "failed",
             "OpenSky states poll",
         ),

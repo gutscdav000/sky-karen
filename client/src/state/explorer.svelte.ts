@@ -163,8 +163,8 @@ export class Explorer {
     if (chasing) this.chase(false);
   }
   /**
-   * Live sources only: the static details of one aircraft. The source caches
-   * them, so each address is fetched once per session.
+   * Live sources only: the details of one aircraft. The source caches them
+   * for a few minutes.
    */
   loadDetails(icao24: string): Promise<DetailsResult> | undefined {
     const result = this.source.details?.(icao24);

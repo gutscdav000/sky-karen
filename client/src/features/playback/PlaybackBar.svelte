@@ -5,6 +5,7 @@
   import type { Explorer } from "../../state/explorer.svelte";
   import { credits } from "../flight-mode/view.ts";
   import { altitudeFt, flightLevel, knots } from "../flight-details/format.ts";
+  import { feedBadge } from "./feed.ts";
   import { barFraction } from "./scrub.ts";
   let { app }: { app: Explorer } = $props();
   // Flight mode with a trace: the bar scrubs the tracked aircraft's trace.
@@ -27,20 +28,8 @@
     return PHASE_TEXT[scrub.phase] + height + speed;
   });
   const delay = $derived(Math.round(app.delayS ?? 0));
-  const FEED_TEXT = {
-    connecting: "Connecting…",
-    degraded: "Degraded",
-    stale: "Stale data",
-    error: "Offline",
-  } as const;
-  const FEED_HELP = {
-    connecting: "Waiting for the first live data.",
-    degraded:
-      "The server reduced its service, for example a longer poll interval.",
-    stale: "The newest upstream data is old. Positions can be far behind.",
-    error: "Live data requests fail. Aircraft fade out as their data ages.",
-  } as const;
   const feed = $derived(app.feed);
+  const badge = $derived(feed ? feedBadge(feed) : null);
   // The feed's credits, and the trace's while flight mode shows one.
   const credited = $derived(
     credits(feed?.attribution ?? [], app.traceAttribution),
@@ -138,14 +127,9 @@
     >
       LIVE · ~{delay}s
     </span>
-    {#if feed && feed.status !== "ok"}
-      <span
-        id="feed"
-        class={feed.status}
-        role="status"
-        title={feed.message ?? FEED_HELP[feed.status]}
-      >
-        {FEED_TEXT[feed.status]}
+    {#if badge}
+      <span id="feed" class={badge.kind} role="status" title={badge.help}>
+        {badge.text}
       </span>
     {/if}
   {/if}

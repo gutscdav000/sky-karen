@@ -14,7 +14,8 @@
 //!    request of that epoch. It holds one pre-rendered row per aircraft and
 //!    its label metadata.
 //! 4. The response is a full snapshot when `since` is missing or outside the
-//!    store's change history, else a delta.
+//!    store's change history, or when a `bbox` delta could not name every
+//!    aircraft that left the box (see below), else a delta.
 //!
 //! # Encoding once
 //!
@@ -38,9 +39,19 @@
 //! The store keeps only the last few positions of each aircraft, not where
 //! each client last saw it. A delta with a `bbox` therefore puts an updated
 //! aircraft that is now outside the box in `rm` when any of its kept
-//! positions is inside the box, and sends `meta` for every row in `upd`. A
-//! client that changes its `bbox` should ask for a full snapshot (no
-//! `since`).
+//! positions is inside the box.
+//!
+//! That only works while the position the client last saw is still kept.
+//! - When `since` is as many epochs back as the store keeps positions per
+//!   aircraft, or more, an aircraft may have dropped that position. The
+//!   response is then a full snapshot of the box: naming every updated
+//!   aircraft outside the box in `rm` would be far larger.
+//! - Otherwise, an updated aircraft outside the box whose kept positions
+//!   are all newer than `since` has a new or restarted track. It goes in
+//!   `rm` too, so `rm` can name an aircraft the client never had.
+//!
+//! A delta with a `bbox` sends `meta` for every row in `upd`. A client that
+//! changes its `bbox` should ask for a full snapshot (no `since`).
 
 use std::collections::HashMap;
 use std::collections::hash_map::RandomState;
@@ -347,6 +358,8 @@ struct Row {
     store_stale: bool,
     /// Every kept position, oldest first; the last is the current one.
     positions: Vec<Position>,
+    /// The epoch at which the oldest of `positions` was accepted.
+    oldest_epoch: u64,
     /// The `meta` object as JSON, `None` when every field is unknown.
     meta: Option<Arc<str>>,
     /// The epoch at which `meta` last changed.
@@ -435,6 +448,7 @@ fn render_row(icao24: Icao24, tracked: &TrackedAircraft, meta: &MetaEntry) -> Ro
         t: sample.time.as_second(),
         store_stale: tracked.is_stale(),
         positions: tracked.samples().map(|s| s.position).collect(),
+        oldest_epoch: tracked.oldest_sample_epoch(),
         meta: meta.json.clone(),
         meta_changed: meta.changed,
     }
@@ -531,7 +545,7 @@ impl LiveEndpoint {
 
     /// Brings the table up to the store's epoch and reads what the request
     /// needs. `None` while the store has no snapshot yet.
-    fn read(&self, sources: &AircraftSources, since: Option<u64>) -> Option<Read> {
+    fn read(&self, sources: &AircraftSources, query: &LiveQuery) -> Option<Read> {
         let mut cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
         let mut result = None;
         self.feed.with_store(&mut |store| {
@@ -542,7 +556,15 @@ impl LiveEndpoint {
                 rebuild(&mut cache, store, sources);
             }
             let table = Arc::clone(cache.table.as_ref().expect("rebuilt above"));
-            let delta = since
+            // With a `bbox`, a delta is only exact while every aircraft
+            // still holds the position the client last saw.
+            let kept =
+                u64::try_from(store.config().samples_per_aircraft.max(1)).unwrap_or(u64::MAX);
+            let exact =
+                |since: &u64| query.bbox.is_none() || store.epoch().saturating_sub(*since) < kept;
+            let delta = query
+                .since
+                .filter(exact)
                 .and_then(|since| store.changes_since(since))
                 .map(|changes| Delta {
                     since: changes.since,
@@ -695,7 +717,9 @@ fn select<'a>(table: &'a EpochTable, read: &Read, query: &LiveQuery) -> Selectio
                     || selected.is_some_and(|s| s.icao24 == row.icao24)
                 {
                     selection.upd.push(row);
-                } else if row.positions.iter().any(|p| contains(bbox, *p)) {
+                } else if row.oldest_epoch > delta.since
+                    || row.positions.iter().any(|p| contains(bbox, *p))
+                {
                     selection.rm.push(row.icao24);
                 }
             }
@@ -767,10 +791,11 @@ fn write_head(out: &mut String, epoch: u64, full: bool, now: Timestamp, status: 
     let _ = write!(
         out,
         "{{\"v\":1,\"epoch\":{epoch},\"full\":{full},\"server_time\":{},\"next_poll_s\":{},\
-         \"status\":\"{}\",\"attribution\":[\"{}\"],",
+         \"status\":\"{}\",\"tier\":\"{}\",\"attribution\":[\"{}\"],",
         unix_seconds(now),
         status.next_poll_s.max(1),
         status_name(status.status),
+        status.tier,
         source::OPENSKY,
     );
 }
@@ -794,6 +819,7 @@ fn etag(epoch: u64, query: &LiveQuery, status: &LiveStatus) -> String {
         .hash(&mut hasher);
     query.sel.hash(&mut hasher);
     status_name(status.status).hash(&mut hasher);
+    status.tier.hash(&mut hasher);
     status.next_poll_s.hash(&mut hasher);
     format!("\"{epoch}-{:016x}\"", hasher.finish())
 }
@@ -851,7 +877,7 @@ pub(super) async fn get_live(
 
     let selected = query.sel.and_then(|sel| {
         endpoint
-            .read(&state.aircraft, query.since)?
+            .read(&state.aircraft, &query)?
             .table
             .get(sel)
             .map(Row::position)
@@ -860,7 +886,7 @@ pub(super) async fn get_live(
     // A viewer after idle time (or the first one) has just woken the poll
     // loop: answer with the data that poll brings, not the old snapshot.
     endpoint.feed.wait_for_current(CURRENT_WAIT).await;
-    let read = endpoint.read(&state.aircraft, query.since);
+    let read = endpoint.read(&state.aircraft, &query);
     let status = endpoint.feed.live_status();
     let Some(read) = read else {
         return Err(no_data_error(&status));

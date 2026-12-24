@@ -25,19 +25,34 @@
 //! # Budget
 //!
 //! OpenSky gives 4,000 states credits per day. The reset time is unknown, so
-//! the governor assumes a rolling 24-hour window. The balance is the smaller of
-//! two estimates:
+//! the governor assumes a rolling 24-hour window. The balance is one of two
+//! estimates:
 //!
 //! - the last `X-Rate-Limit-Remaining` header, less the credits the governor
-//!   spent after it (a header older than 24 hours is ignored);
-//! - the daily budget less the governor's own spends in the last 24 hours.
+//!   spent after it. This is OpenSky's own count, so the balance follows it
+//!   up and down.
+//! - the daily budget less the governor's own spends in the last 24 hours:
+//!   the own ledger. It is used when no header is known, or when the header
+//!   is older than 24 hours.
+//!
+//! A header only ages while no response brings a new one. In that time the
+//! header estimate can only be too low, never too high: every charged poll
+//! comes off it, and it does not count credits that OpenSky gives back. A
+//! value equal to the last one is not a new reading, because the source
+//! reports the last value it saw even if a response had no header.
+//!
+//! A poll is charged when OpenSky answered with data or may have worked on
+//! the request: an error status other than 429, a timeout after the request
+//! went out, a body that does not parse. A poll that never reached OpenSky
+//! ([`Outcome::NotSent`]: no connection, rejected credentials) and a 429 cost
+//! nothing.
 //!
 //! The governor never starts a scheduled poll that would take the balance below
 //! the reserve (400 credits). Only two kinds of poll can use the reserve: the
 //! cold-start global poll when the first viewer arrives (at most once per hour)
 //! and the hourly 1-credit probe when the budget is exhausted. Each poll needs
-//! the balance to cover its cost, so no rolling 24-hour window has spends above
-//! the daily budget.
+//! the balance to cover its cost. Without a header, no rolling 24-hour window
+//! has spends above the daily budget; with one, OpenSky's count decides.
 //!
 //! At the default rates the cost is:
 //!
@@ -82,6 +97,11 @@ use crate::opensky::{Area, StatesQuery};
 /// The shortest poll interval: OpenSky states have a 5-second resolution.
 pub const MIN_INTERVAL: SignedDuration = SignedDuration::from_secs(5);
 
+/// A viewer counts for at least the overview interval plus this fraction of
+/// it (a quarter), so a client that polls every `next_poll_s` stays a viewer
+/// between its requests, also when a request is a little late.
+const IDLE_MARGIN_DIVISOR: i32 = 4;
+
 /// The window the governor assumes for the daily budget.
 const BUDGET_WINDOW: SignedDuration = SignedDuration::from_hours(24);
 
@@ -98,7 +118,9 @@ pub struct GovernorConfig {
     /// Credits that scheduled polls never use. Default 400.
     pub reserve: u32,
     /// A viewer not seen for this long no longer counts. When no viewer
-    /// counts, both lanes stop. Default 90 s.
+    /// counts, both lanes stop. Default 90 s. The governor uses a longer
+    /// time while the overview interval is long: see
+    /// [`Governor::idle_timeout`].
     pub idle_timeout: SignedDuration,
     /// Credits per rolling 24 hours. Default 4,000.
     pub daily_budget: u32,
@@ -258,7 +280,8 @@ impl fmt::Display for Tier {
 /// The health of the live data, for clients.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Status {
-    /// Polling runs as planned.
+    /// Polling runs as planned. The plan can be slower than the full rate:
+    /// [`Tier::Reduced`] and [`Tier::Low`] save credits and are not failures.
     Ok,
     /// A lane is paused after a 429.
     Degraded,
@@ -427,9 +450,13 @@ pub enum Outcome {
         /// The `X-Rate-Limit-Retry-After-Seconds` value, if any.
         retry_after: Option<SignedDuration>,
     },
-    /// Any other failure. The governor counts the cost as spent, because it
-    /// cannot know whether OpenSky charged for the request.
+    /// A failure after the request may have reached OpenSky. The governor
+    /// counts the cost as spent, because it cannot know whether OpenSky
+    /// charged for the request.
     Failed,
+    /// The request never reached OpenSky, so it cost nothing. See
+    /// [`Error::not_sent`](crate::opensky::Error::not_sent).
+    NotSent,
 }
 
 /// A source of random jitter for 429 pauses. Tests inject a fixed one.
@@ -536,20 +563,21 @@ impl<J: Jitter> Governor<J> {
 
     /// Decides what each lane does at `now`, given the current viewers.
     ///
-    /// Viewers not seen within the idle timeout do not count. Without a
-    /// counting viewer, both lanes are [`LaneAction::Off`].
+    /// Viewers not seen within the [idle timeout](Self::idle_timeout) do not
+    /// count. Without a counting viewer, both lanes are [`LaneAction::Off`].
     pub fn decide(&mut self, now: Timestamp, viewers: &[Viewer]) -> Decision {
         self.prune(now);
+        let balance = self.balance(now);
+        let tier = self.tier_for(balance);
+        let overview_interval = self.overview_interval_for(tier);
+        let idle_timeout = self.idle_timeout_for(overview_interval);
         let active: Vec<&Viewer> = viewers
             .iter()
-            .filter(|viewer| now.duration_since(viewer.last_seen) < self.config.idle_timeout)
+            .filter(|viewer| now.duration_since(viewer.last_seen) < idle_timeout)
             .collect();
         self.update_session(now, !active.is_empty());
 
-        let balance = self.balance(now);
-        let tier = self.tier_for(balance);
         let status = self.status_for(now, tier);
-        let overview_interval = self.overview_interval_for(tier);
         let mut decision = Decision {
             overview: LaneAction::Off,
             focus: LaneAction::Off,
@@ -582,7 +610,12 @@ impl<J: Jitter> Governor<J> {
             Outcome::Ok { remaining } => {
                 lane.paused_until = None;
                 self.spend(at, poll.cost());
-                if let Some(remaining) = remaining {
+                // Within the window only: an expired header must not block
+                // a new one of the same value.
+                let repeated = self.header.is_some_and(|header| {
+                    header.at > at - BUDGET_WINDOW && Some(header.remaining) == remaining
+                });
+                if let Some(remaining) = remaining.filter(|_| !repeated) {
                     self.header = Some(Header {
                         at,
                         remaining,
@@ -604,6 +637,7 @@ impl<J: Jitter> Governor<J> {
                 self.lane_mut(poll.lane).paused_until = Some(at + wait + jitter);
             }
             Outcome::Failed => self.spend(at, poll.cost()),
+            Outcome::NotSent => {}
         }
         match poll.kind {
             PollKind::Scheduled => {}
@@ -615,8 +649,8 @@ impl<J: Jitter> Governor<J> {
         }
     }
 
-    /// The estimated balance at `now`: the smaller of the header estimate and
-    /// the own-ledger estimate.
+    /// The estimated balance at `now`: the header estimate if a header from
+    /// the last 24 hours is known, the own-ledger estimate otherwise.
     #[must_use]
     pub fn balance(&self, now: Timestamp) -> u32 {
         let window_start = now - BUDGET_WINDOW;
@@ -628,7 +662,7 @@ impl<J: Jitter> Governor<J> {
             .header
             .filter(|header| header.at > window_start)
             .map(|header| header.remaining.saturating_sub(header.spent_since));
-        header.map_or(ledger, |header| header.min(ledger))
+        header.unwrap_or(ledger)
     }
 
     /// Credits the governor's own ledger counts as spent in the 24 hours
@@ -669,6 +703,16 @@ impl<J: Jitter> Governor<J> {
         self.overview_interval_for(self.tier(now))
     }
 
+    /// How long a viewer counts after it was last seen, at `now`: the
+    /// configured idle timeout, or 1.25 overview intervals if that is longer
+    /// (150 s at the default low-tier interval of 120 s). Clients poll once
+    /// per overview interval (`next_poll_s`), so a shorter time would count
+    /// a polling viewer as gone between its polls.
+    #[must_use]
+    pub fn idle_timeout(&self, now: Timestamp) -> SignedDuration {
+        self.idle_timeout_for(self.overview_interval(now))
+    }
+
     /// Whether the overview lane can send a poll at `now` once one is due: it
     /// is not paused after a 429, and the tier pays for it or a cold start is
     /// pending.
@@ -702,6 +746,13 @@ impl<J: Jitter> Governor<J> {
         } else {
             Status::Ok
         }
+    }
+
+    fn idle_timeout_for(&self, overview_interval: SignedDuration) -> SignedDuration {
+        let margin = overview_interval / IDLE_MARGIN_DIVISOR;
+        self.config
+            .idle_timeout
+            .max(overview_interval.saturating_add(margin))
     }
 
     fn overview_interval_for(&self, tier: Tier) -> SignedDuration {

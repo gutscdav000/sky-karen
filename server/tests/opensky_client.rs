@@ -406,6 +406,139 @@ async fn server_errors_carry_status_and_body() {
     }
 }
 
+// ---- Did the request reach OpenSky? (S-12) ---------------------------------
+
+/// An address on this machine that refuses connections: the port of a
+/// listener that was just closed.
+fn refused_url(path: &str) -> Url {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    Url::parse(&format!("http://127.0.0.1:{port}{path}")).unwrap()
+}
+
+#[tokio::test]
+async fn a_refused_connection_is_not_sent() {
+    let server = MockServer::start().await;
+    mount_token(&server, "t1", 1).await;
+    let client = Client::builder(Credentials::new("test-client", "test-secret"))
+        .api_base_url(refused_url("/api"))
+        .token_url(server_url(&server, "/token"))
+        .build()
+        .unwrap();
+
+    let error = client.states(&new_york()).await.unwrap_err();
+    assert!(matches!(error, Error::Transport(_)), "{error:?}");
+    assert!(error.not_sent(), "{error:?}");
+}
+
+#[tokio::test]
+async fn a_refused_token_connection_is_not_sent() {
+    let client = Client::builder(Credentials::new("test-client", "test-secret"))
+        .api_base_url(refused_url("/api"))
+        .token_url(refused_url("/token"))
+        .build()
+        .unwrap();
+
+    let error = client.states(&new_york()).await.unwrap_err();
+    assert!(matches!(error, Error::Transport(_)), "{error:?}");
+    assert!(error.not_sent(), "{error:?}");
+}
+
+#[tokio::test]
+async fn a_host_that_does_not_resolve_is_not_sent() {
+    // `.invalid` never resolves (RFC 2606), so no packet leaves for it.
+    let url = |path: &str| Url::parse(&format!("http://opensky.invalid{path}")).unwrap();
+    let client = Client::builder(Credentials::new("test-client", "test-secret"))
+        .api_base_url(url("/api"))
+        .token_url(url("/token"))
+        .build()
+        .unwrap();
+
+    let error = client.states(&new_york()).await.unwrap_err();
+    assert!(matches!(error, Error::Transport(_)), "{error:?}");
+    assert!(error.not_sent(), "{error:?}");
+}
+
+#[tokio::test]
+async fn rejected_credentials_are_not_sent() {
+    let server = MockServer::start().await;
+    Mock::given(path("/token"))
+        .respond_with(ResponseTemplate::new(401).set_body_json(serde_json::json!({
+            "error": "invalid_client", "error_description": "Invalid client credentials"
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(path("/api/states/all"))
+        .respond_with(states_ok())
+        .expect(0)
+        .mount(&server)
+        .await;
+
+    let error = client(&server).states(&new_york()).await.unwrap_err();
+    assert!(
+        matches!(error, Error::CredentialsRejected { .. }),
+        "{error:?}"
+    );
+    assert!(error.not_sent(), "{error:?}");
+}
+
+#[tokio::test]
+async fn a_timeout_after_the_request_was_sent_counts_as_sent() {
+    let server = MockServer::start().await;
+    mount_token(&server, "t1", 1).await;
+    Mock::given(path("/api/states/all"))
+        .respond_with(states_ok().set_delay(Duration::from_secs(5)))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let client = Client::builder(Credentials::new("test-client", "test-secret"))
+        .api_base_url(server_url(&server, "/api"))
+        .token_url(server_url(&server, "/token"))
+        .timeout(Duration::from_millis(300))
+        .build()
+        .unwrap();
+
+    let error = client.states(&new_york()).await.unwrap_err();
+    assert!(matches!(error, Error::Transport(_)), "{error:?}");
+    assert!(!error.not_sent(), "{error:?}");
+}
+
+#[tokio::test]
+async fn answers_from_opensky_count_as_sent() {
+    for response in [
+        ResponseTemplate::new(503).set_body_string("upstream unavailable"),
+        ResponseTemplate::new(500),
+        ResponseTemplate::new(404),
+        ResponseTemplate::new(200).set_body_string("<html>maintenance</html>"),
+        ResponseTemplate::new(429),
+    ] {
+        let server = MockServer::start().await;
+        mount_token(&server, "t1", 1).await;
+        Mock::given(path("/api/states/all"))
+            .respond_with(response)
+            .mount(&server)
+            .await;
+
+        let error = client(&server).states(&new_york()).await.unwrap_err();
+        assert!(!error.not_sent(), "{error:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_token_refused_twice_counts_as_sent() {
+    let server = MockServer::start().await;
+    mount_token(&server, "t1", 2).await;
+    Mock::given(path("/api/states/all"))
+        .respond_with(ResponseTemplate::new(401))
+        .mount(&server)
+        .await;
+
+    let error = client(&server).states(&new_york()).await.unwrap_err();
+    assert!(matches!(error, Error::Unauthorized), "{error:?}");
+    assert!(!error.not_sent(), "{error:?}");
+}
+
 #[test]
 fn non_http_urls_are_rejected_at_build_time() {
     let build = |url: &str| {

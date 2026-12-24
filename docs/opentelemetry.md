@@ -141,9 +141,16 @@ headers itself. The relay:
   `ERR_BLOCKED_BY_CLIENT` and no browser spans arrive);
 - exists only while server tracing is on;
 - accepts OTLP/HTTP protobuf or JSON bodies up to 1 MiB;
-- refuses posts from another site: `Sec-Fetch-Site` must be `same-origin`,
-  or, from a browser that does not send it, `Origin` must match `Host`;
-- forwards at most 120 exports a minute in total;
+- accepts posts from the page only: `Sec-Fetch-Site` must be `same-origin`,
+  or, from a browser that does not send it, `Origin` must match `Host`. A
+  post with neither header (curl, a script) gets 403: a browser sends
+  `Origin` with every `POST` a page makes;
+- forwards at most 30 exports a minute from one client address (the same
+  address the request span records as `client.address`) and 120 a minute in
+  total. It counts at most 1024 addresses at once; one more evicts the
+  address whose minute began first;
+- decides all of this from the headers, and reads the body only of a post it
+  will forward;
 - gets no request span of its own.
 
 How the browser side works:

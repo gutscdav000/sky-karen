@@ -25,6 +25,7 @@ use sky_karen::api::{
 };
 use sky_karen::domain::{Callsign, Icao24, Latitude, Longitude, Position};
 use sky_karen::enrichment::{AircraftDb, AirportDb, RouteDbBuilder, RoutePlausibility, StaticData};
+use sky_karen::live::governor::{Status, Tier};
 
 fn contracts_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../contracts")
@@ -287,6 +288,61 @@ fn the_validator_accepts_the_fixtures_and_rejects_a_broken_one() {
         .expect("trace is an object")
         .remove("fetched_at");
     assert_invalid(&contract, "TraceResponse", &broken);
+}
+
+/// The values of the contract's string enum `name`, sorted.
+fn contract_enum(contract: &Value, name: &str) -> Vec<String> {
+    let mut values: Vec<String> = contract["components"]["schemas"][name]["enum"]
+        .as_array()
+        .unwrap_or_else(|| panic!("the contract has no enum {name}"))
+        .iter()
+        .map(|v| v.as_str().expect("enum value is a string").to_owned())
+        .collect();
+    values.sort();
+    values
+}
+
+#[test]
+fn the_contract_lists_exactly_the_statuses_and_tiers_the_server_emits() {
+    // A new variant must be added here, and so to the contract.
+    const fn listed(status: Status, tier: Tier) {
+        match status {
+            Status::Ok | Status::Degraded | Status::Stale => {}
+        }
+        match tier {
+            Tier::Full | Tier::Reduced | Tier::Low | Tier::Exhausted => {}
+        }
+    }
+    listed(Status::Ok, Tier::Full);
+    let Some(contract) = contract() else { return };
+
+    let mut statuses = [Status::Ok, Status::Degraded, Status::Stale].map(|s| s.to_string());
+    statuses.sort();
+    assert_eq!(contract_enum(&contract, "LiveStatus"), statuses);
+
+    let mut tiers: Vec<String> = [Tier::Full, Tier::Reduced, Tier::Low, Tier::Exhausted]
+        .iter()
+        .map(ToString::to_string)
+        .chain([NotStarted::TIER.to_owned()])
+        .collect();
+    tiers.sort();
+    assert_eq!(contract_enum(&contract, "GovernorTier"), tiers);
+
+    // The schemas of both endpoints use the list.
+    let mut status = fixture("status.json");
+    let mut live = fixture("live-full.json");
+    for tier in &tiers {
+        status["governor"]["tier"] = json!(tier);
+        assert_valid(&contract, "StatusResponse", &status);
+        live["tier"] = json!(tier);
+        assert_valid(&contract, "LiveResponse", &live);
+    }
+    status["governor"]["tier"] = json!("normal");
+    assert_invalid(&contract, "StatusResponse", &status);
+    live["tier"] = json!("normal");
+    assert_invalid(&contract, "LiveResponse", &live);
+    live.as_object_mut().expect("an object").remove("tier");
+    assert_invalid(&contract, "LiveResponse", &live);
 }
 
 #[tokio::test]

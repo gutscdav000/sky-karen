@@ -102,6 +102,17 @@ test('live: rejects a missing OpenSky attribution', () => {
   assertRejected(FULL, (d) => { d.attribution = ['ADSB.lol']; }, /attribution/);
 });
 
+test('live: rejects a missing tier and a tier the server does not emit', () => {
+  assertRejected(FULL, (d) => delete d.tier, /tier/);
+  assertRejected(FULL, (d) => { d.tier = 'normal'; }, /\/tier/);
+});
+
+test('live: accepts every governor tier', () => {
+  for (const tier of ['full', 'reduced', 'low', 'exhausted', 'not_started']) {
+    assert.deepEqual(errorsFor(FULL, (d) => { d.tier = tier; }), [], tier);
+  }
+});
+
 test('aircraft: rejects a missing nullable field', () => {
   assertRejected('fixtures/v1/aircraft-no-route.json', (d) => delete d.route, /route/);
 });
@@ -124,6 +135,16 @@ test('error: rejects an unknown code', () => {
 
 test('status: rejects a budget without its own ledger', () => {
   assertRejected('fixtures/v1/status.json', (d) => delete d.budgets[0].ledger_remaining, /ledger_remaining/);
+});
+
+test('status: rejects a tier the server does not emit', () => {
+  assertRejected('fixtures/v1/status.json', (d) => { d.governor.tier = 'normal'; }, /\/governor\/tier/);
+});
+
+test('status: accepts every governor tier', () => {
+  for (const tier of ['full', 'reduced', 'low', 'exhausted', 'not_started']) {
+    assert.deepEqual(errorsFor('fixtures/v1/status.json', (d) => { d.governor.tier = tier; }), [], tier);
+  }
 });
 
 const TRACE = 'fixtures/v1/trace.json';

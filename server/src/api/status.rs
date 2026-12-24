@@ -30,7 +30,8 @@ pub trait StatusSource: Send + Sync + 'static {
 pub struct ServerStatus {
     /// Quality of the live data.
     pub health: LiveHealth,
-    /// Name of the current governor tier, for example `normal`.
+    /// Name of the current governor tier, for example `full`. One of the
+    /// contract's `GovernorTier` values.
     pub tier: String,
     /// One entry per upstream credit bucket.
     pub budgets: Vec<BudgetStatus>,
@@ -43,9 +44,11 @@ pub struct ServerStatus {
 /// Quality of the live data (the contract's `LiveStatus`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LiveHealth {
-    /// The last upstream fetch succeeded on schedule.
+    /// The last upstream fetch succeeded on schedule. The schedule can be
+    /// slower than the full rate to save credits.
     Ok,
-    /// The server serves data but reduced its service.
+    /// An upstream failure while the data is still recent: a failed fetch
+    /// or a pause after a 429.
     Degraded,
     /// The newest upstream data is old, or there is none yet.
     Stale,
@@ -282,7 +285,7 @@ mod tests {
         let at = Timestamp::from_millisecond(1_797_432_601_200).unwrap();
         let status = ServerStatus {
             health: LiveHealth::Degraded,
-            tier: "normal".into(),
+            tier: "reduced".into(),
             budgets: vec![BudgetStatus {
                 provider: "opensky".into(),
                 bucket: "states".into(),
@@ -306,7 +309,7 @@ mod tests {
         };
         let body = render(at, &status, &build);
         assert_eq!(body["status"], "degraded");
-        assert_eq!(body["governor"]["tier"], "normal");
+        assert_eq!(body["governor"]["tier"], "reduced");
         assert_eq!(
             body["budgets"],
             json!([{"provider": "opensky", "bucket": "states", "remaining": 3212,

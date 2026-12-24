@@ -3,14 +3,18 @@
 //!
 //! It exists only while tracing is on. It accepts OTLP/HTTP trace exports,
 //! protobuf or JSON, of at most [`MAX_BODY_BYTES`], from the page's own
-//! origin, at most [`MAX_PER_MINUTE`] a minute. It does not read the spans.
+//! origin, at most [`MAX_PER_CLIENT_PER_MINUTE`] a minute from one client
+//! address and [`MAX_PER_MINUTE`] a minute in total. It decides all of that
+//! from the headers, before it reads the body. It does not read the spans.
 
+use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use axum::Router;
-use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, State};
+use axum::body::to_bytes;
+use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
@@ -18,6 +22,7 @@ use secrecy::ExposeSecret;
 use url::Url;
 
 use super::ExportSettings;
+use super::http::client_address;
 
 /// Where the browser posts its spans. Same origin as the API, outside the
 /// versioned `/api/v1` contract. A neutral name on purpose: ad and tracker
@@ -27,9 +32,20 @@ pub const RELAY_PATH: &str = "/api/relay";
 /// The largest export the relay accepts.
 const MAX_BODY_BYTES: usize = 1024 * 1024;
 
-/// Exports accepted per minute, from all browsers together. One traced tab
-/// exports every few seconds.
+/// Exports accepted per minute from one client address. One traced tab
+/// exports every five seconds, so twelve a minute.
+const MAX_PER_CLIENT_PER_MINUTE: u32 = 30;
+
+/// Exports accepted per minute, from all clients together: what the OTLP
+/// endpoint gets at most, however many addresses post.
 const MAX_PER_MINUTE: u32 = 120;
+
+/// Client addresses counted at once. One more evicts the address whose
+/// minute began first, so the table cannot grow without limit.
+const MAX_CLIENTS: usize = 1024;
+
+/// The span the limits count over.
+const WINDOW: Duration = Duration::from_mins(1);
 
 /// How long one forwarded export may take.
 const FORWARD_TIMEOUT: Duration = Duration::from_secs(10);
@@ -41,7 +57,72 @@ pub struct Relay {
     traces_url: String,
     /// Marked sensitive, so they never show in debug output.
     headers: HeaderMap,
-    window: Mutex<(Instant, u32)>,
+    limiter: Mutex<Limiter>,
+}
+
+/// The exports counted since `started`, for at most [`WINDOW`].
+#[derive(Debug)]
+struct Counted {
+    started: Instant,
+    count: u32,
+}
+
+impl Counted {
+    fn new(now: Instant) -> Self {
+        Self {
+            started: now,
+            count: 0,
+        }
+    }
+
+    /// Counts one export if that keeps the window within `limit`.
+    fn admit(&mut self, now: Instant, limit: u32) -> bool {
+        if now.duration_since(self.started) >= WINDOW {
+            *self = Self::new(now);
+        }
+        let admitted = self.count < limit;
+        if admitted {
+            self.count += 1;
+        }
+        admitted
+    }
+}
+
+/// The relay's two limits: per client address, and for all together.
+#[derive(Debug)]
+struct Limiter {
+    all: Counted,
+    /// At most [`MAX_CLIENTS`]. `None` is every request without an address.
+    clients: HashMap<Option<IpAddr>, Counted>,
+}
+
+impl Limiter {
+    fn new(now: Instant) -> Self {
+        Self {
+            all: Counted::new(now),
+            clients: HashMap::new(),
+        }
+    }
+
+    /// Counts one export from `client`, unless the client or all clients
+    /// together are at their limit.
+    fn admit(&mut self, client: Option<IpAddr>, now: Instant) -> bool {
+        if self.clients.len() >= MAX_CLIENTS && !self.clients.contains_key(&client) {
+            let oldest = self
+                .clients
+                .iter()
+                .min_by_key(|(_, counted)| counted.started)
+                .map(|(address, _)| *address);
+            if let Some(oldest) = oldest {
+                self.clients.remove(&oldest);
+            }
+        }
+        self.clients
+            .entry(client)
+            .or_insert_with(|| Counted::new(now))
+            .admit(now, MAX_PER_CLIENT_PER_MINUTE)
+            && self.all.admit(now, MAX_PER_MINUTE)
+    }
 }
 
 impl Relay {
@@ -70,7 +151,7 @@ impl Relay {
                 .build()?,
             traces_url: settings.traces_url(),
             headers,
-            window: Mutex::new((Instant::now(), 0)),
+            limiter: Mutex::new(Limiter::new(Instant::now())),
         })
     }
 
@@ -78,24 +159,23 @@ impl Relay {
     pub fn routes(self: Arc<Self>) -> Router {
         Router::new()
             .route(RELAY_PATH, post(forward))
-            .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
             .with_state(self)
     }
 
-    /// Counts one export against the per-minute limit.
-    fn admit(&self) -> bool {
-        let mut window = self.window.lock().unwrap_or_else(PoisonError::into_inner);
-        let now = Instant::now();
-        if now.duration_since(window.0) >= Duration::from_mins(1) {
-            *window = (now, 0);
-        }
-        window.1 += 1;
-        window.1 <= MAX_PER_MINUTE
+    /// Counts one export from `client` against the per-minute limits.
+    fn admit(&self, client: Option<IpAddr>) -> bool {
+        self.limiter
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .admit(client, Instant::now())
     }
 }
 
-async fn forward(State(relay): State<Arc<Relay>>, headers: HeaderMap, body: Bytes) -> Response {
-    if !same_origin(&headers) {
+/// Refuses from the headers alone, and only then reads the body: a refused
+/// post costs the server no more than its headers.
+async fn forward(State(relay): State<Arc<Relay>>, request: Request) -> Response {
+    let headers = request.headers();
+    if !same_origin(headers) {
         return StatusCode::FORBIDDEN.into_response();
     }
     let Some(content_type) = headers
@@ -105,9 +185,22 @@ async fn forward(State(relay): State<Arc<Relay>>, headers: HeaderMap, body: Byte
     else {
         return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
     };
-    if !relay.admit() {
+    let declared_bytes = headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<usize>().ok());
+    if declared_bytes.is_some_and(|bytes| bytes > MAX_BODY_BYTES) {
+        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+    }
+    let peer = request.extensions().get::<ConnectInfo<SocketAddr>>();
+    if !relay.admit(client_address(headers, peer)) {
         return StatusCode::TOO_MANY_REQUESTS.into_response();
     }
+    // Fails when the body is over the cap whatever it declared, or when the
+    // client went away, and then nobody reads the answer.
+    let Ok(body) = to_bytes(request.into_body(), MAX_BODY_BYTES).await else {
+        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+    };
     let sent = relay
         .client
         .post(&relay.traces_url)
@@ -157,13 +250,14 @@ fn is_otlp(content_type: &HeaderValue) -> bool {
 /// through the relay. A browser says so in `Sec-Fetch-Site`, which a page
 /// cannot set, and which stays `same-origin` behind a dev proxy that rewrites
 /// `Host`. Without it (an older browser), `Origin` must be this server's own
-/// `Host`. A request with neither is not from a cross-site page and passes.
+/// `Host`. A browser sends `Origin` with every `POST` a page makes, so a
+/// request with neither header is not the page (curl, a script) and fails.
 fn same_origin(headers: &HeaderMap) -> bool {
     if let Some(site) = headers.get("sec-fetch-site") {
         return site.as_bytes().eq_ignore_ascii_case(b"same-origin");
     }
     let Some(origin) = headers.get(header::ORIGIN) else {
-        return true;
+        return false;
     };
     let host = headers.get(header::HOST).and_then(|h| h.to_str().ok());
     let origin_host = origin
@@ -193,7 +287,8 @@ mod tests {
 
     #[test]
     fn only_the_page_origin_may_post() {
-        assert!(same_origin(&headers(&[(header::HOST, "localhost:5173")])));
+        // Neither `Sec-Fetch-Site` nor `Origin`: not a browser's post.
+        assert!(!same_origin(&headers(&[(header::HOST, "localhost:5173")])));
         assert!(same_origin(&headers(&[
             (header::HOST, "localhost:5173"),
             (header::ORIGIN, "http://localhost:5173"),
@@ -234,16 +329,57 @@ mod tests {
         assert!(!accepts("text/plain"));
     }
 
+    fn address(n: u32) -> IpAddr {
+        IpAddr::from(n.to_be_bytes())
+    }
+
     #[test]
-    fn the_rate_limit_counts_every_export() {
+    fn each_client_has_its_own_limit() {
+        let now = Instant::now();
+        let mut limiter = Limiter::new(now);
+        assert!((0..MAX_PER_CLIENT_PER_MINUTE).all(|_| limiter.admit(Some(address(1)), now)));
+        assert!(!limiter.admit(Some(address(1)), now));
+        // Another client, and the requests without an address, still pass.
+        assert!(limiter.admit(Some(address(2)), now));
+        assert!(limiter.admit(None, now));
+        // A minute later the first client passes again.
+        assert!(!limiter.admit(Some(address(1)), now + Duration::from_secs(59)));
+        assert!(limiter.admit(Some(address(1)), now + WINDOW));
+    }
+
+    #[test]
+    fn all_clients_together_stay_under_the_global_limit() {
+        let now = Instant::now();
+        let mut limiter = Limiter::new(now);
+        assert!((0..MAX_PER_MINUTE).all(|n| limiter.admit(Some(address(n)), now)));
+        assert!(!limiter.admit(Some(address(MAX_PER_MINUTE)), now));
+        assert!(limiter.admit(Some(address(MAX_PER_MINUTE)), now + WINDOW));
+    }
+
+    #[test]
+    fn the_client_table_stays_within_its_cap() {
+        let start = Instant::now();
+        let mut limiter = Limiter::new(start);
+        let clients = u32::try_from(MAX_CLIENTS).unwrap();
+        for n in 0..clients + 100 {
+            limiter.admit(Some(address(n)), start + Duration::from_millis(n.into()));
+            assert!(limiter.clients.len() <= MAX_CLIENTS);
+        }
+        assert_eq!(limiter.clients.len(), MAX_CLIENTS);
+        // The addresses whose minute began first made room for the last.
+        assert!(!limiter.clients.contains_key(&Some(address(0))));
+        assert!(limiter.clients.contains_key(&Some(address(100))));
+        assert!(limiter.clients.contains_key(&Some(address(clients + 99))));
+    }
+
+    #[test]
+    fn the_secret_headers_stay_out_of_debug_output() {
         let relay = Relay::new(&ExportSettings {
             endpoint: Url::parse("http://127.0.0.1:1/otlp").unwrap(),
             headers: vec![("Authorization".into(), "Basic x".to_owned().into())],
             sample_ratio: 1.0,
         })
         .unwrap();
-        assert!((0..MAX_PER_MINUTE).all(|_| relay.admit()));
-        assert!(!relay.admit());
         assert!(
             format!("{:?}", relay.headers).contains("Sensitive"),
             "{:?}",
