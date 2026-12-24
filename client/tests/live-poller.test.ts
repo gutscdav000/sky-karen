@@ -538,6 +538,76 @@ describe("LivePoller", () => {
       expect(s.urls).toHaveLength(3);
     });
 
+    test("a snapshot asked while hidden, with a request in flight, follows that request at once", async () => {
+      let answer: (r: Response) => void = () => {};
+      const s = clocked([
+        () => json(full),
+        () => new Promise<Response>((r) => (answer = r)),
+        () => json(full),
+      ]);
+      s.poller.start();
+      await s.settle();
+      await s.advance(full.next_poll_s); // the delta request is under way
+      s.poller.hide();
+      s.poller.snapshot(); // B-4 resume, still hidden
+      s.poller.show();
+      answer(json(delta));
+      await s.settle();
+      await s.settle();
+      await s.advance(0);
+      expect(s.urls).toHaveLength(3);
+      expect(s.urls[2]).toBe("/api/v1/live");
+      expect(s.etags[2]).toBeNull();
+    });
+
+    test("a snapshot pending from before the hide follows the request in flight once shown", async () => {
+      let answer: (r: Response) => void = () => {};
+      const s = clocked([
+        () => json(full),
+        () => new Promise<Response>((r) => (answer = r)),
+        () => json(full),
+      ]);
+      s.poller.start();
+      await s.settle();
+      await s.advance(full.next_poll_s);
+      s.poller.snapshot();
+      s.poller.hide();
+      s.poller.show();
+      answer(json(delta));
+      await s.settle();
+      await s.settle();
+      await s.advance(0);
+      expect(s.urls).toEqual([
+        "/api/v1/live",
+        `/api/v1/live?since=${full.epoch}`,
+        "/api/v1/live",
+      ]);
+    });
+
+    test("a snapshot after a request in flight still waits out a Retry-After", async () => {
+      let answer: (r: Response) => void = () => {};
+      const s = clocked([
+        () => json(full),
+        () => new Promise<Response>((r) => (answer = r)),
+        () => json(full),
+      ]);
+      s.poller.start();
+      await s.settle();
+      await s.advance(full.next_poll_s);
+      s.poller.hide();
+      s.poller.snapshot();
+      s.poller.show();
+      answer(json(budget, 503));
+      await s.settle();
+      await s.settle();
+      const retryS = budget.error.retry_after_s;
+      await s.advance(retryS - 0.1);
+      expect(s.urls).toHaveLength(2);
+      await s.advance(0.1);
+      expect(s.urls).toHaveLength(3);
+      expect(s.urls[2]).toBe("/api/v1/live");
+    });
+
     test("show while visible changes nothing", async () => {
       const s = clocked([() => json(full), () => json(full)]);
       s.poller.start();
