@@ -198,11 +198,8 @@ export class LivePoller {
   snapshot(): void {
     if (!this.running) return;
     this.wantFull = true;
-    if (this.hidden) return; // `show()` polls at once.
-    if (this.inFlight) {
-      this.refreshPending = true;
-      return;
-    }
+    // Hidden: `show()` polls at once. In flight: `loop()` follows it up.
+    if (this.hidden || this.inFlight) return;
     this.schedule(Math.max(0, this.notBeforeS - this.now()));
   }
 
@@ -232,7 +229,12 @@ export class LivePoller {
       return;
     }
     this.schedule(waitS);
-    if (this.refreshPending) {
+    if (this.wantFull) {
+      // `snapshot()` was asked during the request, hidden or not: the
+      // snapshot follows at once, or when a backoff or `Retry-After` ends.
+      this.refreshPending = false;
+      this.schedule(Math.max(0, this.notBeforeS - this.now()));
+    } else if (this.refreshPending) {
       this.refreshPending = false;
       this.refresh();
     }
