@@ -321,7 +321,10 @@ async fn a_cached_trace_spends_no_second_request() {
     assert_eq!(second.body["stale_reason"], Value::Null);
     // A cache hit reports when the trace was fetched, not when it was asked.
     assert_eq!(second.body["fetched_at"], first.body["fetched_at"]);
-    assert!(second.f64("server_time") - second.f64("fetched_at") >= 0.05);
+    // Compare whole milliseconds: subtracting two f64 Unix times can leave
+    // a 50 ms gap as 0.04999...
+    let gap_ms = ((second.f64("server_time") - second.f64("fetched_at")) * 1000.0).round();
+    assert!(gap_ms >= 50.0, "gap was {gap_ms} ms");
     assert_valid("TraceResponse", &second.body);
     assert_eq!(client.remaining_requests(), 9);
 }
