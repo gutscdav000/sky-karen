@@ -33,6 +33,8 @@ The app opens directly on the Fusion globe. Existing `#/fusion` links still work
 - On phones, the details card is a bottom sheet above the timeline. It shows the flight number, route, flight level and speed; tap it or drag it up to expand the details, and drag it down to close them. The camera buttons sit on the sheet's top edge: the compass, **Tilt** (opens the slider), **Frame route** and **Chase**. Landscape phones show the card at the top of the left column.
 - On phones, the zoomed-in map shows each label as a small two-line tag (callsign over altitude), and only where it covers no other tag or aircraft (`src/rendering/aircraft/labels.ts`). Zoom in to see more of them. The selected aircraft always has its tag.
 
+The URL hash keeps the view, so a copied link opens the same aircraft and camera: `#sel=<icao24>&cam=<lon>,<lat>,<range>,<tilt>`, plus `chase=1`, and `flight=1` and `at=<Unix s>` in flight mode (`src/features/share/link.ts`). The page rewrites the hash in place (`history.replaceState`) half a second after the view stops changing, so Back and Forward never get an entry per camera move. The link button on the details card copies the link. A linked live aircraft that is not in the feed yet is selected when it arrives, unless you pick another one first. The simulator does not keep its time in the link.
+
 Use the timeline to scrub a UTC day. The speed button cycles through 1×, 10×, 60×, and 600×. All aircraft follow repeating simulated routes. The globe exaggerates altitude by 60× and Chase by 12×. The details panel reports simulated feet. FL350 means 35,000 feet.
 
 ## Live data

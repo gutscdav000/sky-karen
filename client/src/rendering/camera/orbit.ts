@@ -62,6 +62,13 @@ export function positionPoint(
       )
     : airPoint(position, heightScale, out);
 }
+/** The camera in a shareable link: degrees, globe radii above the surface, degrees of tilt. */
+export interface CameraView {
+  lon: number;
+  lat: number;
+  range: number;
+  tilt: number;
+}
 type Pose = { lon: number; lat: number; range: number; tilt: number };
 function basis({ lon, lat }: Pose) {
   const up = earthPoint([lon / rad, lat / rad]);
@@ -215,6 +222,26 @@ export class OrbitCamera {
       lat: lat * rad,
       range: this.detailRange * 1.08,
       tilt: 0,
+    };
+  }
+  /** The camera for a shareable link, in degrees (see features/share). */
+  get view(): CameraView {
+    const pose = this.transition?.to ?? this.pose;
+    return {
+      lon: wrap(pose.lon) / rad,
+      lat: pose.lat / rad,
+      range: pose.range,
+      tilt: pose.tilt / rad,
+    };
+  }
+  /** Move the camera at once to a view from a link. */
+  setView({ lon, lat, range, tilt }: CameraView) {
+    this.manual();
+    this.pose = {
+      lon: lon * rad,
+      lat: clampLat(lat * rad),
+      range: MathUtils.clamp(range, 1e-7, 6),
+      tilt: MathUtils.clamp(tilt, 0, 70) * rad,
     };
   }
   get prepareMap() {

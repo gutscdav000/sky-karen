@@ -12,7 +12,11 @@ export async function airport(page) {
     await delayed;
     await route.fulfill({ json: STUB_STYLE });
   });
-  // Earlier camera tests may have already warmed the map. Start cold.
+  // Earlier camera tests may have already warmed the map. Start cold, without
+  // the view they left in the URL hash (a reload restores it).
+  await page.evaluate(() =>
+    history.replaceState(null, "", location.pathname + location.search),
+  );
   await page.reload();
   await page.locator("canvas[data-engine]").waitFor();
   const globe = page.locator("canvas[data-engine]:not([data-local-jets])");

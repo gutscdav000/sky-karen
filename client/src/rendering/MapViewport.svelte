@@ -1,5 +1,6 @@
 <script lang="ts">
   import { airportByCode } from "../features/flight-search/airports.ts";
+  import { LinkWriter, readView } from "../features/share/link.ts";
   import { onMount } from "svelte";
   import type { Explorer } from "../state/explorer.svelte";
   import { gestures } from "./gestures.ts";
@@ -96,6 +97,11 @@
         }
         const airport = airportByCode(params.get("airport") ?? "");
         if (airport) app.visitAirport(airport);
+        // A shared link: its aircraft, camera and mode (F-19). The hash then
+        // follows the view, replaced in place: no history entry per move.
+        app.restore(readView(location.hash));
+        const link = new LinkWriter(history, () => location.href);
+        const linkTimer = setInterval(() => link.update(app.sharedView()), 250);
         const detach = gestures(host, scene, (f) => app.select(f, app.local));
         const observer = new ResizeObserver(() => scene.resize());
         observer.observe(host);
@@ -122,6 +128,8 @@
         handle = requestAnimationFrame(frame);
         cleanup = () => {
           cancelAnimationFrame(handle);
+          clearInterval(linkTimer);
+          link.dispose();
           frames?.stop();
           observer.disconnect();
           detach();
