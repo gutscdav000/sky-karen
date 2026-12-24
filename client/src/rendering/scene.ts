@@ -7,6 +7,7 @@ import {
   type Flight,
 } from "../data.ts";
 import { airPoint, headingVector, OrbitCamera } from "./camera/orbit.ts";
+import { ChasePoser } from "./camera/chase-pose.ts";
 import {
   boxAround,
   CHASE_BOX_HALF_DEG,
@@ -15,7 +16,6 @@ import {
 import type { BBox, ChaseDamping } from "../domain/source.ts";
 import type { FleetFrame, Position } from "../domain/flight.ts";
 import { METRES_PER_FOOT } from "../domain/earth.ts";
-import { ChaseSmoother } from "../motion/chase.ts";
 import {
   disposeSurfaces,
   annotate,
@@ -86,7 +86,6 @@ export interface SceneSteps {
   render(): void;
 }
 
-const KNOTS_PER_MPS = 3600 / 1852;
 export function createScene(
   host: HTMLElement,
   overlay: HTMLCanvasElement,
@@ -328,9 +327,7 @@ export function createScene(
     },
   };
   // Display smoothing of the chased aircraft (live sources only).
-  let smoother: ChaseSmoother | undefined;
-  let smoothedFor: Flight["icao24"] | undefined;
-  let smoothedAt = 0;
+  const poser = new ChasePoser();
   // Where the chased aircraft was last drawn, to frame it if it disappears.
   let lastChased: Position | undefined;
   // Leaving chase: blend from the chase camera to the orbit camera.
@@ -340,7 +337,7 @@ export function createScene(
   const EXIT_MS = 900;
   function reset(close: boolean, f: Flight | undefined, t: number) {
     const returning = chase && !close;
-    smoother?.reset();
+    poser.reset();
     exit =
       returning && !matchMedia("(prefers-reduced-motion: reduce)").matches
         ? {
@@ -596,7 +593,12 @@ export function createScene(
       steps.render();
       return tilt;
     }
-    const { now, cameraHeading } = chasePose(f, t);
+    const { now, cameraHeading, smoothed } = poser.pose(
+      f,
+      t,
+      chase ? damping() : undefined,
+    );
+    if (smoothed) lastChased = now;
     // An aircraft that just left the feed has no drawable position.
     model.visible = (now.opacity ?? 1) > 0;
     const point: [number, number] = [now.lon, now.lat],
@@ -709,51 +711,6 @@ export function createScene(
       );
     steps.render();
     return tilt;
-  }
-  /**
-   * The pose to draw the selected aircraft at. In chase, a live source's
-   * aircraft is smoothed (see ChaseSmoother) and the camera heading lags it.
-   */
-  function chasePose(
-    f: Flight,
-    t: number,
-  ): { now: Position; cameraHeading: number } {
-    const now = f.position(t);
-    const config = chase ? damping() : undefined;
-    if (!config) {
-      smoothedFor = undefined;
-      return { now, cameraHeading: now.heading };
-    }
-    smoother ??= new ChaseSmoother(config);
-    smoother.configure(config);
-    if (smoothedFor !== f.icao24) {
-      smoother.reset();
-      smoothedFor = f.icao24;
-    }
-    const pose = smoother.step(
-      {
-        lat: now.lat,
-        lon: now.lon,
-        alt: now.altitude * METRES_PER_FOOT,
-        speed: (now.speed ?? 0) / KNOTS_PER_MPS,
-        heading: now.heading,
-        vr: ((now.verticalRate ?? 0) * METRES_PER_FOOT) / 60,
-        stale: now.phase === "stale",
-      },
-      t - smoothedAt,
-    );
-    smoothedAt = t;
-    const drawn: Position = {
-      ...now,
-      lat: pose.lat,
-      lon: pose.lon,
-      // The smoothed pose moved off the model's unit vector.
-      unit: undefined,
-      altitude: pose.alt / METRES_PER_FOOT,
-      heading: pose.heading,
-    };
-    lastChased = drawn;
-    return { now: drawn, cameraHeading: pose.cameraHeading };
   }
   /** After chase ends, move the camera from the chase view to the orbit view. */
   function blendExit() {

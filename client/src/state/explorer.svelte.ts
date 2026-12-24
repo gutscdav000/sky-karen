@@ -349,6 +349,7 @@ export class Explorer {
             icao24.toUpperCase()
           );
         },
+        scrubbed: true,
         position: () => app.scrub?.position ?? s.position,
         telemetry: () => ({ onGround: app.scrub?.ground ?? s.ground }),
       };

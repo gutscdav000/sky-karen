@@ -8,6 +8,12 @@ import {
 import { Thinning } from "../aircraft/thinning.ts";
 import { COMPACT_QUERY } from "../../compact.ts";
 import { aboveGround, heightLimit, installDepth } from "./depth.ts";
+import {
+  aimChase,
+  aimLocal,
+  CHASE_FOV_DEG,
+  type ChaseView,
+} from "./chase-camera.ts";
 import { pick, type Hit } from "./pick.ts";
 import {
   MercatorCoordinate,
@@ -92,7 +98,7 @@ export function createLocal(
     fadeDuration: 0,
     ...view(),
   });
-  map.setVerticalFieldOfView(42);
+  map.setVerticalFieldOfView(CHASE_FOV_DEG);
   let available = false,
     loaded = false,
     theme: Style | undefined,
@@ -202,46 +208,16 @@ export function createLocal(
   }
   function prepare(style: Style) {
     const camera = view();
+    aimLocal(map);
     depth?.setTerrain(orbit.local && camera.zoom >= 7);
     show(
       { ...camera, bearing: 0, elevation: map.getTerrain() ? undefined : 0 },
       style,
     );
   }
-  function drawChase(
-    view: {
-      center: Point;
-      elevation: number;
-      distance: number;
-      pitch: number;
-      bearing: number;
-      offsetX: number;
-      offsetY: number;
-    },
-    style: Style,
-  ) {
+  function drawChase(view: ChaseView, style: Style) {
     depth?.setTerrain(false);
-    const focal = innerHeight / (2 * Math.tan((42 * Math.PI) / 360));
-    const latitude = (view.center[1] * Math.PI) / 180;
-    show(
-      {
-        center: view.center,
-        elevation: view.elevation,
-        pitch: view.pitch,
-        bearing: view.bearing,
-        // Match the Three.js camera distance and its off-center projection.
-        zoom: Math.log2(
-          (2 * Math.PI * Math.cos(latitude) * focal) / (512 * view.distance),
-        ),
-        padding: {
-          left: Math.max(0, -2 * view.offsetX),
-          right: Math.max(0, 2 * view.offsetX),
-          top: Math.max(0, -2 * view.offsetY),
-          bottom: Math.max(0, 2 * view.offsetY),
-        },
-      },
-      style,
-    );
+    show(aimChase(map, view, innerHeight), style);
     return available;
   }
   const thin = new Thinning<Flight>();
