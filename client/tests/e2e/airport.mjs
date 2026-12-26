@@ -26,8 +26,8 @@ export async function airport(page) {
   const chaseMap = page.locator('#detail-map[data-mode="chase"] canvas');
   // Hold the style request to reproduce zooming faster than the map can load.
   const request = page.waitForRequest(styleUrl);
-  await page.getByRole("textbox").fill("DL420");
-  await page.getByRole("textbox").press("Enter");
+  await page.getByRole("combobox").fill("DL420");
+  await page.getByRole("combobox").press("Enter");
   await request;
   assert.ok(
     await globe.isVisible(),
@@ -101,8 +101,8 @@ export async function airport(page) {
   assert.equal(await map.isVisible(), false);
 
   // BA178 starts at cruise altitude, beyond the former 5,000 ft cutoff.
-  await page.getByRole("textbox").fill("BA178");
-  await page.getByRole("textbox").press("Enter");
+  await page.getByRole("combobox").fill("BA178");
+  await page.getByRole("combobox").press("Enter");
   await page.getByRole("button", { name: "Chase", exact: true }).click();
   await chaseMap.waitFor();
   await page.locator("#play").click();
