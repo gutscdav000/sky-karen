@@ -14,6 +14,7 @@ import type {
   Telemetry,
 } from "../../domain/flight.ts";
 import type {
+  BBox,
   ChaseDamping,
   FeedState,
   FlightSource,
@@ -260,6 +261,8 @@ export class LiveSource implements FlightSource {
   /** The status of the last 200 response. */
   private serverStatus: FeedState["status"] = "connecting";
   private wanted: Focus = { bbox: null, sel: null };
+  /** The area of the last response applied. */
+  private loaded: BBox | null | undefined;
   private readonly fixedPollS: boolean;
   private frameT: number | undefined;
   private states: MotionFrame | undefined;
@@ -388,6 +391,10 @@ export class LiveSource implements FlightSource {
     return this.state;
   }
 
+  coverage(): BBox | null | undefined {
+    return this.loaded;
+  }
+
   /**
    * Records the view. The request box changes only when the view leaves the
    * padded box asked for so far (see `nextRequestBox`); then, and when the
@@ -490,6 +497,7 @@ export class LiveSource implements FlightSource {
     this.steps.ingestModel(change, body.server_time);
     this.lastServerTime = body.server_time;
     this.appliedS = e.receivedS;
+    this.loaded = e.bbox;
     if (body.full) this.hold = undefined;
     this.frameT = undefined;
     this.serverStatus = body.status;
@@ -550,6 +558,7 @@ export class LiveSource implements FlightSource {
         row.gs === null
           ? undefined
           : (drawn ? f.speed[i] : row.gs) * KNOTS_PER_MPS,
+      track: row.trk === null ? undefined : drawn ? f.heading[i] : row.trk,
       verticalRate: row.vr === null ? undefined : row.vr * FPM_PER_MPS,
       positionSource: POSITION_SOURCES[row.src],
       motion: drawn

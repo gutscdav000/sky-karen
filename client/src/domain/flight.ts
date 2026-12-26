@@ -76,6 +76,8 @@ export interface Telemetry {
   onGround?: boolean;
   /** Ground speed in knots. */
   speed?: number;
+  /** True track in degrees, if the last report had one. */
+  track?: number;
   /** Vertical rate in feet per minute; positive is a climb. */
   verticalRate?: number;
   positionSource?: PositionSource;

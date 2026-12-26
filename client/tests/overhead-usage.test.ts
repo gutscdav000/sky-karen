@@ -1,0 +1,214 @@
+// F-17: "What just flew over me?" costs no request. The same scripted session
+// on a fake clock, with a recording fetch, sends the same requests (URL,
+// parameters and time) with the feature in use and without it.
+import { afterEach, beforeAll, expect, test, vi } from "vitest";
+import { ApiClient } from "../src/api/client.ts";
+import type { LiveResponse } from "../src/api/types.ts";
+import { LiveSource } from "../src/data/live/source.ts";
+import type { BBox } from "../src/domain/source.ts";
+import type { Scene } from "../src/rendering/scene.ts";
+import fullJson from "../../contracts/fixtures/v1/live-full.json";
+import aircraftJson from "../../contracts/fixtures/v1/aircraft.json";
+import traceJson from "../../contracts/fixtures/v1/trace.json";
+
+const full = fullJson as LiveResponse;
+
+let Explorer: typeof import("../src/state/explorer.svelte.ts").Explorer;
+let Overhead: typeof import("../src/features/overhead/overhead.svelte.ts").Overhead;
+beforeAll(async () => {
+  globalThis.matchMedia ??= (() => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  })) as unknown as typeof matchMedia;
+  ({ Explorer } = await import("../src/state/explorer.svelte.ts"));
+  ({ Overhead } = await import("../src/features/overhead/overhead.svelte.ts"));
+});
+afterEach(() => vi.restoreAllMocks());
+
+const json = (body: unknown) =>
+  new Response(JSON.stringify(body), { status: 200 });
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const FRANKFURT = { lat: 50.05, lon: 8.6, accuracyM: 20 };
+
+/** Runs the scripted session; returns every request and what the panel listed. */
+async function session(feature: boolean) {
+  let nowS = full.server_time;
+  const sent: { url: string; at: number }[] = [];
+  const pending = new Map<number, { at: number; fn: () => void }>();
+  let next = 0;
+  vi.spyOn(Date, "now").mockImplementation(() => nowS * 1000);
+  const source = new LiveSource({
+    label: "test",
+    client: new ApiClient("/api/v1", async (url) => {
+      sent.push({ url: String(url), at: nowS });
+      if (String(url).endsWith("/trace")) return json(traceJson);
+      if (String(url).includes("/aircraft/")) return json(aircraftJson);
+      const since = String(url).includes("since=");
+      return json({
+        ...full,
+        epoch: full.epoch + Math.round(nowS - full.server_time),
+        full: !since,
+        server_time: nowS,
+        upd: { ...full.upd, t: full.upd.t.map(() => Math.floor(nowS) - 8) },
+        meta: since ? {} : full.meta,
+      } satisfies LiveResponse);
+    }),
+    now: () => nowS,
+    timer: {
+      set: (fn, ms) => {
+        pending.set(++next, { at: nowS + ms / 1000, fn });
+        return next;
+      },
+      clear: (h) => void pending.delete(h as number),
+    },
+  });
+  const app = new Explorer(source);
+  let box: BBox = [5, 47, 12, 53];
+  app.scene = { viewBox: () => box } as unknown as Scene;
+  const off = app.connect();
+  const overhead = new Overhead(app);
+  const listed: string[][] = [];
+  const coverage = new Set<string>();
+  /** `seconds` of frames at 10 fps; the panel reads its list on each. */
+  async function frames(seconds: number) {
+    for (let i = 0; i < seconds * 10; i++) {
+      nowS += 0.1;
+      const t = app.tick(0.1);
+      for (const f of app.shownFlights) f.position(t);
+      if (feature) {
+        const view = overhead.view;
+        listed.push(view?.candidates.map((c) => c.icao24) ?? []);
+        if (view) coverage.add(view.coverage);
+      }
+      app.syncFocus();
+      await settle();
+      for (;;) {
+        const due = [...pending].find(([, p]) => p.at <= nowS);
+        if (!due) break;
+        pending.delete(due[0]);
+        due[1].fn();
+        await settle();
+      }
+    }
+  }
+  const use = (step: () => void) => {
+    if (feature) step();
+  };
+  await settle();
+  await frames(5);
+  use(() => overhead.locate(FRANKFURT));
+  use(() => overhead.toggle());
+  await frames(35);
+  use(() => (overhead.radiusMi = 50));
+  await frames(5);
+  use(() => (overhead.radiusMi = 25));
+  use(() => overhead.locate({ ...FRANKFURT, lat: 40.4, lon: -3.7 })); // far away
+  await frames(35);
+  use(() => overhead.locate(FRANKFURT));
+  box = [8.4, 49.9, 8.8, 50.2]; // zoom in: the box, not the circle, is asked for
+  await frames(5);
+  use(() => (overhead.radiusMi = 50));
+  await frames(35);
+  // Selecting from the panel is the same as selecting the aircraft in search.
+  if (feature) overhead.select("3c6444");
+  else
+    app.select(
+      app.flights.find((f) => f.icao24 === "3c6444"),
+      true,
+    );
+  expect(app.selected?.icao24).toBe("3c6444");
+  await frames(10);
+  use(() => overhead.locate(undefined)); // revoked
+  await frames(35);
+  off();
+  return { sent, listed, coverage };
+}
+
+test("the feature adds, drops and moves no request", async () => {
+  const without = await session(false);
+  vi.restoreAllMocks();
+  const withIt = await session(true);
+  // The session is a real one: it polled, moved its box and selected.
+  expect(
+    without.sent.filter((s) => s.url.includes("/live")).length,
+  ).toBeGreaterThan(5);
+  expect(
+    new Set(without.sent.map((s) => /bbox=([^&]*)/.exec(s.url)?.[1])).size,
+  ).toBeGreaterThan(2);
+  expect(without.sent.some((s) => s.url.includes("sel=3c6444"))).toBe(true);
+  // The feature was in use: it listed aircraft, and none far away or revoked.
+  expect(withIt.listed.some((l) => l.includes("3c6444"))).toBe(true);
+  expect(withIt.listed.at(-1)).toEqual([]);
+  expect(withIt.coverage).toEqual(new Set(["full", "none", "partial"]));
+  // Identical: same URLs, parameters (bbox, sel, since) and send times.
+  expect(withIt.sent).toEqual(without.sent);
+});
+
+test("live mode with a location only; losing it clears the list", async () => {
+  const flights = full.upd.id.map((icao24, i) => ({
+    icao24,
+    callsign: icao24,
+    position: () => ({
+      lat: full.upd.lat[i],
+      lon: full.upd.lon[i],
+      altitude: 1000,
+      heading: 0,
+    }),
+  }));
+  const source = (live: boolean) => ({
+    label: "test",
+    capabilities: { seek: !live, speed: !live },
+    flights: () => flights,
+    subscribe: () => () => {},
+    trace: () => new Promise<never>(() => {}),
+  });
+  const app = new Explorer(source(true));
+  const overhead = new Overhead(app);
+  expect(overhead.available).toBe(false);
+  overhead.toggle();
+  expect(overhead.open).toBe(false);
+  overhead.locate(FRANKFURT);
+  expect(overhead.available).toBe(true);
+  expect(overhead.radiusMi).toBe(25);
+  expect(overhead.view).toBeUndefined(); // closed: no work
+  overhead.toggle();
+  expect(overhead.view?.candidates).toHaveLength(3);
+  // An aircraft that left the feed cannot be selected.
+  app.deselect();
+  overhead.select("ffffff");
+  expect(app.selected).toBeUndefined();
+  overhead.locate(undefined);
+  expect(overhead.available).toBe(false);
+  expect(overhead.view).toBeUndefined();
+  expect(overhead.open).toBe(false);
+  overhead.locate(FRANKFURT);
+  expect(overhead.view?.candidates).toHaveLength(3);
+  // Flight mode shows one aircraft's history, not the live sky.
+  app.track("3c6444");
+  expect(overhead.available).toBe(false);
+  // The simulator has fictional aircraft.
+  const sim = new Overhead(new Explorer(source(false)));
+  sim.locate(FRANKFURT);
+  expect(sim.available).toBe(false);
+});
+
+test("telemetry reports the track only if the feed has one", () => {
+  const s = new LiveSource({
+    label: "test",
+    client: new ApiClient("/api/v1", () => Promise.reject(new Error("unused"))),
+  });
+  expect(s.coverage()).toBeUndefined();
+  s.onPoll({
+    kind: "data",
+    body: full,
+    bbox: [5, 47, 12, 53],
+    sentS: full.server_time,
+    receivedS: full.server_time,
+  });
+  expect(s.coverage()).toEqual([5, 47, 12, 53]);
+  const t = full.server_time - s.renderDelayS();
+  const [dlh, , parked] = s.flights();
+  expect(dlh.telemetry!(t).track).toBeCloseTo(271.2, 0);
+  expect(parked.telemetry!(t).track).toBeUndefined();
+});
