@@ -8,6 +8,12 @@ import { LiveSource } from "../src/data/live/source.ts";
 import type { BBox } from "../src/domain/source.ts";
 import { circleCoverage } from "../src/features/overhead/nearby.ts";
 import type { WorkerLike } from "../src/motion/worker/client.ts";
+import { PerspectiveCamera } from "three";
+import { OrbitCamera } from "../src/rendering/camera/orbit.ts";
+import {
+  boxAround,
+  visibleHalfAngle,
+} from "../src/rendering/camera/view-box.ts";
 import type { Scene } from "../src/rendering/scene.ts";
 import { fakeWorker } from "./fake-worker.ts";
 import fullJson from "../../contracts/fixtures/v1/live-full.json";
@@ -555,4 +561,96 @@ test("with the motion worker, a hold that runs out brings no projection back", (
     expect(h.frame(pass + s)?.closest, `${s}`).toBeUndefined();
   expect(h.row()).toBeUndefined();
   h.off();
+});
+
+/**
+ * A phone with the details sheet open and a wide trace framed: the real
+ * camera, laid out again whenever the sheet changes its height.
+ */
+async function phoneSession(openList: boolean) {
+  let nowS = full.server_time;
+  const sent: { url: string; at: number }[] = [];
+  const pending = new Map<number, { at: number; fn: () => void }>();
+  let next = 0;
+  vi.spyOn(Date, "now").mockImplementation(() => nowS * 1000);
+  const source = new LiveSource({
+    label: "test",
+    client: new ApiClient("/api/v1", async (url) => {
+      sent.push({ url: String(url), at: nowS });
+      return json({ ...full, epoch: sent.length, server_time: nowS });
+    }),
+    now: () => nowS,
+    timer: {
+      set: (fn, ms) => {
+        pending.set(++next, { at: nowS + ms / 1000, fn });
+        return next;
+      },
+      clear: (h) => void pending.delete(h as number),
+    },
+  });
+  const app = new Explorer(source);
+  app.compact = true;
+  app.collapsed = false;
+  const camera = new PerspectiveCamera(42, 320 / 568, 0.001, 100);
+  const orbit = new OrbitCamera();
+  // As in MapViewport and scene.ts: the sheet leaves this much of the map.
+  const layoutCamera = () =>
+    orbit.resize(camera, 320, 568, {
+      left: 12,
+      right: 308,
+      top: 100,
+      bottom: app.collapsed ? 420 : 254,
+    });
+  const viewBox = () => {
+    const { lon, lat, range } = orbit.pose;
+    const half = Math.atan(
+      Math.tan((21 * Math.PI) / 180) * Math.hypot(1, camera.aspect),
+    );
+    const deg = 180 / Math.PI;
+    return boxAround(lon * deg, lat * deg, visibleHalfAngle(range, half) * deg);
+  };
+  app.scene = { orbit, layoutCamera, viewBox } as unknown as Scene;
+  layoutCamera();
+  orbit.frame(
+    [
+      // Fitted above the open sheet the view is the whole world; above the
+      // collapsed one it would be a box, which is a new request.
+      { lon: 8, lat: 40, altitude: 0 },
+      { lon: 8, lat: 47, altitude: 0 },
+      { lon: 8, lat: 54, altitude: 0 },
+    ],
+    false,
+  );
+  const off = app.connect();
+  const overhead = new Overhead(app);
+  overhead.locate(FRANKFURT);
+  let collapsed = app.collapsed;
+  for (let i = 0; i < 400; i++) {
+    nowS += 0.1;
+    if (i === 100 && openList) overhead.toggle();
+    if (app.collapsed !== collapsed) {
+      collapsed = app.collapsed;
+      layoutCamera();
+    }
+    app.tick(0.1);
+    app.syncFocus();
+    await settle();
+    for (const [k, p] of [...pending])
+      if (p.at <= nowS) {
+        pending.delete(k);
+        p.fn();
+        await settle();
+      }
+  }
+  expect(app.collapsed).toBe(openList); // the list took the sheet's place
+  expect(overhead.open).toBe(openList);
+  off();
+  return sent;
+}
+
+test("on a phone, the list takes the sheet's place without a request", async () => {
+  const without = await phoneSession(false);
+  vi.restoreAllMocks();
+  expect(await phoneSession(true)).toEqual(without);
+  expect(without.length).toBeGreaterThan(1);
 });

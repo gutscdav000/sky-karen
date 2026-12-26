@@ -89,6 +89,31 @@ export async function overhead(browser, url) {
       await page.locator("#overhead .head button").press("Escape");
       await panel.waitFor({ state: "detached" });
 
+      // The list takes the open sheet's place, and the camera stays: a refit
+      // of the trace could ask the server for another area.
+      if (name === "phone") {
+        await page.locator("article.collapsed .identity").click();
+        await page.getByRole("button", { name: "View flight history" }).click();
+        await page.locator('#map[data-trace-legs="2"]').waitFor();
+        await page.waitForTimeout(1200); // the move to the trace, and the link
+        await page.getByRole("button", { name: /^Exit/ }).first().click();
+        await page.locator("#flight").waitFor({ state: "detached" });
+        const sheet = page.locator("article.panel");
+        if (await sheet.evaluate((el) => el.classList.contains("collapsed")))
+          await sheet.locator(".identity").click();
+        const cam = () =>
+          page.evaluate(() => /cam=([^&]*)/.exec(location.hash)?.[1]);
+        await page.waitForTimeout(800);
+        const before = await cam();
+        assert.ok(before, "the link holds the camera");
+        await toggle.click();
+        await panel.waitFor();
+        await page.locator("article.collapsed").waitFor();
+        await page.waitForTimeout(800);
+        assert.equal(await cam(), before, "opening the list keeps the camera");
+        await panel.getByRole("button", { name: "Close nearby" }).click();
+      }
+
       // Revoked: the control and the list go.
       await toggle.click();
       await panel.waitFor();
