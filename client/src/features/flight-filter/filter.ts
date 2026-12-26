@@ -86,9 +86,17 @@ const DIMENSIONS = Object.keys(NO_FILTERS) as Dimension[];
 export const countActive = (filters: Filters): number =>
   DIMENSIONS.reduce((n, d) => n + filters[d].length, 0);
 
-/** True if the result changes while aircraft move, without new data. */
+/** True if a filter reads where the aircraft is. */
 export const followsMotion = (filters: Filters): boolean =>
   filters.altitude.length + filters.speed.length > 0;
+
+/**
+ * True if the result changes as time passes, without new data: aircraft move,
+ * and a route from loaded details expires.
+ */
+export const followsTime = (filters: Filters): boolean =>
+  followsMotion(filters) ||
+  filters.origin.length + filters.destination.length > 0;
 
 /** The filters with one value added, or removed if it was chosen. */
 export function toggled<D extends Dimension>(

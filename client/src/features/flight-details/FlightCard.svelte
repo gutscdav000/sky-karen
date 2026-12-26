@@ -36,7 +36,7 @@
     onclose?: () => void;
   } = $props();
   const f = $derived(app.selected);
-  const live = $derived(!!f?.telemetry);
+  const live = $derived(!!app.chosen?.telemetry);
   const now = $derived(f?.position(app.second));
   const replay = $derived(
     app.mode.kind === "flight" &&
@@ -57,8 +57,9 @@
         }
       : f?.telemetry?.(app.second),
   );
-  const icao24 = $derived(f?.icao24);
   // Live flights: details from the source, loaded once per selected address.
+  // A filter that hides the aircraft and shows it again loads nothing.
+  const icao24 = $derived(app.chosen?.icao24);
   let lookup = $state.raw<{ icao24: string; result?: DetailsResult }>();
   $effect(() => {
     const id = icao24;

@@ -21,7 +21,7 @@
     watchLocation,
   } from "./features/overhead/location.ts";
   import { COMPACT_QUERY } from "./compact.ts";
-  import { sourceFor } from "./data.ts";
+  import { sourceFor, type Flight } from "./data.ts";
   import { followVisibility } from "./data/live/visibility.ts";
   import type { Tracing } from "./telemetry/index.ts";
   import type { Bench } from "./bench/index.ts";
@@ -30,11 +30,19 @@
     sourceFor(location.search, { tracing, benchFetch: bench?.fetch }),
   );
   // ?probe: a read-only hook for the end-to-end check (tests/e2e/live-e2e.mjs).
-  // It reads each flight's drawn position at the current playback time.
-  if (new URLSearchParams(location.search).has("probe"))
+  // It reads each flight's drawn position at the current playback time, and
+  // which aircraft the renderer got in its last frame.
+  const probing = new URLSearchParams(location.search).has("probe");
+  const drawn = { frames: 0, icao24: [] as string[] };
+  const ondraw = (list: readonly Flight[]) => {
+    drawn.frames++;
+    drawn.icao24 = list.map((f) => f.icao24);
+  };
+  if (probing)
     Object.assign(globalThis, {
       skyKarenProbe: {
         now: () => app.now,
+        drawn: () => drawn,
         flights: () =>
           app.flights.map((f) => {
             const at = f.position(app.now);
@@ -135,6 +143,7 @@
   {searchPanel}
   {controls}
   {tracing}
+  ondraw={probing ? ondraw : undefined}
   segment={bench && (() => bench.segment())}
 />
 <LiveLoading {app} />
@@ -170,8 +179,7 @@
 </header>
 <section>
   <FlightSearch bind:this={picker} {app} bind:search bind:searchPanel />
-  <!-- Phones in flight mode show one aircraft, and have no room to spare. -->
-  {#if !panels.active}<FlightFilters {app} />{/if}
+  <FlightFilters {app} />
   <FlightCard
     {app}
     shown={panels.shows("info")}

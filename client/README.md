@@ -23,7 +23,7 @@ The map camera projects aircraft and paths above the terrain. We compress displa
 
 **Filters**, below the search, limits which aircraft are drawn, picked and found by the search. Values in one dimension are OR, dimensions are AND. The bar shows how many of the loaded aircraft are on the map (in flight mode only the tracked one) and resets the filters. The link keeps them: `cat`, `op`, `type`, `reg`, `cs`, `from`, `to`, `alt` and `gs`, each a comma-separated list.
 
-Filtering is client-side over loaded data (`src/features/flight-filter/filter.ts`) and makes no request. A selected aircraft that a filter hides stays in the poll's `sel`, so the polls do not change. Its chase or flight mode ends. After a chase, the polls keep asking for the box around that aircraft until you move the camera or select another aircraft; only then does the view ask for its own area. A tracked aircraft that left the feed is filtered by its last callsign and metadata, and by its altitude and speed in the history.
+Filtering is client-side over loaded data (`src/features/flight-filter/filter.ts`) and makes no request. A selected aircraft that a filter hides stays in the poll's `sel`, so the polls do not change. Its chase or flight mode ends. After a chase, the polls keep asking for the box around that aircraft until you move the camera or select another aircraft; only then does the view ask for its own area. While the history draws the tracked aircraft (scrubbed back, or after it left the feed), its altitude and speed there count: playback that leaves the chosen band returns to live. A route from loaded details stops matching when it expires, after 5 minutes.
 
 `src/domain/category.ts` derives one category per aircraft. It never guesses: without positive evidence the category is `unknown`.
 
@@ -36,7 +36,7 @@ Filtering is client-side over loaded data (`src/features/flight-filter/filter.ts
 | Registration, operator name    | only after the details were opened    | registration and operator filters                                                                               |
 | ADS-B emitter category         | not sent to the client                | –                                                                                                               |
 
-Of 2,329 aircraft in ADSB.lol snapshots of 12 areas (2026-12-26), 99% had a type, 67% an airline-style callsign, and 93% got a category other than `unknown`. OpenSky coverage can differ. Most unknown ones are types that fly both passengers and cargo, or light types that also fly for feeder airlines (such as the C208 and PC12), without an operator that tells which.
+Of 2,802 aircraft in ADSB.lol snapshots of 11 areas (2026-12-26), 99% had a type, 71% an airline-style callsign, and 91% got a category other than `unknown`. OpenSky coverage can differ. Most unknown ones are types that fly both passengers and cargo (also the A320, with an airline that flies both), or light types that also fly for feeder airlines (such as the C208 and PC12), without an operator that tells which.
 
 ## Fusion
 

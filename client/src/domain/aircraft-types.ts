@@ -65,19 +65,25 @@ export const CARGO = codes(`
 A337 A3ST BLCF
 `);
 
-/** Airliners with almost no freighters in service. */
+/**
+ * Airliners whose designator covers no factory-built or converted freighter.
+ * Types in doubt belong in CONVERTED.
+ */
 export const AIRLINER = codes(`
-A19N A20N A21N A318 A319 A320 A338 A339 A342 A343 A345 A346 A359 A35K A388
-AJ27 B37M B38M B39M B3XM B712 B735 B736 B737 B739 B753 B764 B772 B773 B77W
-B788 B789 B78X BCS1 BCS3 C919 CRJ1 CRJ7 CRJ9 CRJX D328 DH8A DH8B DH8C DH8D
-E135 E145 E170 E190 E195 E275 E290 E295 E45X E75L E75S F100 F70 J328 MA60 MD87
-MD90 RJ1H RJ70 RJ85 SB20 SU95
+A19N A20N A21N A318 A338 A339 A359 A35K A388 B37M B38M B39M B3XM B736 B739
+B764 B788 B789 B78X BCS1 BCS3 C919 E170 E275 E290 E295 E75L E75S
 `);
 
-/** Airliners that also fly as converted freighters, for cargo airlines and a few passenger ones. */
+/**
+ * Airliners that also fly as converted freighters, or of which that is not
+ * ruled out: with an airline that flies both, they tell nothing.
+ */
 export const CONVERTED = codes(`
-A321 A333 AT43 AT44 AT45 AT46 AT72 AT73 AT75 AT76 B733 B734 B738 B752 B762
-CRJ2 E120 F50 JS41 MD81 MD82 MD83 MD88 SF34
+A319 A320 A321 A333 A342 A343 A345 A346 AJ27 AT43 AT44 AT45 AT46 AT72 AT73
+AT75 AT76 B712 B733 B734 B735 B737 B738 B752 B753 B762 B772 B773 B77W CRJ1
+CRJ2 CRJ7 CRJ9 CRJX D328 DH8A DH8B DH8C DH8D E120 E135 E145 E190 E195 E45X
+F100 F50 F70 J328 JS41 MA60 MD81 MD82 MD83 MD87 MD88 MD90 RJ1H RJ70 RJ85 SB20
+SF34 SU95
 `);
 
 /** Wide-bodies whose designator also covers the factory freighter. */

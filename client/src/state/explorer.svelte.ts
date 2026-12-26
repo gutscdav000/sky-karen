@@ -41,6 +41,7 @@ import {
   compileFilters,
   countActive,
   followsMotion,
+  followsTime,
   type Filters,
 } from "../features/flight-filter/filter.ts";
 import type { SharedView } from "../features/share/link.ts";
@@ -73,20 +74,21 @@ export class Explorer {
   readonly source: FlightSource;
   flights = $state.raw<readonly Flight[]>([]);
   /**
-   * The chosen aircraft, even while a filter hides it; see `selected`. A live
+   * The chosen aircraft, even while a filter hides it: only for what must not
+   * change then, such as requests. Everything else reads `selected`. A live
    * feed can start empty, and aircraft leave.
    */
-  private chosen = $state.raw<Flight | undefined>();
+  chosen = $state.raw<Flight | undefined>();
   /** The flight filters (F-23); set them with `setFilters`. */
   filters = $state.raw<Filters>(NO_FILTERS);
   /** Live sources only: status and attribution of the feed. */
   feed = $state.raw<FeedState | undefined>();
   /**
-   * Counts the aircraft whose details have loaded. Search reads it to index
-   * their registrations.
+   * Counts the details that have loaded, also again for one aircraft. The
+   * search and the filters read it: details hold registrations and routes.
    */
   detailsLoaded = $state(0);
-  private withDetails = new Set<string>();
+  private counted = new WeakSet<AircraftDetails>();
   /** The source's render delay, read again after each source update. */
   private renderDelay = $state<number | undefined>();
   style = $state<Style>("blue-hour");
@@ -120,8 +122,9 @@ export class Explorer {
   private filtered:
     | {
         from: readonly Flight[];
-        departed: Flight | undefined;
         filters: Filters;
+        trackedId: string | undefined;
+        trackedPasses: boolean | undefined;
         details: number;
         second: number;
         list: readonly Flight[];
@@ -148,6 +151,30 @@ export class Explorer {
   private pending: SharedView | undefined;
   /** The next found trace keeps the camera: a link placed it. */
   private holdCamera = false;
+  /** The test of `filters`; undefined when nothing is filtered. */
+  private readonly passes = $derived(
+    compileFilters(this.filters, (id) => this.loadedDetails(id)),
+  );
+  private readonly trackedId = $derived(
+    this.mode.kind === "flight" ? this.mode.icao24 : undefined,
+  );
+  /**
+   * Flight mode: true if the tracked aircraft passes the filters where its
+   * history draws it. Undefined while its live flight decides instead. Its
+   * own `$derived`: playback moves it every frame, the fleet does not follow.
+   */
+  private readonly trackedPasses: boolean | undefined = $derived.by(() => {
+    const { trackedId, passes, departed } = this;
+    if (!trackedId || !passes) return undefined;
+    // Details load, and their route expires.
+    void this.detailsLoaded;
+    void this.second;
+    if (departed) return passes(departed, this.time);
+    if (!followsMotion(this.filters)) return undefined;
+    if (!this.scrub || this.scrub.phase === "live") return undefined;
+    const live = this.flights.find((f) => f.icao24 === trackedId);
+    return live && passes(this.inHistory(live), this.time);
+  });
   /** The selected address: the same through feed updates that replace the Flight. */
   private readonly selectedId = $derived(this.selected?.icao24);
   /**
@@ -197,30 +224,35 @@ export class Explorer {
   /**
    * Runs the filters over the flights, or returns the last result while
    * nothing it depends on changed. Undefined when nothing is filtered. No
-   * request: a filter reads only what is loaded. Altitude and speed bands
-   * run again each second, as aircraft climb and descend.
+   * request: a filter reads only what is loaded. Some filters run again each
+   * second; see `followsTime`.
    */
   private applyFilters() {
-    const { filters, flights: from, departed, detailsLoaded: details } = this;
-    if (filters === NO_FILTERS) return undefined;
-    const second = followsMotion(filters) ? this.second : 0;
+    const { filters, flights: from, passes, detailsLoaded: details } = this;
+    if (!passes) return undefined;
+    const { trackedId, trackedPasses } = this;
+    const second = followsTime(filters) ? this.second : 0;
     const old = this.filtered;
     if (
       old?.from === from &&
-      old.departed === departed &&
       old.filters === filters &&
+      old.trackedId === trackedId &&
+      old.trackedPasses === trackedPasses &&
       old.details === details &&
       old.second === second
     )
       return old;
-    const passes = compileFilters(filters, this.loadedDetails)!;
     const hidden = new Set<string>();
     let list: readonly Flight[] = from.filter((f) => {
-      if (passes(f, this.time)) return true;
-      hidden.add(f.icao24);
-      return false;
+      const pass =
+        f.icao24 === trackedId && trackedPasses !== undefined
+          ? trackedPasses
+          : passes(f, this.time);
+      if (!pass) hidden.add(f.icao24);
+      return pass;
     });
-    if (departed && !passes(departed, this.time)) hidden.add(departed.icao24);
+    // Also one that left the feed, so that is not in the list.
+    if (trackedId && trackedPasses === false) hidden.add(trackedId);
     // The same aircraft: keep the list, so nothing that reads it runs again.
     if (
       old?.list.length === list.length &&
@@ -229,8 +261,9 @@ export class Explorer {
       list = old.list;
     return (this.filtered = {
       from,
-      departed,
       filters,
+      trackedId,
+      trackedPasses,
       details,
       second,
       list,
@@ -293,19 +326,22 @@ export class Explorer {
     const is = (f: Flight) => f.icao24 === icao24;
     const last = before.find(is);
     if (this.flights.some(is)) this.departed = undefined;
-    else if (last)
-      this.departed = {
-        icao24,
-        callsign: last.callsign,
-        meta: last.meta,
-        route: last.route,
-        position: (t) => this.scrub?.position ?? last.position(t),
-        telemetry: () => ({
-          altitude: this.scrub?.position.altitude,
-          speed: this.scrub?.position.speed,
-          onGround: this.scrub?.ground,
-        }),
-      };
+    else if (last) this.departed = this.inHistory(last);
+  }
+  /** Flight mode, for the filters: aircraft f where its history draws it. */
+  private inHistory(f: Flight): Flight {
+    return {
+      icao24: f.icao24,
+      callsign: f.callsign,
+      meta: f.meta,
+      route: f.route,
+      position: (t) => this.scrub?.position ?? f.position(t),
+      telemetry: () => ({
+        altitude: this.scrub?.position.altitude,
+        speed: this.scrub?.position.speed,
+        onGround: this.scrub?.ground,
+      }),
+    };
   }
   /**
    * Open the view of a shared link. The camera moves at once (once the scene
@@ -360,8 +396,8 @@ export class Explorer {
   loadDetails(icao24: string): Promise<DetailsResult> | undefined {
     const result = this.source.details?.(icao24);
     result?.then((r) => {
-      if (r.kind !== "found" || this.withDetails.has(icao24)) return;
-      this.withDetails.add(icao24);
+      if (r.kind !== "found" || this.counted.has(r.details)) return;
+      this.counted.add(r.details);
       this.detailsLoaded++;
     });
     return result;
@@ -504,13 +540,13 @@ export class Explorer {
     else if (this.playing)
       this.time = advance(this.time, elapsed, this.mode.speed);
     const second = Math.floor(this.time);
-    if (second !== this.second) {
-      this.second = second;
-      this.leaveHidden();
-    }
+    const newSecond = second !== this.second;
+    if (newSecond) this.second = second;
     if (this.mode.kind === "live")
       this.held = this.source.drawn?.().held ?? false;
     this.updateScrub(elapsed);
+    // Playback can leave a band within one second.
+    if (newSecond || this.trackedPasses === false) this.leaveHidden();
     return this.time;
   }
   /** Flight mode: play the scrub position, and place the tracked aircraft. */
