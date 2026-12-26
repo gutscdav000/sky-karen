@@ -219,6 +219,29 @@ describe("what a candidate shows", () => {
     expect(find([plane("a", at)])[0].route).toBeUndefined();
   });
 
+  test("a complete loaded route replaces a partial feed route, not a complete one", () => {
+    const at = { lat: 0.1, lon: 0 };
+    const airport = (code: string) => ({
+      code,
+      city: code,
+      point: [0, 0] as [number, number],
+    });
+    const details = () => ({
+      route: { from: airport("FRA"), to: airport("MAD") },
+      sources: [],
+    });
+    const route = (meta: Flight["meta"], known = true) =>
+      find([plane("a", { ...at, meta })], 25, known ? { details } : {})[0]
+        .route;
+    expect(route({ from: "EDDF" })).toBe("FRA → MAD");
+    expect(route({ to: "LEMD" })).toBe("FRA → MAD");
+    expect(route(undefined)).toBe("FRA → MAD");
+    expect(route({ from: "EDDF", to: "LEMD" })).toBe("EDDF → LEMD");
+    // Nothing better is loaded: the known end still shows.
+    expect(route({ from: "EDDF" }, false)).toBe("EDDF → ?");
+    expect(route({ to: "LEMD" }, false)).toBe("? → LEMD");
+  });
+
   test("texts", () => {
     expect(milesText(3.44)).toBe("3.4 mi");
     expect(milesText(23.6)).toBe("24 mi");
@@ -254,6 +277,36 @@ describe("coverage of the circle by the loaded data", () => {
     expect(circleCoverage([-0.5, -0.5, 0.5, 0.5], HERE, 50)).toBe("partial");
     expect(circleCoverage([10, 10, 20, 20], HERE, 50)).toBe("none");
     expect(circleCoverage(undefined, HERE, 50)).toBe("unknown");
+  });
+
+  test("a box near the circle's corner that the circle does not reach is outside", () => {
+    // Both ranges overlap, but the nearest corner is 29.3 mi away.
+    expect(circleCoverage([0.3, 0.3, 1, 1], HERE, 25)).toBe("none");
+    expect(circleCoverage([-1, -1, -0.3, -0.3], HERE, 25)).toBe("none");
+    expect(circleCoverage([0.3, 0.3, 1, 1], HERE, 50)).toBe("partial");
+    // A corner 0.25° off on each axis is 24.4 mi away.
+    expect(circleCoverage([0.25, 0.25, 1, 1], HERE, 25)).toBe("partial");
+    // An edge is nearer than its corners: 20.7 mi and 27.6 mi away.
+    expect(circleCoverage([0.3, -1, 1, 1], HERE, 25)).toBe("partial");
+    expect(circleCoverage([0.4, -1, 1, 1], HERE, 25)).toBe("none");
+    expect(circleCoverage([-1, 0.3, 1, 1], HERE, 25)).toBe("partial");
+    expect(circleCoverage([-1, 0.4, 1, 1], HERE, 25)).toBe("none");
+  });
+
+  test("measures over the sphere: a side edge at high latitude, ±180° and a pole", () => {
+    // At 80° N, 2° of longitude along the parallel is 24.0 mi; 2.2° is 26.4.
+    const north = { ...HERE, lat: 80 };
+    expect(circleCoverage([2, 70, 10, 89], north, 25)).toBe("partial");
+    expect(circleCoverage([2.2, 70, 10, 89], north, 25)).toBe("none");
+    // The box starts 0.2° (13.8 mi) or 0.4° (27.6 mi) across the line.
+    const edge = { ...HERE, lon: 179.9 };
+    expect(circleCoverage([-179.9, -5, -170, 5], edge, 25)).toBe("partial");
+    expect(circleCoverage([-179.7, -5, -170, 5], edge, 25)).toBe("none");
+    // 0.1° from the pole; the box on the far side starts at the pole, or
+    // 0.4° beyond it (34.5 mi away).
+    const pole = { ...HERE, lat: 89.9 };
+    expect(circleCoverage([170, 80, 180, 90], pole, 25)).toBe("partial");
+    expect(circleCoverage([170, 80, 180, 89.6], pole, 25)).toBe("none");
   });
 
   test("longitude degrees shrink away from the equator", () => {
