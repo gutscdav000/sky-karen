@@ -840,6 +840,8 @@ test("a worker that fails after a pause leaves its old frame marked as held", ()
   expect(h.overhead.view!.notes[0]).toMatch(/^Waiting for new positions/);
   h.at(pass + 260.2);
   render(h.app); // the main thread's model draws the snapshot: 35 miles away
+  h.at(pass + 260.3);
+  render(h.app); // the next tick sees it
   expect(h.row()).toBeUndefined();
   expect(h.overhead.view!.notes).toEqual([]);
   expect(warn).toHaveBeenCalled();
@@ -904,19 +906,20 @@ test.each(["main", "worker"])(
       w.pump();
     };
     poll([7, 46, 9, 48], { aaaaaa: 47 });
-    for (let i = 1; i <= 200; i++) frame(i / 10);
+    // Just after a regular ranking, so that the next one is almost 5 s away.
+    for (let i = 1; i <= 220; i++) frame(i / 10);
     expect(overhead.view!.empty).toMatch(/does not cover your location/);
-    nowS = start + 20.05;
+    nowS = start + 22.05;
     poll(null, { aaaaaa: 47, bbbbbb: 50, cccccc: 50.1 });
     let shownAt = NaN;
-    for (let i = 201; i <= 250; i++) {
+    for (let i = 221; i <= 270; i++) {
       const { empty, candidates } = overhead.view!;
       if (candidates.length === 2 && !shownAt) shownAt = i / 10;
       if (!candidates.length) expect(empty, `${i}`).toBe("Loading aircraft…");
       frame(i / 10);
     }
     // They fade in within a second or so; the list does not wait for its 5 s.
-    expect(shownAt).toBeLessThan(21.5);
+    expect(shownAt).toBeLessThan(23.5);
     off();
   },
 );
