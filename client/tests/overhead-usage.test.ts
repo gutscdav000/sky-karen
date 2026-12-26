@@ -6,6 +6,7 @@ import { ApiClient } from "../src/api/client.ts";
 import type { LiveResponse } from "../src/api/types.ts";
 import { LiveSource } from "../src/data/live/source.ts";
 import type { BBox } from "../src/domain/source.ts";
+import { NO_FILTERS } from "../src/features/flight-filter/filter.ts";
 import { circleCoverage } from "../src/features/overhead/nearby.ts";
 import type { WorkerLike } from "../src/motion/worker/client.ts";
 import { PerspectiveCamera } from "three";
@@ -205,6 +206,36 @@ test("live mode with a location only; losing it clears the list", async () => {
   const sim = new Overhead(new Explorer(source(false)));
   sim.locate(FRANKFURT);
   expect(sim.available).toBe(false);
+});
+
+test("the list leaves out the aircraft that a filter hides (F-23)", () => {
+  const at = { lat: 50.05, lon: 8.6, altitude: 1000, heading: 0 };
+  const flights = ["DLH1", "RYR2"].map((callsign, i) => ({
+    icao24: `00000${i}`,
+    callsign,
+    position: () => at,
+  }));
+  const app = new Explorer({
+    label: "test",
+    capabilities: { seek: false, speed: false },
+    flights: () => flights,
+    subscribe: () => () => {},
+  });
+  const overhead = new Overhead(app);
+  const listed = () => overhead.view?.candidates.map((c) => c.callsign);
+  overhead.locate(FRANKFURT);
+  overhead.toggle();
+  expect(listed()).toHaveLength(2);
+  app.setFilters({ ...NO_FILTERS, callsign: ["RYR"] });
+  expect(listed()).toEqual(["RYR2"]);
+  // An empty list names the filters: the sky is not empty.
+  app.setFilters({ ...NO_FILTERS, callsign: ["NOBODY"] });
+  expect(listed()).toEqual([]);
+  expect(overhead.view?.empty).toBe(
+    "No aircraft that pass your filters within 25 miles of you right now.",
+  );
+  app.resetFilters();
+  expect(listed()).toHaveLength(2);
 });
 
 test("telemetry reports the track only if the feed has one", () => {

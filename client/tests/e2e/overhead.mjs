@@ -33,17 +33,29 @@ export async function overhead(browser, url) {
       await toggle.waitFor();
       await page.locator("#live-loading").waitFor({ state: "detached" });
       assert.equal(await panel.count(), 0, "closed at first");
-      // Really on top at its centre: nothing covers it.
+      // Really on top at their centres: neither covers the other.
+      const filters = page.locator("#filter-toggle");
+      for (const control of [toggle, filters])
+        assert.ok(
+          await control.evaluate((el) => {
+            const b = el.getBoundingClientRect();
+            const at = document.elementFromPoint(
+              b.x + b.width / 2,
+              b.y + b.height / 2,
+            );
+            return el.contains(at);
+          }),
+          `${name}: ${await control.getAttribute("id")} can be tapped`,
+        );
+      const a = await toggle.boundingBox();
+      assert.ok(a.height >= 44, `${name}: a full touch target`);
+      const bar = await page.locator("#filters .bar").boundingBox();
       assert.ok(
-        await toggle.evaluate((el) => {
-          const b = el.getBoundingClientRect();
-          const at = document.elementFromPoint(
-            b.x + b.width / 2,
-            b.y + b.height / 2,
-          );
-          return b.height >= 44 && el.contains(at);
-        }),
-        `${name}: the control can be tapped`,
+        a.x >= bar.x + bar.width ||
+          a.x + a.width <= bar.x ||
+          a.y >= bar.y + bar.height ||
+          a.y + a.height <= bar.y,
+        `${name}: clear of the filter bar`,
       );
       await toggle.click();
       const row = panel.locator('[data-icao24="3c6444"]');
