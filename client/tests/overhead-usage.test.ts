@@ -279,3 +279,74 @@ test("a new flight of an aircraft does not show the previous flight's loaded rou
   expect(row()?.route).toBeUndefined();
   off();
 });
+
+test("a report the feed flags stale gives no projection, though the model still moves the aircraft", async () => {
+  const reportS = full.server_time - 5;
+  let nowS = full.server_time;
+  vi.spyOn(Date, "now").mockImplementation(() => nowS * 1000);
+  let requests = 0;
+  const s = new LiveSource({
+    label: "test",
+    client: new ApiClient("/api/v1", async () => {
+      requests++;
+      return new Promise<never>(() => {});
+    }),
+    now: () => nowS,
+    timer: { set: () => 0, clear: () => {} },
+  });
+  // Eastbound at 450 kt, reported right over the user.
+  const poll = (stale: 0 | 1) =>
+    s.onPoll({
+      kind: "data",
+      body: {
+        ...full,
+        epoch: full.epoch + stale,
+        server_time: nowS,
+        upd: {
+          id: ["3c6444"],
+          cs: ["DLH4AB"],
+          t: [reportS],
+          lat: [FRANKFURT.lat],
+          lon: [FRANKFURT.lon],
+          alt: [10668],
+          gs: [231.5],
+          trk: [90],
+          vr: [0],
+          gnd: [0],
+          src: [0],
+          stale: [stale],
+        },
+      },
+      bbox: null,
+      sentS: nowS,
+      receivedS: nowS,
+    });
+  const app = new Explorer(s);
+  const overhead = new Overhead(app);
+  overhead.locate(FRANKFURT);
+  overhead.toggle();
+  const off = app.connect();
+  const row = () => {
+    app.tick(0);
+    return overhead.view?.candidates.find((c) => c.icao24 === "3c6444");
+  };
+  poll(0);
+  row();
+  nowS = reportS + 59;
+  row();
+  nowS = reportS + 64;
+  // Drawn 35 s late: 29 s of dead reckoning, and the pass was 64 s ago.
+  expect(row()?.motion).toBe("predicted");
+  expect(row()?.closest?.agoS).toBeCloseTo(64, 0);
+  // The same report again, now flagged: no fresher position for 60 s.
+  nowS = reportS + 65;
+  poll(1);
+  const flagged = row();
+  expect(flagged).toMatchObject({ icao24: "3c6444", motion: "stale" });
+  expect(flagged?.closest).toBeUndefined();
+  // A list computed later does not bring the projection back.
+  nowS += 5;
+  expect(row()).toMatchObject({ motion: "stale", closest: undefined });
+  expect(requests).toBe(1); // the first poll only
+  off();
+});
