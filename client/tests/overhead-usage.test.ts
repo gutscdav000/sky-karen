@@ -7,7 +7,9 @@ import type { LiveResponse } from "../src/api/types.ts";
 import { LiveSource } from "../src/data/live/source.ts";
 import type { BBox } from "../src/domain/source.ts";
 import { circleCoverage } from "../src/features/overhead/nearby.ts";
+import type { WorkerLike } from "../src/motion/worker/client.ts";
 import type { Scene } from "../src/rendering/scene.ts";
+import { fakeWorker } from "./fake-worker.ts";
 import fullJson from "../../contracts/fixtures/v1/live-full.json";
 import aircraftJson from "../../contracts/fixtures/v1/aircraft.json";
 import traceJson from "../../contracts/fixtures/v1/trace.json";
@@ -352,13 +354,18 @@ test("a report the feed flags stale gives no projection, though the model still 
 });
 
 /** The open panel over one eastbound aircraft at `gs` m/s, over the user at `passS`. */
-function oneAircraft(passS: number, gs: number) {
+function oneAircraft(
+  passS: number,
+  gs: number,
+  motionWorker?: () => WorkerLike,
+) {
   let nowS = passS;
   let epoch = 0;
   let requests = 0;
   vi.spyOn(Date, "now").mockImplementation(() => nowS * 1000);
   const source = new LiveSource({
     label: "test",
+    motionWorker,
     client: new ApiClient("/api/v1", async () => {
       requests++;
       return new Promise<never>(() => {});
@@ -492,5 +499,60 @@ test("after a long pause, held positions are stale until the snapshot arrives", 
   h.app.tick(0);
   expect(h.overhead.view!.notes).toEqual([]);
   expect(h.requests()).toBe(1); // the pause and the panel ask for nothing here
+  h.off();
+});
+
+/** The motion worker, over the user at `pass`, paused 60 s later and held since `pass + resumeS`. */
+function heldWorker(pass: number, resumeS: number) {
+  const w = fakeWorker();
+  const h = oneAircraft(pass, 250, () => w.worker);
+  /** One rendered frame at `now`; the worker answers after it. */
+  const frame = (now: number) => {
+    h.at(now);
+    const t = h.app.tick(0);
+    for (const f of h.app.flights) f.position(t);
+    const row = h.row();
+    w.pump();
+    return row;
+  };
+  for (let now = pass - 60; now <= pass + 60; now += 0.1) {
+    h.at(now);
+    if (Math.round((now - pass) * 10) % 200 === 0) h.poll(30);
+    frame(now);
+  }
+  expect(h.source.motionMode()).toBe("worker");
+  expect(h.row()!.closest!.agoS).toBeCloseTo(60, 0);
+  h.source.pause();
+  h.at(pass + resumeS);
+  h.source.resume();
+  expect(frame(pass + resumeS)).toMatchObject({ motion: "stale" });
+  return { ...h, frame };
+}
+
+test("with the motion worker, positions stay held until a frame has the snapshot", () => {
+  const pass = full.server_time;
+  const h = heldWorker(pass, 260);
+  h.at(pass + 260.1);
+  h.poll(30);
+  // The worker's last frame is still the one from before the pause.
+  expect(h.row()).toMatchObject({ motion: "stale", closest: undefined });
+  expect(h.overhead.view!.notes[0]).toMatch(/^Waiting for new positions/);
+  let row = h.frame(pass + 260.1);
+  expect(row).toMatchObject({ motion: "stale", closest: undefined });
+  // The new frame puts it 35 miles away: gone at once, not at the next refresh.
+  for (let i = 2; i <= 4; i++) row = h.frame(pass + 260 + i / 10);
+  expect(row).toBeUndefined();
+  expect(h.overhead.view!.notes).toEqual([]);
+  h.overhead.radiusMi = 50;
+  expect(h.row()!.distanceMi).toBeCloseTo((225 * 250) / 1609.344, 0);
+  h.off();
+});
+
+test("with the motion worker, a hold that runs out brings no projection back", () => {
+  const pass = full.server_time;
+  const h = heldWorker(pass, 130); // until pass + 250: still "recent"
+  for (let s = 130.5; s < 600; s += 0.5)
+    expect(h.frame(pass + s)?.closest, `${s}`).toBeUndefined();
+  expect(h.row()).toBeUndefined();
   h.off();
 });
