@@ -6,6 +6,7 @@ import { ApiClient } from "../src/api/client.ts";
 import type { LiveResponse } from "../src/api/types.ts";
 import { LiveSource } from "../src/data/live/source.ts";
 import type { BBox } from "../src/domain/source.ts";
+import { circleCoverage } from "../src/features/overhead/nearby.ts";
 import type { Scene } from "../src/rendering/scene.ts";
 import fullJson from "../../contracts/fixtures/v1/live-full.json";
 import aircraftJson from "../../contracts/fixtures/v1/aircraft.json";
@@ -211,4 +212,70 @@ test("telemetry reports the track only if the feed has one", () => {
   const [dlh, , parked] = s.flights();
   expect(dlh.telemetry!(t).track).toBeCloseTo(271.2, 0);
   expect(parked.telemetry!(t).track).toBeUndefined();
+});
+
+test("the coverage is the box as sent, not the unrounded one", async () => {
+  const urls: string[] = [];
+  const s = new LiveSource({
+    label: "test",
+    client: new ApiClient("/api/v1", async (url) => {
+      urls.push(String(url));
+      return json(full);
+    }),
+    timer: { set: () => 0, clear: () => {} },
+  });
+  // Padded by 20 %, this view gives a north edge of 0.364°, sent as 0.36°.
+  s.focus({ bbox: [-0.8, -0.8, 0.8, 0.17], sel: null });
+  const off = s.subscribe(() => {});
+  await settle();
+  off();
+  const sent = new URL(urls[0], "http://x").searchParams.get("bbox")!;
+  const box = s.coverage()!;
+  expect(box).toEqual(sent.split(",").map(Number));
+  // A 25-mile circle at (0, 0) reaches 0.362° north: past the box.
+  const fix = { lat: 0, lon: 0, accuracyM: 20 };
+  expect(circleCoverage(box, fix, 25)).toBe("partial");
+});
+
+test("a new flight of an aircraft does not show the previous flight's loaded route", async () => {
+  let nowS = full.server_time;
+  vi.spyOn(Date, "now").mockImplementation(() => nowS * 1000);
+  const s = new LiveSource({
+    label: "test",
+    client: new ApiClient("/api/v1", async () => json(aircraftJson)),
+    now: () => nowS,
+    timer: { set: () => 0, clear: () => {} },
+  });
+  const data = (body: LiveResponse) =>
+    s.onPoll({
+      kind: "data",
+      body,
+      bbox: null,
+      sentS: body.server_time,
+      receivedS: body.server_time,
+    });
+  const app = new Explorer(s);
+  const overhead = new Overhead(app);
+  overhead.locate(FRANKFURT);
+  overhead.toggle();
+  const flightA = structuredClone(full);
+  flightA.meta = {};
+  const off = app.connect();
+  data(flightA);
+  nowS += s.renderDelayS(); // the drawn time reaches the first positions
+  for (const f of s.flights()) f.position(app.tick(0));
+  nowS += 5; // they have faded in
+  await s.details("3c6444");
+  const row = () => {
+    app.tick(0);
+    return overhead.view?.candidates.find((c) => c.icao24 === "3c6444");
+  };
+  expect(row()?.route).toBe("FRA → MAD");
+  const flightB = structuredClone(flightA);
+  flightB.epoch++;
+  flightB.upd.cs[0] = "DLH7XY";
+  data(flightB);
+  expect(row()).toMatchObject({ callsign: "DLH7XY", operator: "Lufthansa" });
+  expect(row()?.route).toBeUndefined();
+  off();
 });

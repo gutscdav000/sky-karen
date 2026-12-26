@@ -135,24 +135,43 @@ test("prompts once: not again after a refusal, a dismissal or a reload", async (
   expect(later.asks).toBe(0);
 });
 
-test("a browser that forgets a grant may ask again on the next visit", async () => {
+test("a temporary grant is not asked for again on a later visit", async () => {
   const stored = new Map<string, string>();
   const first = browser("prompt", stored);
   await first.start();
   first.fix(50, 8);
+  first.fix(50, 9);
   const second = browser("prompt", stored);
   await second.start();
+  expect(second.asks).toBe(0);
+  // Granted again in the browser's settings: it starts without a prompt.
+  second.change("granted");
   expect(second.asks).toBe(1);
-  second.error(1);
-  const third = browser("prompt", stored);
+  const third = browser("granted", stored);
   await third.start();
-  expect(third.asks).toBe(0);
+  expect(third.asks).toBe(1);
+});
+
+test("a grant revoked to the prompt state is not asked for after a reload", async () => {
+  const stored = new Map<string, string>();
+  const first = browser("granted", stored);
+  await first.start();
+  first.fix(50, 8);
+  first.change("prompt");
+  const second = browser("prompt", stored);
+  await second.start();
+  expect(second.asks).toBe(0);
 });
 
 test("without the Permissions API it asks once; without storage or geolocation, never", async () => {
   const b = browser(undefined);
   await b.start();
   expect(b.asks).toBe(1);
+  // It cannot tell whether a later visit would prompt, so it does not try.
+  b.fix(50, 8);
+  const later = browser(undefined, b.stored);
+  await later.start();
+  expect(later.asks).toBe(0);
   const c = browser("prompt");
   c.ports.storage.setItem = () => {
     throw new Error("blocked");

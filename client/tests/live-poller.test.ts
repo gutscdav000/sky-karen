@@ -116,6 +116,19 @@ describe("LivePoller", () => {
     expect(s.etags[3]).toBe('"b"');
   });
 
+  test("reports the box as sent, with two decimals", async () => {
+    const s = setup([() => json(full), () => json(full)], {
+      bbox: [-1.004, -1, 1, 0.364],
+      sel: null,
+    });
+    await s.poller.pollOnce();
+    expect(s.urls[0]).toContain("bbox=-1.00%2C-1.00%2C1.00%2C0.36");
+    expect(s.events[0]).toMatchObject({ bbox: [-1, -1, 1, 0.36] });
+    s.view.focus = { bbox: null, sel: null };
+    await s.poller.pollOnce();
+    expect(s.events[1]).toMatchObject({ bbox: null });
+  });
+
   test("backs off exponentially, honours retry_after_s, and resets after success", async () => {
     const s = setup([
       () => Promise.reject(new TypeError("offline")),

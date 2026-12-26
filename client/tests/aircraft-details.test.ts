@@ -242,6 +242,27 @@ describe("AircraftDetailsCache expiry and bound", () => {
     await cache.get("3c6444", "DLH7XY");
     expect(calls).toHaveLength(2);
   });
+
+  test("loaded details keep the airframe, but the route only for the same callsign and while fresh", async () => {
+    const { calls, clock, cache } = clocked(() => json(aircraft));
+    await cache.get("3c6444", "DLH4AB");
+    const route = (callsign?: string) =>
+      cache.loaded("3c6444", callsign)?.route;
+    expect(route("DLH4AB")?.from.code).toBe("FRA");
+    expect(route("DLH7XY")).toBeNull();
+    expect(route("")).toBeNull();
+    expect(route()).toBeNull();
+    clock.ms += DETAILS_TTL_MS - 1;
+    expect(route("DLH4AB")?.from.code).toBe("FRA");
+    clock.ms += 1;
+    expect(route("DLH4AB")).toBeNull();
+    // Registration, type and operator belong to the airframe: they stay.
+    expect(cache.loaded("3c6444", "DLH7XY")).toMatchObject({
+      registration: "D-AIUA",
+      operator: "Lufthansa",
+    });
+    expect(calls).toHaveLength(1);
+  });
 });
 
 describe("LiveSource telemetry and details", () => {
