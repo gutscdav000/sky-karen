@@ -40,7 +40,7 @@ const plane = (icao24: string, p: Plane): Flight => ({
   }),
   telemetry: () => p,
 });
-const find = (
+const search = (
   flights: Flight[],
   radiusMi: 25 | 50 = 25,
   extra: {
@@ -57,6 +57,7 @@ const find = (
     behindS: 35,
     ...extra,
   });
+const find = (...args: Parameters<typeof search>) => search(...args).candidates;
 const ids = (list: { icao24: string }[]) => list.map((c) => c.icao24);
 
 describe("the circle", () => {
@@ -70,6 +71,22 @@ describe("the circle", () => {
     expect(ids(find(list, 25))).toEqual(["north"]);
     expect(ids(find(list, 50)).sort()).toEqual(["corner", "far", "north"]);
     expect(find(list, 25)[0].distanceMi).toBeCloseTo(20.728, 2);
+  });
+
+  test("a fresh aircraft near it that is not drawn yet is pending", () => {
+    const hidden = { lon: 0, opacity: 0, altitude: 30000 };
+    const near = plane("near", { ...hidden, lat: 0.3 });
+    expect(search([near])).toEqual({ candidates: [], pending: true });
+    // Reported just outside, it may still be drawn inside: positions are late.
+    expect(search([plane("a", { ...hidden, lat: 0.5 })]).pending).toBe(true);
+    expect(search([plane("a", { ...hidden, lat: 2 })]).pending).toBe(false);
+    expect(
+      search([plane("a", { ...hidden, lat: 0.3, stale: true })]).pending,
+    ).toBe(false);
+    expect(search([plane("a", { ...hidden, lat: 0.3, opacity: 1 })])).toEqual({
+      candidates: [expect.objectContaining({ icao24: "a" })],
+      pending: false,
+    });
   });
 
   test("works across the antimeridian", () => {
@@ -389,6 +406,18 @@ describe("the status lines", () => {
     ).toMatch(/^Incomplete/);
     expect(overheadStatus({ ...base, coverage: "none" }).empty).toBe(
       "The live data loaded now does not cover your location.",
+    );
+  });
+
+  test("an empty list with aircraft still to be drawn is loading", () => {
+    expect(overheadStatus({ ...base, pending: true }).empty).toBe(
+      "Loading aircraft…",
+    );
+    expect(overheadStatus({ ...base, pending: true, count: 1 })).toEqual({
+      notes: [],
+    });
+    expect(overheadStatus({ ...base, pending: true, held: true }).empty).toBe(
+      "No up-to-date aircraft to show.",
     );
   });
 

@@ -397,8 +397,8 @@ function oneAircraft(
     off,
     requests: () => requests,
     at: (s: number) => void (nowS = s),
-    /** A full snapshot now, with a report `ageS` old. */
-    poll(nextPollS: number, ageS = 5) {
+    /** A full snapshot now, with a report `ageS` old, asked for `latencyS` ago. */
+    poll(nextPollS: number, ageS = 5, latencyS = 0) {
       const t = nowS - ageS;
       source.onPoll({
         kind: "data",
@@ -423,7 +423,7 @@ function oneAircraft(
           },
         },
         bbox: null,
-        sentS: nowS,
+        sentS: nowS - latencyS,
         receivedS: nowS,
       });
     },
@@ -533,7 +533,7 @@ function heldWorker(pass: number, resumeS: number) {
   h.at(pass + resumeS);
   h.source.resume();
   expect(frame(pass + resumeS)).toMatchObject({ motion: "stale" });
-  return { ...h, frame };
+  return { ...h, frame, worker: w.worker };
 }
 
 test("with the motion worker, positions stay held until a frame has the snapshot", () => {
@@ -747,3 +747,124 @@ test("opening the list just before a late report does not drop the selection", a
   expect(k.app.selected?.icao24).toBe("3c6444");
   k.off();
 });
+
+test("reading the list between frames leaves the server clock as it is", () => {
+  /** Where the aircraft is drawn at 10 fps, over two slow responses. */
+  function drawn(useList: boolean) {
+    const start = full.server_time - 60;
+    const h = oneAircraft(full.server_time, 250);
+    const at: unknown[] = [];
+    for (let i = 0; i <= 300; i++) {
+      h.at(start + i / 10);
+      if (i === 0 || i === 100 || i === 200) h.poll(30, 5, i / 1000);
+      const t = h.app.tick(0);
+      at.push(h.app.flights[0].position(t).unit);
+      h.at(start + i / 10 + 0.09);
+      if (useList) {
+        h.overhead.locate({ ...FRANKFURT, accuracyM: i }); // ranks again
+        expect(h.overhead.view).toBeDefined();
+      }
+    }
+    h.off();
+    vi.restoreAllMocks();
+    return at;
+  }
+  expect(drawn(true)).toEqual(drawn(false));
+});
+
+test("a worker that fails after a pause leaves its old frame marked as held", () => {
+  const pass = full.server_time;
+  const h = heldWorker(pass, 260);
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  h.at(pass + 260.1);
+  h.poll(30);
+  h.worker.post = () => {
+    throw new Error("gone");
+  };
+  render(h.app); // fails, and still shows the worker's last frame
+  expect(h.source.motionMode()).toBe("main");
+  h.overhead.locate({ ...FRANKFURT });
+  expect(h.row()).toMatchObject({ motion: "stale", closest: undefined });
+  expect(h.overhead.view!.notes[0]).toMatch(/^Waiting for new positions/);
+  h.at(pass + 260.2);
+  render(h.app); // the main thread's model draws the snapshot: 35 miles away
+  expect(h.row()).toBeUndefined();
+  expect(h.overhead.view!.notes).toEqual([]);
+  expect(warn).toHaveBeenCalled();
+  h.off();
+});
+
+test.each(["main", "worker"])(
+  "new aircraft that are not drawn yet are no empty sky (%s)",
+  (mode) => {
+    const start = full.server_time;
+    let nowS = start;
+    vi.spyOn(Date, "now").mockImplementation(() => nowS * 1000);
+    const w = fakeWorker();
+    const source = new LiveSource({
+      label: "test",
+      motionWorker: mode === "worker" ? () => w.worker : undefined,
+      client: new ApiClient("/api/v1", () => new Promise<never>(() => {})),
+      now: () => nowS,
+      timer: { set: () => 0, clear: () => {} },
+    });
+    const app = new Explorer(source);
+    const overhead = new Overhead(app);
+    overhead.locate(FRANKFURT);
+    overhead.toggle();
+    const off = app.connect();
+    let epoch = 0;
+    /** A snapshot of aircraft that stand at these latitudes, longitude 8.6. */
+    const poll = (bbox: BBox | null, lats: Record<string, number>) => {
+      const id = Object.keys(lats);
+      const all = (v: number) => id.map(() => v);
+      source.onPoll({
+        kind: "data",
+        body: {
+          ...full,
+          epoch: ++epoch,
+          server_time: nowS,
+          next_poll_s: 30,
+          meta: {},
+          upd: {
+            id,
+            cs: id,
+            t: all(nowS - 5),
+            lat: Object.values(lats),
+            lon: all(8.6),
+            alt: all(9000),
+            gs: all(200),
+            trk: all(90),
+            vr: all(0),
+            gnd: id.map(() => 0 as const),
+            src: id.map(() => 0 as const),
+            stale: id.map(() => 0 as const),
+          },
+        },
+        bbox,
+        sentS: nowS,
+        receivedS: nowS,
+      });
+    };
+    const frame = (s: number) => {
+      nowS = start + s;
+      render(app);
+      w.pump();
+    };
+    poll([7, 46, 9, 48], { aaaaaa: 47 });
+    for (let i = 1; i <= 200; i++) frame(i / 10);
+    expect(overhead.view!.empty).toMatch(/does not cover your location/);
+    nowS = start + 20.05;
+    poll(null, { aaaaaa: 47, bbbbbb: 50, cccccc: 50.1 });
+    let shownAt = NaN;
+    for (let i = 201; i <= 250; i++) {
+      const { empty, candidates } = overhead.view!;
+      if (candidates.length === 2 && !shownAt) shownAt = i / 10;
+      if (!candidates.length) expect(empty, `${i}`).toBe("Loading aircraft…");
+      frame(i / 10);
+    }
+    // They fade in within a second or so; the list does not wait for its 5 s.
+    expect(shownAt).toBeLessThan(22.5);
+    off();
+  },
+);
