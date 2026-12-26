@@ -216,6 +216,26 @@ describe("WorkerMotion", () => {
     expect(w.sent[0]).toMatchObject({ type: "init", protocol: PROTOCOL });
   });
 
+  test("a frame says which time its aircraft are drawn at, as the model's does", () => {
+    const { w, e } = engine({ config: { nextPollS: 60, marginS: 5 } });
+    const direct = new MotionModel({ nextPollS: 60, marginS: 5 });
+    for (const m of [e, direct]) m.ingest("a", sample(100, 8), 105);
+    expect(e.draw(170).time).toBeNaN(); // no frame yet
+    expect(direct.draw(170).time).toBe(105);
+    w.pump();
+    const drawnFor = () => w.sent.findLast((m) => m.type === "draw")!.serverNow;
+    expect(e.draw(170.1).time).toBeCloseTo(170 + 1 / 60 - 65, 6);
+    // A longer poll interval: the delay in use moves gradually, not at once.
+    for (const m of [e, direct]) m.setNextPollS(120);
+    w.pump();
+    e.draw(170.2);
+    const asked = drawnFor();
+    w.pump();
+    const f = e.draw(170.3);
+    expect(f.time).toBeGreaterThan(asked - 67);
+    expect(f.time).toBeLessThan(asked - 64.9);
+  });
+
   test("two buffers go back and forth, transferred, never copied", () => {
     const { w, e } = engine();
     e.ingest("a", sample(100, 0), 110);

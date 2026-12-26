@@ -255,6 +255,10 @@ describe("what a candidate shows", () => {
     expect(altitudeText({ altitudeFt: undefined, onGround: true })).toBe(
       "On ground",
     );
+    // A known altitude shows on the ground too (feet above sea level).
+    expect(altitudeText({ altitudeFt: 5300, onGround: true })).toBe(
+      "On ground · 5,300 ft",
+    );
     expect(altitudeText({ altitudeFt: undefined, onGround: false })).toBe(
       "Altitude unknown",
     );
@@ -362,6 +366,15 @@ describe("the status lines", () => {
     expect(overheadStatus({ ...base, feed: stale, count: 2 })).toMatchObject({
       notes: [expect.stringMatching(/^Stale data/)],
     });
+  });
+
+  test("positions held after a pause are not called current", () => {
+    const held = overheadStatus({ ...base, held: true });
+    expect(held.empty).toBe("No up-to-date aircraft to show.");
+    expect(held.notes[0]).toMatch(/^Waiting for new positions/);
+    expect(overheadStatus({ ...base, held: true, count: 2 }).notes[0]).toMatch(
+      /^Waiting for new positions/,
+    );
   });
 
   test("incomplete coverage is said with and without aircraft", () => {

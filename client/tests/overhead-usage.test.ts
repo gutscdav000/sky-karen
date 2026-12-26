@@ -350,3 +350,147 @@ test("a report the feed flags stale gives no projection, though the model still 
   expect(requests).toBe(1); // the first poll only
   off();
 });
+
+/** The open panel over one eastbound aircraft at `gs` m/s, over the user at `passS`. */
+function oneAircraft(passS: number, gs: number) {
+  let nowS = passS;
+  let epoch = 0;
+  let requests = 0;
+  vi.spyOn(Date, "now").mockImplementation(() => nowS * 1000);
+  const source = new LiveSource({
+    label: "test",
+    client: new ApiClient("/api/v1", async () => {
+      requests++;
+      return new Promise<never>(() => {});
+    }),
+    now: () => nowS,
+    timer: { set: () => 0, clear: () => {} },
+  });
+  const app = new Explorer(source);
+  const overhead = new Overhead(app);
+  overhead.locate(FRANKFURT);
+  overhead.toggle();
+  const off = app.connect();
+  const lonPerS = gs / (111_195.08 * Math.cos((FRANKFURT.lat * Math.PI) / 180));
+  return {
+    app,
+    source,
+    overhead,
+    off,
+    requests: () => requests,
+    at: (s: number) => void (nowS = s),
+    /** A full snapshot now, with a report `ageS` old. */
+    poll(nextPollS: number, ageS = 5) {
+      const t = nowS - ageS;
+      source.onPoll({
+        kind: "data",
+        body: {
+          ...full,
+          epoch: ++epoch,
+          server_time: nowS,
+          next_poll_s: nextPollS,
+          upd: {
+            id: ["3c6444"],
+            cs: ["DLH4AB"],
+            t: [t],
+            lat: [FRANKFURT.lat],
+            lon: [FRANKFURT.lon + (t - passS) * lonPerS],
+            alt: [10668],
+            gs: [gs],
+            trk: [90],
+            vr: [0],
+            gnd: [0],
+            src: [0],
+            stale: [0],
+          },
+        },
+        bbox: null,
+        sentS: nowS,
+        receivedS: nowS,
+      });
+    },
+    row: () => overhead.view?.candidates.find((c) => c.icao24 === "3c6444"),
+  };
+}
+
+test.each([
+  [60, 120],
+  [120, 60],
+])(
+  "poll interval %i s to %i s: the approach time stays right while the draw delay moves",
+  (from, to) => {
+    const pass = full.server_time;
+    const h = oneAircraft(pass, 60);
+    // Reports from before the pass on, each on the true path.
+    let now = pass - 200;
+    for (; now <= pass + 160; now += 20) {
+      h.at(now);
+      h.poll(from);
+      h.app.tick(0);
+      h.row();
+    }
+    now -= 20;
+    expect(h.overhead.view!.behindS).toBeCloseTo(from + 5, 0);
+    expect(h.row()!.closest!.agoS).toBeCloseTo(160, -0.5);
+    // At once after the change, before the next frame, and all the way on.
+    h.poll(to);
+    expect(h.overhead.view!.behindS).toBeCloseTo(from + 5, 0);
+    expect(Math.abs(h.row()!.closest!.agoS - 160)).toBeLessThan(2);
+    for (let i = 1; i <= 24; i++) {
+      now += 5;
+      h.at(now);
+      if (i % 4 === 0) h.poll(to);
+      h.app.tick(0);
+      const { closest } = h.row()!;
+      expect(
+        Math.abs(closest!.agoS - (now - pass)),
+        `${now - pass}`,
+      ).toBeLessThan(2);
+    }
+    h.off();
+  },
+);
+
+test("just after a longer poll interval, an aircraft still approaching has not passed", () => {
+  const pass = full.server_time;
+  const h = oneAircraft(pass, 200);
+  for (let now = pass - 200; now <= pass - 25; now += 25) {
+    h.at(now);
+    h.poll(60);
+    h.app.tick(0);
+    h.row();
+  }
+  // 25 s before the pass, drawn 65 s late: 18 km away.
+  h.poll(120);
+  expect(h.row()!.distanceMi).toBeCloseTo(11.18, 0);
+  expect(h.row()!.closest).toBeUndefined();
+  h.off();
+});
+
+test("after a long pause, held positions are stale until the snapshot arrives", () => {
+  const pass = full.server_time;
+  const h = oneAircraft(pass, 100);
+  for (let now = pass - 40; now <= pass + 60; now += 20) {
+    h.at(now);
+    h.poll(30);
+    h.app.tick(0);
+    h.row();
+  }
+  expect(h.row()!.closest!.agoS).toBeCloseTo(60, 0);
+  h.source.pause();
+  h.at(pass + 160);
+  h.source.resume();
+  h.app.tick(0);
+  // 160 s ago is recent, but nothing was reported since the pause.
+  expect(h.row()).toMatchObject({ motion: "stale", closest: undefined });
+  expect(h.overhead.view!.notes[0]).toMatch(/^Waiting for new positions/);
+  expect(h.overhead.view!.behindS).toBeCloseTo(135, 0);
+  h.overhead.locate({ ...FRANKFURT, lat: 40 });
+  expect(h.overhead.view!.empty).toBe("No up-to-date aircraft to show.");
+  h.overhead.locate(FRANKFURT);
+  h.poll(30);
+  h.app.tick(0);
+  expect(h.overhead.view!.notes).toEqual([]);
+  expect(h.requests()).toBe(1); // the pause and the panel ask for nothing here
+  h.off();
+});
