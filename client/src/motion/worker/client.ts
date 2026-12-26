@@ -208,6 +208,7 @@ export class WorkerMotion implements MotionEngine {
     f.attach(msg.buffer);
     f.count = msg.count;
     f.serverNow = msg.serverNow;
+    f.time = msg.time;
     this.members.acknowledge(msg.ack);
     this.options.onFrame?.(msg.drawMs);
   }

@@ -223,7 +223,8 @@ describe("WorkerMotion", () => {
     expect(e.draw(170).time).toBeNaN(); // no frame yet
     expect(direct.draw(170).time).toBe(105);
     w.pump();
-    const drawnFor = () => w.sent.findLast((m) => m.type === "draw")!.serverNow;
+    const drawnFor = () =>
+      w.sent.filter((m) => m.type === "draw").at(-1)!.serverNow;
     expect(e.draw(170.1).time).toBeCloseTo(170 + 1 / 60 - 65, 6);
     // A longer poll interval: the delay in use moves gradually, not at once.
     for (const m of [e, direct]) m.setNextPollS(120);

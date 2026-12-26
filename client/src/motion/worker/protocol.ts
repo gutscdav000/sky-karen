@@ -17,7 +17,7 @@ import type { MotionConfig } from "../config.ts";
 import type { MotionSample } from "../model.ts";
 
 /** Bumped when a message changes shape. */
-export const PROTOCOL = 1;
+export const PROTOCOL = 2;
 
 export interface InitMessage {
   type: "init";
@@ -56,6 +56,8 @@ export interface FrameMessage {
   type: "frame";
   /** The server time the frame was drawn for. */
   serverNow: number;
+  /** MotionFrame.time. */
+  time: number;
   /** MotionFrame.count. */
   count: number;
   /** The MotionFrame buffer, transferred. */

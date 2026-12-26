@@ -61,7 +61,7 @@ export interface Candidate {
   /** Degrees clockwise from north, from the user; undefined right overhead. */
   bearing?: number;
   closest?: ClosestApproach;
-  /** `stale` also when the feed flags the last report as too old. */
+  /** `stale` also when the feed flags the last report as too old, or positions are held. */
   motion?: MotionState;
 }
 
@@ -79,14 +79,14 @@ function closestApproach(
   at: Vec3,
   speedKt: number | undefined,
   heading: number | undefined,
-  delayS: number,
+  behindS: number,
 ): ClosestApproach | undefined {
   if (!(speedKt! >= MIN_SPEED_KT) || !Number.isFinite(heading)) return;
   // The great circle through `at` along the track: at·cos a + along·sin a.
   const along = normalize(velocity(at, 1, heading!));
   const angle = Math.atan2(dot(user, along), dot(user, at));
-  const fromNowS = (angle * EARTH_RADIUS_M) / (speedKt! * MPS_PER_KNOT);
-  const agoS = delayS - fromNowS;
+  const fromDrawnS = (angle * EARTH_RADIUS_M) / (speedKt! * MPS_PER_KNOT);
+  const agoS = behindS - fromDrawnS;
   if (agoS < 0 || agoS > RECENT_S) return;
   const off = Math.asin(Math.min(1, Math.abs(dot(user, cross(at, along)))));
   return { distanceMi: (off * EARTH_RADIUS_M) / METRES_PER_MILE, agoS };
@@ -121,8 +121,10 @@ export interface NearbyOptions {
   radiusMi: RadiusMi;
   /** The playback time the aircraft are drawn at. */
   t: number;
-  /** How far `t` is behind real time, seconds. */
-  delayS: number;
+  /** How far the drawn positions are behind real time, seconds. */
+  behindS: number;
+  /** The positions stand still, waiting for new data: treat all as stale. */
+  held?: boolean;
   /** Details already loaded, if any; must not make a request. */
   details?: (icao24: string) => AircraftDetails | undefined;
 }
@@ -133,7 +135,7 @@ export interface NearbyOptions {
  */
 export function nearbyAircraft(
   flights: readonly Flight[],
-  { fix, radiusMi, t, delayS, details }: NearbyOptions,
+  { fix, radiusMi, t, behindS, held, details }: NearbyOptions,
 ): Candidate[] {
   const user = fromLatLon(fix.lat, fix.lon);
   const found: { c: Candidate; score: number }[] = [];
@@ -147,7 +149,7 @@ export function nearbyAircraft(
     if (!(distanceMi <= radiusMi)) continue;
     const report = f.telemetry?.(t);
     const onGround = report?.onGround ?? false;
-    const motion = report?.stale ? "stale" : report?.motion;
+    const motion = held || report?.stale ? "stale" : report?.motion;
     const altitude = report ? report.altitude : p.altitude;
     const known = p.altitudeKnown !== false && Number.isFinite(altitude);
     const loaded = details?.(f.icao24);
@@ -169,7 +171,7 @@ export function nearbyAircraft(
               at,
               report ? report.speed : p.speed,
               report ? report.track : p.heading,
-              delayS,
+              behindS,
             ),
       motion,
     };

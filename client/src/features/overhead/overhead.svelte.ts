@@ -16,6 +16,8 @@ const REFRESH_S = 5;
 export interface OverheadView extends OverheadStatus {
   candidates: Candidate[];
   coverage: Coverage;
+  /** How far the positions are behind real time, seconds. */
+  behindS: number;
 }
 
 /**
@@ -60,11 +62,17 @@ export class Overhead {
     void this.refresh;
     void app.detailsLoaded;
     const { feed } = app;
+    const t = app.liveTime();
+    const { behindS, held } = app.source.drawn?.(t) ?? {
+      behindS: app.delayS ?? 0,
+      held: false,
+    };
     const candidates = nearbyAircraft(app.flights, {
       fix,
       radiusMi,
-      t: app.now,
-      delayS: app.delayS ?? 0,
+      t,
+      behindS,
+      held,
       details: (id) => app.source.loadedDetails?.(id),
     });
     const coverage = circleCoverage(app.source.coverage?.(), fix, radiusMi);
@@ -73,7 +81,8 @@ export class Overhead {
     return {
       candidates,
       coverage,
-      ...overheadStatus({ feed, coverage, radiusMi, count, accuracyM }),
+      behindS,
+      ...overheadStatus({ feed, coverage, radiusMi, count, accuracyM, held }),
     };
   });
   private readonly refresh = $derived.by(() =>

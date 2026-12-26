@@ -50,6 +50,18 @@ export interface FeedState {
   ready?: boolean;
 }
 
+/** How the drawn positions relate to real time. */
+export interface DrawnState {
+  /**
+   * Seconds from the time the aircraft are drawn at to real time. It differs
+   * from `renderDelayS()` while the delay moves to a new poll interval, and
+   * while positions are held.
+   */
+  behindS: number;
+  /** After a long pause: the last positions stand still until new data arrives. */
+  held: boolean;
+}
+
 /** Time constants, in seconds, of the chase view's display smoothing. */
 export interface ChaseDamping {
   /** Position follower. */
@@ -73,6 +85,8 @@ export interface FlightSource {
    * seconds. It may change when the poll interval changes.
    */
   renderDelayS?(): number;
+  /** Live sources only: the state of the positions drawn for time t. */
+  drawn?(t: number): DrawnState;
   /**
    * Live sources only: smooth the chased aircraft with these time constants.
    * Without it, the chase view draws position(t) as it is.

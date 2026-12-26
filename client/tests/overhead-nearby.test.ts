@@ -45,7 +45,7 @@ const find = (
   radiusMi: 25 | 50 = 25,
   extra: {
     fix?: Fix;
-    delayS?: number;
+    behindS?: number;
     details?: (id: string) => AircraftDetails | undefined;
   } = {},
 ) =>
@@ -53,7 +53,7 @@ const find = (
     fix: HERE,
     radiusMi,
     t: 1000,
-    delayS: 35,
+    behindS: 35,
     ...extra,
   });
 const ids = (list: { icao24: string }[]) => list.map((c) => c.icao24);

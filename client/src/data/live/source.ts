@@ -16,6 +16,7 @@ import type {
 import type {
   BBox,
   ChaseDamping,
+  DrawnState,
   FeedState,
   FlightSource,
   Focus,
@@ -380,6 +381,17 @@ export class LiveSource implements FlightSource {
   /** The motion model's draw delay D: `nextPollS + marginS` unless `delayS` is set. */
   renderDelayS(): number {
     return this.model.delayS;
+  }
+
+  drawn(t: number): DrawnState {
+    const { time } = this.frame(t);
+    return {
+      // No time yet: the motion worker has not delivered its first frame.
+      behindS: Number.isNaN(time)
+        ? this.renderDelayS()
+        : this.clock.serverNow(this.now()) - time,
+      held: !!this.hold,
+    };
   }
 
   chaseDamping(): ChaseDamping {

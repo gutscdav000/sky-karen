@@ -326,8 +326,11 @@ export class Explorer {
     const r = this.trace?.result;
     return r?.kind === "found" ? r.trace.attribution : [];
   }
-  /** Live time: Unix seconds, the render delay behind the wall clock. */
-  private liveTime() {
+  /**
+   * Live time: Unix seconds, the render delay behind the wall clock. Unlike
+   * `now`, it is right at once when a poll changes the delay between frames.
+   */
+  liveTime() {
     return Date.now() / 1000 - (this.source.renderDelayS?.() ?? 0);
   }
   tick(elapsed: number) {

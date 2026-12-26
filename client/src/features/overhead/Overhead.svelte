@@ -112,7 +112,7 @@
           Showing {rows.length} of {view.candidates.length}.
         {/if}
         Best guesses, not confirmed flyovers. Positions are about
-        {Math.round(app.delayS ?? 0)} s behind real time, and the live feed does not
+        {Math.round(view.behindS)} s behind real time, and the live feed does not
         receive every aircraft. Your location stays in this browser.
       </p>
     </div>

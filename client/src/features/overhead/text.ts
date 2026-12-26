@@ -27,10 +27,9 @@ export function bearingText(deg: number | undefined): string {
 export function altitudeText(
   c: Pick<Candidate, "altitudeFt" | "onGround">,
 ): string {
-  if (c.onGround) return "On ground";
-  return c.altitudeFt === undefined
-    ? "Altitude unknown"
-    : `${altitudeFt(c.altitudeFt)} ft`;
+  const known = c.altitudeFt !== undefined && `${altitudeFt(c.altitudeFt)} ft`;
+  if (c.onGround) return known ? `On ground · ${known}` : "On ground";
+  return known || "Altitude unknown";
 }
 
 /** Worded as a projection: nobody saw the aircraft there. */
@@ -56,11 +55,15 @@ export function overheadStatus(s: {
   radiusMi: RadiusMi;
   count: number;
   accuracyM: number;
+  /** The positions stand still after a pause, waiting for new data. */
+  held?: boolean;
 }): OverheadStatus {
   const notes: string[] = [];
   const { feed, coverage, radiusMi } = s;
   const waiting = !feed || feed.status === "connecting";
   const badge = feed && !waiting ? feedBadge(feed) : null;
+  if (s.held)
+    notes.push("Waiting for new positions: these are from before the pause.");
   if (badge && badge.kind !== "conserving")
     notes.push(`${badge.text}: ${badge.help}`);
   if (coverage === "partial" || coverage === "none")
@@ -74,6 +77,7 @@ export function overheadStatus(s: {
     );
   if (s.count > 0) return { notes };
   const old =
+    s.held ||
     feed?.status === "stale" ||
     feed?.status === "error" ||
     feed?.ready === false;
