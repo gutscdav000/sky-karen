@@ -95,7 +95,10 @@ export async function airport(page) {
   await chaseMap.waitFor();
   await page.getByRole("button", { name: "Exit chase" }).click();
   await map.waitFor();
-  assert.equal(await page.locator("output").textContent(), "70°");
+  assert.equal(
+    await page.locator("#orbit-controls output").textContent(),
+    "70°",
+  );
   await page.getByTitle("Frame route").click();
   await globe.waitFor();
   assert.equal(await map.isVisible(), false);

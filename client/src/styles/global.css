@@ -170,7 +170,8 @@ kbd {
   border-radius: 5px;
   padding: 2px 6px;
 }
-.search:focus-within + article {
+.search:focus-within ~ article,
+#filters:has(#filter-panel) ~ article {
   display: none;
 }
 #results button {

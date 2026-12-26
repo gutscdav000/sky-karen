@@ -7,6 +7,7 @@
   import FlightPanel from "./features/flight-mode/FlightPanel.svelte";
   import PanelToggle from "./features/flight-mode/PanelToggle.svelte";
   import { FlightPanels } from "./features/flight-mode/panels.svelte.ts";
+  import FlightFilters from "./features/flight-filter/FlightFilters.svelte";
   import FlightSearch from "./features/flight-search/FlightSearch.svelte";
   import CameraControls from "./features/map-controls/CameraControls.svelte";
   import StylePicker from "./features/map-controls/StylePicker.svelte";
@@ -156,6 +157,8 @@
 </header>
 <section>
   <FlightSearch bind:this={picker} {app} bind:search bind:searchPanel />
+  <!-- Phones in flight mode show one aircraft, and have no room to spare. -->
+  {#if !panels.active}<FlightFilters {app} />{/if}
   <FlightCard
     {app}
     shown={panels.shows("info")}

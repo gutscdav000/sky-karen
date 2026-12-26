@@ -57,7 +57,7 @@ try {
     await chooseStyle(style);
     await tilt.press("End");
     await p.waitForFunction(
-      () => document.querySelector("output").value === "70°",
+      () => document.querySelector("#orbit-controls output").value === "70°",
     );
     const time = await p.locator("time").textContent();
     await chase.click();
@@ -78,7 +78,7 @@ try {
   assert.ok(await exit.isVisible());
   await p.getByTitle("Frame route").click();
   await p.waitForFunction(
-    () => document.querySelector("output").value === "0°",
+    () => document.querySelector("#orbit-controls output").value === "0°",
   );
   assert.ok(await chase.isVisible());
   assert.equal(await p.getByTitle("Map style").textContent(), "Altitude");

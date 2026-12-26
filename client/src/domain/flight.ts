@@ -1,3 +1,5 @@
+import type { Category } from "./category.ts";
+
 /** Longitude and latitude in degrees. */
 export type Point = [number, number];
 
@@ -52,7 +54,10 @@ export interface Route {
 
 export interface FlightMeta {
   airline?: string;
+  /** A model name, or from a live source the ICAO type designator. */
   model?: string;
+  /** Only from a source that knows it; else `categoryOf` derives it. */
+  category?: Category;
   /** Live sources only: ICAO code of the departure airport, for example `EDDF`. */
   from?: string;
   /** Live sources only: ICAO code of the arrival airport. */

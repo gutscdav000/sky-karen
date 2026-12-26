@@ -241,6 +241,7 @@ function build(row: string, i: number): Flight {
     icao24: (0xf00000 + i).toString(16),
     callsign,
     meta: {
+      category: "passenger",
       airline: airlines[callsign.slice(0, 2)],
       model: [
         "Boeing 777-300ER",

@@ -19,12 +19,31 @@ The map loads [Terrarium elevation tiles](https://registry.opendata.aws/terrain-
 
 The map camera projects aircraft and paths above the terrain. We compress displayed height as the separation grows to keep high flights near their ground positions. Flight data stays unchanged. Aircraft and routes draw above the map so terrain and buildings cannot hide them. Chase keeps its own camera.
 
+## Filters
+
+**Filters**, below the search, limits which aircraft are drawn, picked and found by the search. Values in one dimension are OR, dimensions are AND. The bar shows the shown / total count and resets the filters. The link keeps them: `cat`, `op`, `type`, `reg`, `cs`, `from`, `to`, `alt` and `gs`, each a comma-separated list.
+
+Filtering is client-side over loaded data (`src/features/flight-filter/filter.ts`) and makes no request. A selected aircraft that a filter hides stays in the poll's `sel`, so the polls do not change. Its chase or flight mode ends, and the camera then asks for its own area as after any camera move.
+
+`src/domain/category.ts` derives one category per aircraft. It never guesses: without positive evidence the category is `unknown`.
+
+| Data                           | In the live feed                      | Used for                                                                                                        |
+| ------------------------------ | ------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Address                        | always                                | military address blocks; US registrations                                                                       |
+| Callsign                       | most aircraft                         | operator, from an airline-style callsign (`DLH4AB`); cargo, government and passenger operators (`operators.ts`) |
+| ICAO type, origin, destination | when the server's databases have them | type groups (`aircraft-types.ts`), airports                                                                     |
+| Altitude, ground speed         | when reported                         | bands                                                                                                           |
+| Registration, operator name    | only after the details were opened    | registration and operator filters                                                                               |
+| ADS-B emitter category         | not sent to the client                | –                                                                                                               |
+
+Of 2,329 aircraft in ADSB.lol snapshots of 12 areas (2026-12-26), 99% had a type, 67% an airline-style callsign, and 94% got a category other than `unknown`. OpenSky coverage can differ. Most unknown ones are types that fly both passengers and cargo for an airline that does both.
+
 ## Fusion
 
 The app opens directly on the Fusion globe. Existing `#/fusion` links still work. The browser needs WebGL 2.
 
 - Use the style button to select **Blue Hour**, **Orbit**, or **Altitude**. Each style changes the globe, aircraft trim, lighting, and route colors.
-- Select an aircraft or press / to search for a flight, airline, city, or airport. Press Enter for the first match.
+- Select an aircraft or press / to search for a flight, airline, city, or airport. The arrow keys move through the results; Enter opens the marked one, or the first.
 - Drag or use the arrow keys to turn the globe. Pinch, scroll, or use the zoom buttons to change distance.
 - Adjust **Tilt** to inspect the height of the route. The compass restores the overhead angle.
 - Select **Frame route** to fit both airports on screen. The crosshair restores the globe overview.
@@ -33,7 +52,7 @@ The app opens directly on the Fusion globe. Existing `#/fusion` links still work
 - On phones, the details card is a bottom sheet above the timeline. It shows the flight number, route, flight level and speed; tap it or drag it up to expand the details, and drag it down to close them. The camera buttons sit on the sheet's top edge: the compass, **Tilt** (opens the slider), **Frame route** and **Chase**. Landscape phones show the card at the top of the left column.
 - On phones, the zoomed-in map shows each label as a small two-line tag (callsign over altitude), and only where it covers no other tag or aircraft (`src/rendering/aircraft/labels.ts`). Zoom in to see more of them. The selected aircraft always has its tag.
 
-The URL hash keeps the view, so a copied link opens the same aircraft and camera: `#sel=<icao24>&cam=<lon>,<lat>,<range>,<tilt>`, plus `chase=1`, and `flight=1` and `at=<Unix s>` in flight mode (`src/features/share/link.ts`). The page rewrites the hash in place (`history.replaceState`) half a second after the view stops changing, so Back and Forward never get an entry per camera move. The link button on the details card copies the link. A linked live aircraft that is not in the feed yet is selected when it arrives, unless you pick another one first. The simulator does not keep its time in the link.
+The URL hash keeps the view, so a copied link opens the same aircraft and camera: `#sel=<icao24>&cam=<lon>,<lat>,<range>,<tilt>`, plus `chase=1`, and `flight=1` and `at=<Unix s>` in flight mode, and the filters (`src/features/share/link.ts`). The page rewrites the hash in place (`history.replaceState`) half a second after the view stops changing, so Back and Forward never get an entry per camera move. The link button on the details card copies the link. A linked live aircraft that is not in the feed yet is selected when it arrives, unless you pick another one first. The simulator does not keep its time in the link.
 
 Use the timeline to scrub a UTC day. The speed button cycles through 1×, 10×, 60×, and 600×. All aircraft follow repeating simulated routes. The globe exaggerates altitude by 60×. Chase draws altitude at true scale (×1): the aircraft, its route and its history line are at their real height, and the basemap's ground is that far below the aircraft. The Chase basemap is flat and at mean sea level (no terrain), so at a high airport the aircraft stands above it by the airport's elevation. The details panel reports simulated feet. FL350 means 35,000 feet.
 
@@ -67,7 +86,7 @@ When you select a live aircraft whose route is known, the map draws its route li
 
 The selected live aircraft also draws a comet tail: a line along where it was drawn over the last 60 s, fading toward its oldest point (`src/features/comet-tail/`). It is built only from the positions the scene draws each frame (in chase, the smoothed pose), so it ends at the aircraft, never runs ahead of it, and costs no request: no extra `/live`, `/trace` or `/aircraft` call, no wider box, and no change to `sel` or the poll interval. It starts empty at each selection and grows to 60 s; deselecting, selecting another aircraft or the aircraft leaving the feed clears it. It breaks instead of drawing a line across a gap: a pause of more than 2 s between frames (a hidden tab, sleep and resume), a step faster than 700 m/s (the drawn position jumped when reports resumed), or a stale aircraft. Simulated and scrubbed (flight mode) aircraft have none.
 
-Search in live mode matches callsign, ICAO 24-bit address, the departure and arrival ICAO codes from the feed, and the registrations of aircraft whose details have loaded. The list shows at most 100 results, exact matches first.
+Search finds only aircraft that pass the filters. In live mode it matches callsign, ICAO 24-bit address, the departure and arrival ICAO codes from the feed, and the registrations of aircraft whose details have loaded. The list shows at most 100 results, exact matches first.
 
 In Chase, the app draws the live aircraft at a smoothed pose and puts the camera behind it. Every live aircraft is evaluated at the exact frame time, so nothing moves in whole-second steps. Position and altitude each follow the motion model through a critically damped filter, with the curve velocity and the reported vertical rate fed forward. Steady flight has no lag. Corrections from new reports and cross-fades do not jerk the camera. The camera heading lags the aircraft heading. Three `MotionConfig` fields set the time constants: `chasePosS` (default 1 s, URL `chasePos`), `chaseAltS` (3 s, `chaseAlt`) and `chaseHeadingS` (2 s, `chaseHeading`). If the chased aircraft dead-reckons, a note reads **No new report · estimated position**. When its data runs out, the note reads **Signal lost · holding last position**, and the aircraft coasts to a stop. If it leaves the feed, the camera moves back to the globe over its last position. In flight mode, an aircraft drawn at a scrubbed time of its history is not smoothed: it is drawn exactly on its history line while you drag the slider and at every playback speed.
 

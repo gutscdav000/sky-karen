@@ -162,7 +162,8 @@ async function phone(browser, url) {
     // A tap lands only if nothing covers the chip.
     await cargo.tap();
     await drawn(page, 0);
-    assert.equal(await count(page), "0 / 3 aircraft");
+    // The phone bar has no room for the word "aircraft".
+    assert.equal(await count(page), "0 / 3");
     await page.getByRole("button", { name: "Reset filters" }).tap();
     await drawn(page, 3);
     await toggle.tap();
