@@ -48,8 +48,12 @@ export class Overhead {
   }
   toggle() {
     this.opened = !this.open && this.available;
-    // Compact screens have room for the details or the list.
-    if (this.opened && this.app.compact) this.app.collapsed = true;
+    const { app } = this;
+    if (!this.opened || !app.compact || app.collapsed) return;
+    // Compact screens have room for the details or the list. The camera stays:
+    // fitting a framed trace to the new space could ask for another area.
+    app.scene?.orbit.keepView();
+    app.collapsed = true;
   }
   close() {
     this.opened = false;
