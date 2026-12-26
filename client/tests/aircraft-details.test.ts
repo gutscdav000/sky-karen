@@ -242,6 +242,45 @@ describe("AircraftDetailsCache expiry and bound", () => {
     await cache.get("3c6444", "DLH7XY");
     expect(calls).toHaveLength(2);
   });
+
+  test("loaded details keep the airframe, but the route only for the same callsign and while fresh", async () => {
+    const { calls, clock, cache } = clocked(() => json(aircraft));
+    await cache.get("3c6444", "DLH4AB");
+    const route = (callsign?: string) =>
+      cache.loaded("3c6444", callsign)?.route;
+    expect(route("DLH4AB")?.from.code).toBe("FRA");
+    expect(route("DLH7XY")).toBeNull();
+    expect(route("")).toBeNull();
+    expect(route()).toBeNull();
+    clock.ms += DETAILS_TTL_MS - 1;
+    expect(route("DLH4AB")?.from.code).toBe("FRA");
+    clock.ms += 1;
+    expect(route("DLH4AB")).toBeNull();
+    // Registration, type and operator belong to the airframe: they stay.
+    expect(cache.loaded("3c6444", "DLH7XY")).toMatchObject({
+      registration: "D-AIUA",
+      operator: "Lufthansa",
+    });
+    expect(calls).toHaveLength(1);
+  });
+
+  test("a fresh answer about another flight than the one asked for has no route", async () => {
+    // The feed says DLH7XY, but the answer still describes DLH4AB.
+    let body: unknown = aircraft;
+    const { calls, cache } = clocked(() => json(body));
+    await cache.get("3c6444", "DLH7XY");
+    expect(cache.loaded("3c6444", "DLH7XY")).toMatchObject({
+      registration: "D-AIUA",
+      operator: "Lufthansa",
+      route: null,
+    });
+    // An answer that names no flight does not confirm one either.
+    body = { ...aircraft, callsign: null };
+    await cache.get("4ca1b2", "DLH4AB");
+    expect(cache.loaded("4ca1b2", "DLH4AB")?.route).toBeNull();
+    // Hiding the route asks for nothing.
+    expect(calls).toHaveLength(2);
+  });
 });
 
 describe("LiveSource telemetry and details", () => {

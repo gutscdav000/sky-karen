@@ -55,6 +55,7 @@ export class MotionWorkerHost {
           {
             type: "frame",
             serverNow: msg.serverNow,
+            time: f.time,
             count: f.count,
             buffer: f.buffer,
             ack: this.ack,

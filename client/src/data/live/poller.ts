@@ -64,11 +64,23 @@ export function formatBBox(b: BBox): string {
   return b.map((v) => v.toFixed(2)).join(",");
 }
 
+/** The area a `bbox` query value asks for: `formatBBox` read back. */
+function parseBBox(sent: string): BBox {
+  return sent.split(",").map(Number) as unknown as BBox;
+}
+
 /** Why a poll failed. Status 0 with code `unknown`: `onEvent` threw. */
 export type PollFailure = Extract<LiveResult, { kind: "error" | "network" }>;
 
 export type PollEvent =
-  | { kind: "data"; body: LiveResponse; sentS: number; receivedS: number }
+  | {
+      kind: "data";
+      body: LiveResponse;
+      /** The area asked for, rounded as sent; null for the whole world. */
+      bbox?: BBox | null;
+      sentS: number;
+      receivedS: number;
+    }
   | { kind: "not-modified" }
   | {
       kind: "failure";
@@ -336,6 +348,7 @@ export class LivePoller {
         this.onEvent({
           kind: "data",
           body,
+          bbox: bbox === undefined ? null : parseBBox(bbox),
           sentS,
           receivedS: this.now(),
         });

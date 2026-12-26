@@ -10,4 +10,12 @@ export type MotionMode = "main" | "worker";
 export type MotionEngine = Pick<
   MotionModel,
   "config" | "delayS" | "setNextPollS" | "ingest" | "remove" | "has" | "draw"
->;
+> & {
+  /**
+   * Time jumps, as after a pause: frames asked for before this call are out
+   * of date, and so is what they show.
+   */
+  expire(): void;
+  /** Whether the last frame was asked for after the last `expire()`. */
+  readonly current: boolean;
+};
