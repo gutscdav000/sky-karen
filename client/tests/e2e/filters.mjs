@@ -1,5 +1,6 @@
 // F-23: the filter panel on desktop and on a phone, and the search combobox.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { testPage } from "./harness.mjs";
 import { scan } from "./pick.mjs";
 
@@ -14,7 +15,35 @@ export async function filters(browser, url) {
   await desktop(browser, url);
   await combobox(browser, url);
   await phone(browser, url);
+  await phoneHistory(browser, url);
+  await lookups(browser, url);
 }
+
+const fixture = (name) =>
+  JSON.parse(
+    readFileSync(
+      new URL(`../../../contracts/fixtures/v1/${name}.json`, import.meta.url),
+    ),
+  );
+
+/**
+ * Clicks a button and returns what the renderer got in the next animation
+ * frame: the number of frames it drew since the click, and the aircraft.
+ */
+const nextFrame = (page, selector, text) =>
+  page.evaluate(
+    async ([selector, text]) => {
+      const button = [...document.querySelectorAll(selector)].find((b) =>
+        b.textContent.includes(text),
+      );
+      const before = skyKarenProbe.drawn().frames;
+      button.click();
+      await new Promise((r) => requestAnimationFrame(r));
+      const { frames, icao24 } = skyKarenProbe.drawn();
+      return { frames: frames - before, icao24: [...icao24].sort() };
+    },
+    [selector, text],
+  );
 
 async function open(browser, url, options = {}) {
   const { page, blocked } = await testPage(browser, url, {
@@ -33,7 +62,8 @@ async function open(browser, url, options = {}) {
 
 async function desktop(browser, url) {
   const { page, done } = await open(browser, url);
-  await page.goto(url + LIVE);
+  // ?fps=60: every animation frame draws, also on a slow machine.
+  await page.goto(url + LIVE + "&probe=1&fps=60");
   await drawn(page, 3);
   assert.equal(await count(page), "3 / 3 aircraft");
   const toggle = page.getByRole("button", { name: /^Filters/ });
@@ -41,16 +71,23 @@ async function desktop(browser, url) {
   await page.keyboard.press("Enter");
   assert.equal(await toggle.getAttribute("aria-expanded"), "true");
 
-  // One click, one frame: the list the scene draws has changed.
-  const after = await page.evaluate(async () => {
-    const button = [...document.querySelectorAll("#filter-panel button")].find(
-      (b) => b.textContent.includes("Unknown"),
+  // One click, one frame: the next frame draws exactly the new list.
+  const next = async (selector, text, icao24) =>
+    assert.deepEqual(
+      await nextFrame(page, selector, text),
+      { frames: 1, icao24 },
+      `the frame after ${text || selector}`,
     );
-    button.click();
-    await new Promise((r) => requestAnimationFrame(r));
-    return document.querySelector("#map").dataset.aircraft;
-  });
-  assert.equal(after, "1");
+  const chips = "#filter-panel button";
+  await next(chips, "Unknown", ["a1b2c3"]);
+  await next(chips, "Passenger", ["3c6444", "4ca1b2", "a1b2c3"]);
+  await next(chips, "Unknown", ["3c6444", "4ca1b2"]);
+  await page.getByText("Advanced filters").click();
+  await next(chips, "30,000–40,000 ft", ["3c6444"]);
+  await next(chips, "400–500 kt", ["3c6444"]);
+  await next("#filter-reset", "", ["3c6444", "4ca1b2", "a1b2c3"]);
+  await page.getByText("Advanced filters").click();
+  await next(chips, "Unknown", ["a1b2c3"]);
   assert.equal(await count(page), "1 / 3 aircraft");
   const unknown = chip(page, /^Unknown/).first();
   assert.equal(await unknown.getAttribute("aria-pressed"), "true");
@@ -169,5 +206,92 @@ async function phone(browser, url) {
     await toggle.tap();
     await panel.waitFor({ state: "detached" });
   }
+  await done();
+}
+
+/** Flight history on a phone keeps the filters within reach. */
+async function phoneHistory(browser, url) {
+  const { page, done } = await open(browser, url, {
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+  });
+  for (const [width, height] of [
+    [390, 844],
+    [320, 568],
+    [844, 390],
+  ]) {
+    const at = ` at ${width}×${height}`;
+    await page.setViewportSize({ width, height });
+    await page.goto("about:blank");
+    await page.goto(url + LIVE + "#sel=3c6444&flight=1&cs=DLH");
+    await page.locator('#map[data-trace-legs="2"]').waitFor();
+    assert.equal(await count(page), "1 / 3", at);
+    const search = page.getByRole("combobox", { name: /^Search/ });
+    await search.fill("RYR12KP");
+    assert.equal(
+      await page.getByRole("option", { name: /RYR12KP/ }).count(),
+      0,
+    );
+    await search.fill("");
+    await search.press("Escape");
+    // A tap lands only if nothing covers the button.
+    const toggle = page.getByRole("button", { name: /^Filters/ });
+    await toggle.tap();
+    const box = await page.locator("#filter-panel").boundingBox();
+    assert.ok(
+      box.x >= 0 && box.y >= 0 && box.x + box.width <= width,
+      `the panel fits the screen${at}: ${JSON.stringify(box)}`,
+    );
+    assert.ok(box.y + box.height <= height, `the panel fits${at}`);
+    await chip(page, /^Passenger/).tap();
+    await toggle.tap();
+    await page.locator("#history-toggle").tap();
+    await page.locator("#trace-state").waitFor();
+    await page.locator("#history-toggle").tap();
+    await page.getByRole("button", { name: "Reset filters" }).tap();
+    // Still in the history, and the search finds every aircraft again.
+    assert.ok(await page.locator("#history-toggle").isVisible(), at);
+    await search.fill("RYR12KP");
+    await page.getByRole("option", { name: /RYR12KP/ }).waitFor();
+  }
+  await done();
+}
+
+/** Hiding the selected aircraft and showing it again looks nothing up again. */
+async function lookups(browser, url) {
+  const { page, done } = await open(browser, url);
+  const seen = [];
+  // Failed lookups are not kept: a second one would be a second request.
+  await page.route("**/api/v1/**", (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname.endsWith("/live")) {
+      const body = fixture("live-full");
+      const shift = Math.floor(Date.now() / 1000 - body.server_time);
+      body.server_time += shift;
+      body.upd.t = body.upd.t.map((t) => t + shift);
+      return route.fulfill({ json: body });
+    }
+    seen.push(pathname);
+    return route.fulfill({
+      status: 503,
+      json: fixture("error-upstream_unavailable"),
+    });
+  });
+  await page.goto(url + "?source=live");
+  await drawn(page, 3);
+  const search = page.getByRole("combobox", { name: /^Search/ });
+  await search.fill("DLH4AB");
+  await search.press("Enter");
+  await page.getByText("Aircraft details unavailable").waitFor();
+  assert.equal(seen.length, 1, seen.join());
+  await page.getByRole("button", { name: /^Filters/ }).click();
+  await chip(page, /^Cargo/).click();
+  await page.locator("article").waitFor({ state: "detached" });
+  await page.getByRole("button", { name: "Reset filters" }).click();
+  await page.getByRole("button", { name: /^Filters/ }).click();
+  // The answer it already had, without a new lookup.
+  await page.getByText("Aircraft details unavailable").waitFor();
+  assert.equal(seen.length, 1, seen.join());
   await done();
 }

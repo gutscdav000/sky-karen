@@ -21,6 +21,10 @@ describe("categoryOf", () => {
   test.each([
     ["A320", "DLH4AB", "passenger"],
     ["B738", "RYR12KP", "passenger"],
+    // An airline with freighters, on a type that no freighter shares.
+    ["A388", "UAE1", "passenger"],
+    ["B789", "ANA7", "passenger"],
+    ["A20N", "THY4KP", "passenger"],
     // An all-cargo airline, whatever the type.
     ["B763", "FDX1234", "cargo"],
     [undefined, "UPS204", "cargo"],
@@ -51,6 +55,10 @@ describe("categoryOf", () => {
     ["an airliner of an operator that is not listed", "A320", "QZQ12"],
     ["a type with factory freighters, airline flying both", "B77L", "QTR8155"],
     ["a type with converted freighters, airline flying both", "B738", "ASA12"],
+    // The A320, A319, B737-700 and E190 also fly as converted freighters.
+    ["an A320 of an airline flying both", "A320", "AFR123"],
+    ["a B737 of an airline flying both", "B737", "WJA12"],
+    ["a 777-300ER of an airline flying both", "B77W", "UAE1"],
     ["a feeder type under an airline callsign", "C208", "QZQ12"],
     // Airlines fly these too: a missing operator does not tell the use.
     ["a feeder type without a callsign", "C208", ""],

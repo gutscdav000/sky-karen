@@ -5,6 +5,10 @@ import { ApiClient } from "../src/api/client.ts";
 import { BenchFeed } from "../src/bench/feed.ts";
 import { SimSource, type Flight, type FlightSource } from "../src/data.ts";
 import { LiveSource } from "../src/data/live/source.ts";
+import {
+  AircraftDetailsCache,
+  DETAILS_TTL_MS,
+} from "../src/data/live/aircraft.ts";
 import { mockLiveFetch } from "../src/data/live/mock.ts";
 import { toTrace } from "../src/data/live/trace.ts";
 import type { TraceResponse } from "../src/api/types.ts";
@@ -217,6 +221,57 @@ describe("filters in flight mode", () => {
     expect(app.mode.kind).toBe("flight");
   });
 
+  /** Seconds in the trace: 609.6 m (2,000 ft), and 10,668 m (35,000 ft). */
+  const LOW = 1797431460;
+  const HIGH = 1797432593;
+  const scrub = (app: InstanceType<typeof Explorer>, at: number) => {
+    app.playing = false;
+    app.dispatch({ type: "scrub", at });
+    app.tick(0);
+  };
+
+  test.each([
+    ["altitude", only({ altitude: ["30000-40000"] })],
+    ["speed", only({ speed: ["400-500"] })],
+  ])(
+    "in playback, the %s in the history counts, not the live one",
+    async (_, filters) => {
+      const { app } = await tracking();
+      scrub(app, LOW);
+      expect(app.shownFlights[0].position(app.now).altitude).toBeCloseTo(2000);
+      app.setFilters(filters);
+      app.tick(0);
+      // Its history is outside the band: back to live, where it is inside.
+      expect(app.mode.kind).toBe("live");
+      expect(ids(app.shownFlights)).toContain("3c6444");
+      expect(app.shownFlights.every((f) => !f.scrubbed)).toBe(true);
+    },
+  );
+
+  test("an aircraft in the band only in its history shows there", async () => {
+    const { app } = await tracking();
+    scrub(app, LOW);
+    app.setFilters(only({ altitude: ["0-10000"] }));
+    app.tick(0);
+    expect(app.mode.kind).toBe("flight");
+    expect(app.selected?.icao24).toBe("3c6444");
+    expect(ids(app.shownFlights)).toEqual(["3c6444"]);
+    // The search finds what the map shows.
+    expect(ids(app.filteredFlights)).toEqual(["3c6444"]);
+  });
+
+  test("playback out of the band ends in the same frame", async () => {
+    const { app } = await tracking();
+    scrub(app, HIGH);
+    app.setFilters(only({ altitude: ["30000-40000"] }));
+    app.tick(0);
+    expect(app.mode.kind).toBe("flight");
+    // The wall clock stands still: no new second starts.
+    scrub(app, LOW);
+    expect(app.mode.kind).toBe("live");
+    expect(app.shownFlights.every((f) => !f.scrubbed)).toBe(true);
+  });
+
   test("the bar counts the aircraft on the map", async () => {
     const { app, leave } = await tracking();
     app.setFilters(only({ operator: ["DLH"] }));
@@ -230,6 +285,68 @@ describe("filters in flight mode", () => {
     // Drawn from its history only: one more than the feed holds.
     leave();
     expect(bar(app)).toBe("1 / 3 aircraft");
+  });
+});
+
+describe("filters on loaded details", () => {
+  const plane: Flight = {
+    icao24: "3c6444",
+    callsign: "DLH4AB",
+    position: () => ({ lat: 42, lon: -2.5, altitude: 36000, heading: 215 }),
+  };
+  /** A live app whose feed sends no route; the details cache is the real one. */
+  async function opened() {
+    vi.useFakeTimers();
+    vi.setSystemTime(1797432600_000);
+    let registration = "D-AIUA";
+    const fetch = mockLiveFetch();
+    const client = new ApiClient("/api/v1", async (url, init) => {
+      const body = await (await fetch(url, init)).json();
+      return Response.json({ ...body, reg: registration });
+    });
+    const cache = new AircraftDetailsCache(client);
+    const flights = [plane];
+    const app = new Explorer({
+      label: "test",
+      capabilities: { seek: false, speed: false },
+      flights: () => flights,
+      subscribe: () => () => {},
+      details: (id) => cache.get(id, plane.callsign),
+      loadedDetails: (id) => cache.loaded(id, plane.callsign),
+    });
+    await app.loadDetails(plane.icao24);
+    const expire = () => {
+      vi.setSystemTime(Date.now() + DETAILS_TTL_MS + 1000);
+      app.tick(0);
+    };
+    return { app, expire, rename: (reg: string) => (registration = reg) };
+  }
+
+  test.each([
+    ["origin", only({ origin: ["FRA"] })],
+    ["destination", only({ destination: ["MAD"] })],
+  ])("an expired %s no longer matches", async (_, filters) => {
+    const { app, expire } = await opened();
+    app.setFilters(filters);
+    expect(app.filteredFlights).toEqual([plane]);
+    expire();
+    expect(app.filteredFlights).toEqual([]);
+    // The same as setting the filter again.
+    app.setFilters({ ...filters });
+    expect(app.filteredFlights).toEqual([]);
+    // Opened again: the route is known again, at once.
+    await app.loadDetails(plane.icao24);
+    expect(app.filteredFlights).toEqual([plane]);
+  });
+
+  test("details that load again replace the old ones", async () => {
+    const { app, expire, rename } = await opened();
+    app.setFilters(only({ registration: ["DAIUB"] }));
+    expect(app.filteredFlights).toEqual([]);
+    expire();
+    rename("D-AIUB");
+    await app.loadDetails(plane.icao24);
+    expect(app.filteredFlights).toEqual([plane]);
   });
 });
 
@@ -398,7 +515,8 @@ describe("filters and the server", () => {
 });
 
 describe("filter speed", () => {
-  test("a change of 10,000 live aircraft fits in one 60 Hz frame", async () => {
+  /** 10,000 live aircraft, and the filter that each measured change ends with. */
+  async function fleet() {
     const feed = new BenchFeed(1, 10);
     feed.setFleet(10_000);
     const client = new ApiClient("/api/v1", feed.fetch);
@@ -412,23 +530,44 @@ describe("filter speed", () => {
     app.tick(0);
     app.flights[0].position(app.now);
     expect(app.flights.length).toBe(10_000);
-    const changes = [
-      only({ category: ["general", "unknown"] }),
+    return app;
+  }
+  const busy = only({ category: ["general", "unknown"] });
+  // Each on its own: a pooled median hides a change that is always slow.
+  test.each([
+    ["category", busy, NO_FILTERS],
+    [
+      "type and altitude",
       only({ type: ["A320", "B738"], altitude: ["30000-40000"] }),
+      NO_FILTERS,
+    ],
+    [
+      "speed and altitude",
       only({ speed: ["400-500"], altitude: ["20000-30000"] }),
+      NO_FILTERS,
+    ],
+    [
+      "operator, origin and callsign",
       only({ operator: ["DLH"], origin: ["FRA"], callsign: ["BEN1"] }),
       NO_FILTERS,
-    ];
-    const times: number[] = [];
-    for (let round = 0; round < 8; round++)
-      for (const filters of changes) {
+    ],
+    ["reset", NO_FILTERS, busy],
+  ])(
+    "%s: a change of 10,000 live aircraft fits in one 60 Hz frame",
+    async (_, to, from) => {
+      const app = await fleet();
+      const times: number[] = [];
+      for (let round = 0; round < 15; round++) {
+        app.setFilters(from);
+        void app.shownFlights;
         const start = performance.now();
-        app.setFilters(filters);
+        app.setFilters(to);
         void app.shownFlights;
         times.push(performance.now() - start);
       }
-    times.sort((a, b) => a - b);
-    // The median, so that one pause of a busy machine does not count.
-    expect(times[times.length >> 1]).toBeLessThan(1000 / 60);
-  });
+      times.sort((a, b) => a - b);
+      // The median, so that one pause of a busy machine does not count.
+      expect(times[times.length >> 1]).toBeLessThan(1000 / 60);
+    },
+  );
 });
