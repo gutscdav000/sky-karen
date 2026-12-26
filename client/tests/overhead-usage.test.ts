@@ -219,6 +219,7 @@ test("the list leaves out the aircraft that a filter hides (F-23)", () => {
     label: "test",
     capabilities: { seek: false, speed: false },
     flights: () => flights,
+    feed: () => ({ status: "ok", attribution: [] }),
     subscribe: () => () => {},
   });
   const overhead = new Overhead(app);

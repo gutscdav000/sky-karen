@@ -648,6 +648,10 @@ button {
   section:focus-within {
     z-index: 4;
   }
+  /* The open filter sheet covers the map controls and the overhead list. */
+  section:has(#filter-panel) {
+    z-index: 5;
+  }
 }
 @media (max-width: 365px) {
   #lens {
