@@ -38,6 +38,11 @@ afterEach(() => vi.restoreAllMocks());
 const json = (body: unknown) =>
   new Response(JSON.stringify(body), { status: 200 });
 const settle = () => new Promise((r) => setTimeout(r, 0));
+/** One rendered frame: the app's tick, then every aircraft drawn at its time. */
+function render(app: import("../src/state/explorer.svelte.ts").Explorer) {
+  const t = app.tick(0);
+  for (const f of app.flights) f.position(t);
+}
 const FRANKFURT = { lat: 50.05, lon: 8.6, accuracyM: 20 };
 
 /** Runs the scripted session; returns every request and what the panel listed. */
@@ -275,7 +280,7 @@ test("a new flight of an aircraft does not show the previous flight's loaded rou
   nowS += 5; // they have faded in
   await s.details("3c6444");
   const row = () => {
-    app.tick(0);
+    render(app);
     return overhead.view?.candidates.find((c) => c.icao24 === "3c6444");
   };
   expect(row()?.route).toBe("FRA → MAD");
@@ -335,7 +340,7 @@ test("a report the feed flags stale gives no projection, though the model still 
   overhead.toggle();
   const off = app.connect();
   const row = () => {
-    app.tick(0);
+    render(app);
     return overhead.view?.candidates.find((c) => c.icao24 === "3c6444");
   };
   poll(0);
@@ -439,8 +444,7 @@ test.each([
     for (; now <= pass + 160; now += 20) {
       h.at(now);
       h.poll(from);
-      h.app.tick(0);
-      h.row();
+      render(h.app);
     }
     now -= 20;
     expect(h.overhead.view!.behindS).toBeCloseTo(from + 5, 0);
@@ -453,7 +457,7 @@ test.each([
       now += 5;
       h.at(now);
       if (i % 4 === 0) h.poll(to);
-      h.app.tick(0);
+      render(h.app);
       const { closest } = h.row()!;
       expect(
         Math.abs(closest!.agoS - (now - pass)),
@@ -470,8 +474,7 @@ test("just after a longer poll interval, an aircraft still approaching has not p
   for (let now = pass - 200; now <= pass - 25; now += 25) {
     h.at(now);
     h.poll(60);
-    h.app.tick(0);
-    h.row();
+    render(h.app);
   }
   // 25 s before the pass, drawn 65 s late: 18 km away.
   h.poll(120);
@@ -486,14 +489,13 @@ test("after a long pause, held positions are stale until the snapshot arrives", 
   for (let now = pass - 40; now <= pass + 60; now += 20) {
     h.at(now);
     h.poll(30);
-    h.app.tick(0);
-    h.row();
+    render(h.app);
   }
   expect(h.row()!.closest!.agoS).toBeCloseTo(60, 0);
   h.source.pause();
   h.at(pass + 160);
   h.source.resume();
-  h.app.tick(0);
+  render(h.app);
   // 160 s ago is recent, but nothing was reported since the pause.
   expect(h.row()).toMatchObject({ motion: "stale", closest: undefined });
   expect(h.overhead.view!.notes[0]).toMatch(/^Waiting for new positions/);
@@ -502,7 +504,7 @@ test("after a long pause, held positions are stale until the snapshot arrives", 
   expect(h.overhead.view!.empty).toBe("No up-to-date aircraft to show.");
   h.overhead.locate(FRANKFURT);
   h.poll(30);
-  h.app.tick(0);
+  render(h.app);
   expect(h.overhead.view!.notes).toEqual([]);
   expect(h.requests()).toBe(1); // the pause and the panel ask for nothing here
   h.off();
@@ -515,8 +517,7 @@ function heldWorker(pass: number, resumeS: number) {
   /** One rendered frame at `now`; the worker answers after it. */
   const frame = (now: number) => {
     h.at(now);
-    const t = h.app.tick(0);
-    for (const f of h.app.flights) f.position(t);
+    render(h.app);
     const row = h.row();
     w.pump();
     return row;
@@ -565,11 +566,13 @@ test("with the motion worker, a hold that runs out brings no projection back", (
 
 /**
  * A phone with the details sheet open and a wide trace framed: the real
- * camera, laid out again whenever the sheet changes its height.
+ * camera, laid out again whenever the sheet or the screen changes. The user
+ * turns the phone and folds the sheet; with `useList`, also uses the list.
  */
-async function phoneSession(openList: boolean) {
+async function phoneSession(useList: boolean) {
   let nowS = full.server_time;
   const sent: { url: string; at: number }[] = [];
+  const views: unknown[] = [];
   const pending = new Map<number, { at: number; fn: () => void }>();
   let next = 0;
   vi.spyOn(Date, "now").mockImplementation(() => nowS * 1000);
@@ -591,16 +594,22 @@ async function phoneSession(openList: boolean) {
   const app = new Explorer(source);
   app.compact = true;
   app.collapsed = false;
+  let portrait = true;
   const camera = new PerspectiveCamera(42, 320 / 568, 0.001, 100);
   const orbit = new OrbitCamera();
   // As in MapViewport and scene.ts: the sheet leaves this much of the map.
-  const layoutCamera = () =>
-    orbit.resize(camera, 320, 568, {
-      left: 12,
-      right: 308,
-      top: 100,
-      bottom: app.collapsed ? 420 : 254,
-    });
+  const layoutCamera = () => {
+    const [w, h] = portrait ? [320, 568] : [568, 320];
+    camera.aspect = w / h;
+    orbit.resize(
+      camera,
+      w,
+      h,
+      portrait
+        ? { left: 12, right: 308, top: 100, bottom: app.collapsed ? 420 : 254 }
+        : { left: 214, right: 504, top: 58, bottom: 200 },
+    );
+  };
   const viewBox = () => {
     const { lon, lat, range } = orbit.pose;
     const half = Math.atan(
@@ -625,15 +634,24 @@ async function phoneSession(openList: boolean) {
   const overhead = new Overhead(app);
   overhead.locate(FRANKFURT);
   let collapsed = app.collapsed;
-  for (let i = 0; i < 400; i++) {
+  let listed = 0;
+  for (let i = 0; i < 600; i++) {
     nowS += 0.1;
-    if (i === 100 && openList) overhead.toggle();
+    if (useList && [50, 100, 250, 350].includes(i)) overhead.toggle();
+    if (i === 150 || i === 200 || i === 300 || i === 400) {
+      portrait = !portrait;
+      layoutCamera();
+    }
+    if (i === 450) app.collapsed = true;
+    if (i === 550) app.collapsed = false;
     if (app.collapsed !== collapsed) {
       collapsed = app.collapsed;
       layoutCamera();
     }
     app.tick(0.1);
+    if (overhead.view) listed++;
     app.syncFocus();
+    views.push([app.collapsed, orbit.view]);
     await settle();
     for (const [k, p] of [...pending])
       if (p.at <= nowS) {
@@ -642,15 +660,90 @@ async function phoneSession(openList: boolean) {
         await settle();
       }
   }
-  expect(app.collapsed).toBe(openList); // the list took the sheet's place
-  expect(overhead.open).toBe(openList);
+  expect(listed).toBe(useList ? 150 : 0);
   off();
-  return sent;
+  return { sent, views };
 }
 
-test("on a phone, the list takes the sheet's place without a request", async () => {
+test("on a phone, the list changes neither the sheet, the camera nor a request", async () => {
   const without = await phoneSession(false);
   vi.restoreAllMocks();
   expect(await phoneSession(true)).toEqual(without);
-  expect(without.length).toBeGreaterThan(1);
+  // The session is a real one: folding the sheet asked for another area.
+  expect(without.sent.some((r) => r.url.includes("bbox="))).toBe(true);
+});
+
+test("between frames, the list asks the motion worker for nothing", () => {
+  /** Everything the worker is sent in 4 s at 30 fps. */
+  function messages(useList: boolean) {
+    const w = fakeWorker();
+    const h = oneAircraft(full.server_time, 250, () => w.worker);
+    h.overhead.close();
+    const start = full.server_time - 60;
+    for (let i = 0; i < 120; i++) {
+      h.at(start + i / 30);
+      if (i === 0) h.poll(30);
+      render(h.app);
+      w.pump();
+      if (!useList) continue;
+      h.at(start + i / 30 + 0.016);
+      if (i === 15) h.overhead.toggle();
+      if (i === 60) h.overhead.radiusMi = 50;
+      if (i === 90) h.overhead.locate({ ...FRANKFURT, lat: 50.1 });
+      void h.overhead.view;
+      w.pump();
+    }
+    h.off();
+    return w.sent.map((m) =>
+      m.type === "draw" ? { type: m.type, serverNow: m.serverNow } : m.type,
+    );
+  }
+  const without = messages(false);
+  vi.restoreAllMocks();
+  expect(messages(true)).toEqual(without);
+  expect(without.length).toBeGreaterThan(100);
+});
+
+test("opening the list just before a late report does not drop the selection", async () => {
+  const reportS = full.server_time;
+  const h = oneAircraft(reportS, 250);
+  h.overhead.close();
+  h.at(reportS + 5);
+  h.poll(30);
+  render(h.app);
+  // The model drops the aircraft at the first frame past its removal time.
+  let last = reportS + 5;
+  for (
+    let now = last;
+    h.source.flights().length && now < reportS + 400;
+    now += 0.02
+  ) {
+    last = now;
+    h.at(now);
+    render(h.app);
+  }
+  expect(h.source.flights()).toEqual([]);
+  h.off();
+  vi.restoreAllMocks();
+
+  const k = oneAircraft(reportS, 250);
+  k.overhead.close();
+  k.at(reportS + 5);
+  k.poll(30);
+  render(k.app);
+  k.app.select(k.app.flights[0], true);
+  k.at(last - 0.02);
+  render(k.app);
+  expect(k.app.selected?.icao24).toBe("3c6444");
+  k.at(last + 0.005); // between two frames
+  k.overhead.toggle();
+  expect(k.overhead.view).toBeDefined();
+  await settle(); // the source reports a dropped aircraft a moment later
+  expect(k.app.selected?.icao24).toBe("3c6444");
+  k.poll(30);
+  k.at(last + 0.02);
+  render(k.app);
+  await settle();
+  expect(k.app.selected?.icao24).toBe("3c6444");
+  k.off();
 });

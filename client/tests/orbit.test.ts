@@ -211,37 +211,3 @@ test("a position without a unit vector falls back to its lat/lon", () => {
   const p = { lon: 8.57, lat: 50.03, altitude: 35000, heading: 0 };
   assert.ok(positionPoint(p, 60).distanceTo(airPoint(p, 60)) === 0);
 });
-
-test("keepView: a new layout no longer refits the framed track, but a running move ends", () => {
-  const compact = (bottom: number) =>
-    ({ left: 12, right: 308, top: 100, bottom }) as const;
-  const wide = [
-    { lon: 0, lat: 30, altitude: 0 },
-    { lon: 40, lat: 60, altitude: 0 },
-  ];
-  const { camera, orbit } = setup(320, 568);
-  orbit.resize(camera, 320, 568, compact(250));
-  orbit.frame(wide, false);
-  const fitted = orbit.view;
-  orbit.resize(camera, 320, 568, compact(420));
-  assert.notDeepEqual(orbit.view, fitted); // the usual refit
-  orbit.resize(camera, 320, 568, compact(250));
-  assert.deepEqual(orbit.view, fitted);
-  orbit.keepView();
-  orbit.resize(camera, 320, 568, compact(420));
-  assert.deepEqual(orbit.view, fitted);
-
-  orbit.setView({ lon: 0, lat: 0, range: 3, tilt: 0 });
-  orbit.resize(camera, 320, 568, compact(250));
-  orbit.frame(wide, true, 1000);
-  orbit.apply(camera, 1200);
-  orbit.keepView();
-  orbit.resize(camera, 320, 568, compact(420));
-  orbit.apply(camera, 3000);
-  assert.deepEqual(orbit.pose, {
-    lon: (fitted.lon * Math.PI) / 180,
-    lat: orbit.pose.lat,
-    range: fitted.range,
-    tilt: 0,
-  });
-});
