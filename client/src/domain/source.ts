@@ -3,6 +3,8 @@ import type {
   DetailsResult,
   FleetFrame,
   Flight,
+  Position,
+  Telemetry,
 } from "./flight.ts";
 import type { TraceResult } from "./trace.ts";
 
@@ -50,6 +52,24 @@ export interface FeedState {
   ready?: boolean;
 }
 
+/**
+ * The last drawn frame, as it was drawn, and how it relates to real time.
+ * Reading it draws nothing, so it changes neither the motion nor a request.
+ */
+export interface DrawnState {
+  /**
+   * Seconds from the time the aircraft are drawn at to real time. It differs
+   * from `renderDelayS()` while the delay moves to a new poll interval, and
+   * while positions are held.
+   */
+  behindS: number;
+  /** After a long pause: the last positions stand still until new ones are drawn. */
+  held: boolean;
+  /** Opacity 0 if the aircraft was not drawn. */
+  position(icao24: string): Position;
+  telemetry(icao24: string): Telemetry;
+}
+
 /** Time constants, in seconds, of the chase view's display smoothing. */
 export interface ChaseDamping {
   /** Position follower. */
@@ -73,6 +93,8 @@ export interface FlightSource {
    * seconds. It may change when the poll interval changes.
    */
   renderDelayS?(): number;
+  /** Live sources only: the last drawn frame. */
+  drawn?(): DrawnState;
   /**
    * Live sources only: smooth the chased aircraft with these time constants.
    * Without it, the chase view draws position(t) as it is.
@@ -95,13 +117,21 @@ export interface FlightSource {
    * aircraft over about the last 24 hours. Each call makes a request.
    */
   trace?(icao24: string): Promise<TraceResult>;
-  /** Live sources only: details already loaded, without a request. */
+  /**
+   * Live sources only: details already loaded, without a request. The route is
+   * null if it may belong to an earlier flight of the aircraft.
+   */
   loadedDetails?(icao24: string): AircraftDetails | undefined;
   /**
    * Live sources only: every aircraft at time t in bulk, for the globe's
    * markers. Same values as `position(t)` of each flight.
    */
   fleetFrame?(t: number): FleetFrame;
+  /**
+   * Live sources only: the area the loaded aircraft come from, null for the
+   * whole world, or undefined before the first data.
+   */
+  coverage?(): BBox | null | undefined;
   /** Live sources only: the page is hidden; make no requests until `resume()`. */
   pause?(): void;
   /**

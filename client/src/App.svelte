@@ -14,6 +14,12 @@
   import AltitudeLegend from "./features/map-controls/AltitudeLegend.svelte";
   import PlaybackBar from "./features/playback/PlaybackBar.svelte";
   import LiveLoading from "./features/live-loading/LiveLoading.svelte";
+  import OverheadPanel from "./features/overhead/Overhead.svelte";
+  import { Overhead } from "./features/overhead/overhead.svelte.ts";
+  import {
+    browserLocation,
+    watchLocation,
+  } from "./features/overhead/location.ts";
   import { COMPACT_QUERY } from "./compact.ts";
   import { sourceFor } from "./data.ts";
   import { followVisibility } from "./data/live/visibility.ts";
@@ -61,6 +67,13 @@
   onMount(() => followVisibility(document, app.source));
   onMount(() => app.connect());
   onMount(() => bench?.start(app));
+  // "What just flew over me?": live aircraft only, and no prompt in a benchmark.
+  const overhead = new Overhead(app);
+  onMount(() =>
+    app.mode.kind === "live" && !bench
+      ? watchLocation(browserLocation(), (fix) => overhead.locate(fix))
+      : undefined,
+  );
   onMount(() => {
     const media = matchMedia(COMPACT_QUERY);
     const change = () => {
@@ -175,6 +188,7 @@
 <CameraControls {app} bind:controls />
 <StylePicker {app} />
 <AltitudeLegend {app} />
+<OverheadPanel {app} {overhead} />
 <PlaybackBar {app} />
 
 <style>

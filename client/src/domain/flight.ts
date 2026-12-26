@@ -81,10 +81,17 @@ export interface Telemetry {
   onGround?: boolean;
   /** Ground speed in knots. */
   speed?: number;
+  /** True track in degrees, if the last report had one. */
+  track?: number;
   /** Vertical rate in feet per minute; positive is a climb. */
   verticalRate?: number;
   positionSource?: PositionSource;
   motion?: MotionState;
+  /**
+   * The feed flags the last report as too old. `motion` can still be
+   * `predicted` then: it follows the delayed drawn position.
+   */
+  stale?: boolean;
 }
 
 /** Static details of one aircraft from a lookup by ICAO 24-bit address. */

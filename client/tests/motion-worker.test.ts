@@ -1,7 +1,6 @@
 // The motion worker's protocol, run in Node without a real Worker: the main
-// side (WorkerMotion) talks to the worker side (MotionWorkerHost) through a
-// fake port that clones each message with structuredClone, transferring its
-// buffers as postMessage does.
+// side (WorkerMotion) talks to the worker side (MotionWorkerHost) through
+// the fake port in fake-worker.ts.
 import { describe, expect, test, vi } from "vitest";
 import {
   MotionFrame,
@@ -9,7 +8,7 @@ import {
   type MotionSample,
 } from "../src/motion/model.ts";
 import { MotionWorkerHost } from "../src/motion/worker/host.ts";
-import { WorkerMotion, type WorkerLike } from "../src/motion/worker/client.ts";
+import { WorkerMotion } from "../src/motion/worker/client.ts";
 import {
   BatchBuilder,
   Membership,
@@ -18,12 +17,12 @@ import {
   SlotTable,
   applyBatch,
   type FromWorker,
-  type ToWorker,
 } from "../src/motion/worker/protocol.ts";
 import { ApiClient } from "../src/api/client.ts";
 import type { LiveResponse } from "../src/api/types.ts";
 import { LiveSource } from "../src/data/live/source.ts";
 import { motionMode } from "../src/data/select.ts";
+import { fakeWorker } from "./fake-worker.ts";
 import fullJson from "../../contracts/fixtures/v1/live-full.json";
 
 const sample = (t: number, lon: number, extra: Partial<MotionSample> = {}) => ({
@@ -36,47 +35,6 @@ const sample = (t: number, lon: number, extra: Partial<MotionSample> = {}) => ({
   vr: 0,
   ...extra,
 });
-
-/** A worker in this thread: messages wait in queues until `pump`. */
-function fakeWorker(now = () => 0) {
-  const toWorker: ToWorker[] = [];
-  const toMain: FromWorker[] = [];
-  const sent: ToWorker[] = [];
-  let onMessage: (m: FromWorker) => void = () => {};
-  let onError: (r: string) => void = () => {};
-  let terminated = false;
-  const host = new MotionWorkerHost(
-    (msg, transfer) => toMain.push(structuredClone(msg, { transfer })),
-    now,
-  );
-  const worker: WorkerLike = {
-    post(msg, transfer) {
-      sent.push(msg);
-      toWorker.push(structuredClone(msg, { transfer }));
-    },
-    listen(m, e) {
-      onMessage = m;
-      onError = e;
-    },
-    terminate() {
-      terminated = true;
-    },
-  };
-  return {
-    worker,
-    host,
-    sent,
-    get terminated() {
-      return terminated;
-    },
-    error: (reason: string) => onError(reason),
-    /** Delivers every queued message, both ways. */
-    pump() {
-      while (toWorker.length) host.handle(toWorker.shift()!);
-      while (toMain.length) onMessage(toMain.shift()!);
-    },
-  };
-}
 
 function engine(
   options: Partial<ConstructorParameters<typeof WorkerMotion>[1]> = {},
@@ -214,6 +172,45 @@ describe("WorkerMotion", () => {
     }
     expect(draws.length).toBe(20);
     expect(w.sent[0]).toMatchObject({ type: "init", protocol: PROTOCOL });
+  });
+
+  test("a frame says which time its aircraft are drawn at, as the model's does", () => {
+    const { w, e } = engine({ config: { nextPollS: 60, marginS: 5 } });
+    const direct = new MotionModel({ nextPollS: 60, marginS: 5 });
+    for (const m of [e, direct]) m.ingest("a", sample(100, 8), 105);
+    expect(e.draw(170).time).toBeNaN(); // no frame yet
+    expect(direct.draw(170).time).toBe(105);
+    w.pump();
+    const drawnFor = () =>
+      w.sent.filter((m) => m.type === "draw").at(-1)!.serverNow;
+    expect(e.draw(170.1).time).toBeCloseTo(170 + 1 / 60 - 65, 6);
+    // A longer poll interval: the delay in use moves gradually, not at once.
+    for (const m of [e, direct]) m.setNextPollS(120);
+    w.pump();
+    e.draw(170.2);
+    const asked = drawnFor();
+    w.pump();
+    const f = e.draw(170.3);
+    expect(f.time).toBeGreaterThan(asked - 67);
+    expect(f.time).toBeLessThan(asked - 64.9);
+  });
+
+  test("after expire(), the frame is current once one asked for later is in use", () => {
+    const { w, e } = engine();
+    e.ingest("a", sample(100, 0), 110);
+    e.draw(110);
+    w.pump();
+    e.draw(110.02); // in use; the next one is asked for
+    expect(e.current).toBe(true);
+    e.ingest("a", sample(200, 1), 210);
+    e.expire();
+    expect(e.current).toBe(false);
+    w.pump();
+    e.draw(210); // the frame asked for before the change
+    expect(e.current).toBe(false);
+    w.pump();
+    expect(e.draw(210.02).serverNow).toBeGreaterThan(209);
+    expect(e.current).toBe(true);
   });
 
   test("two buffers go back and forth, transferred, never copied", () => {

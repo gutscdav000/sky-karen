@@ -14,7 +14,9 @@ import type {
   Telemetry,
 } from "../../domain/flight.ts";
 import type {
+  BBox,
   ChaseDamping,
+  DrawnState,
   FeedState,
   FlightSource,
   Focus,
@@ -260,9 +262,15 @@ export class LiveSource implements FlightSource {
   /** The status of the last 200 response. */
   private serverStatus: FeedState["status"] = "connecting";
   private wanted: Focus = { bbox: null, sel: null };
+  /** The area of the last response applied. */
+  private loaded: BBox | null | undefined;
   private readonly fixedPollS: boolean;
   private frameT: number | undefined;
   private states: MotionFrame | undefined;
+  /** `states` shows a hold, or the motion worker's frame from before its end. */
+  private heldFrame = false;
+  /** Server time less client time, as the last frame used it. */
+  private clockOffsetS = 0;
   private readonly steps: PollSteps;
   private readonly publish: (state: FeedState) => void;
   private readonly drawStates: LivePorts["drawStates"];
@@ -379,6 +387,20 @@ export class LiveSource implements FlightSource {
     return this.model.delayS;
   }
 
+  drawn(): DrawnState {
+    const f = (this.states ??= new MotionFrame(new Map(), 0));
+    return {
+      // No time yet: the motion worker has not delivered its first frame.
+      behindS: Number.isNaN(f.time)
+        ? this.renderDelayS()
+        : // Not from the clock: each reading of it moves its correction on.
+          this.now() + this.clockOffsetS - f.time,
+      held: this.heldFrame,
+      position: (id) => this.positionIn(f, id),
+      telemetry: (id) => this.telemetryIn(f, id),
+    };
+  }
+
   chaseDamping(): ChaseDamping {
     const { chasePosS, chaseAltS, chaseHeadingS } = this.model.config;
     return { chasePosS, chaseAltS, chaseHeadingS };
@@ -386,6 +408,10 @@ export class LiveSource implements FlightSource {
 
   feed(): FeedState {
     return this.state;
+  }
+
+  coverage(): BBox | null | undefined {
+    return this.loaded;
   }
 
   /**
@@ -426,6 +452,7 @@ export class LiveSource implements FlightSource {
         serverNow: this.drawnServerNow ?? this.lastServerTime,
         untilS: nowS + staleRemoveS,
       };
+      this.heldFrame = true;
       this.poller.snapshot();
     }
     this.poller.show();
@@ -443,8 +470,7 @@ export class LiveSource implements FlightSource {
   details(icao24: string): Promise<DetailsResult> {
     // With the callsign the feed reports now, so details fetched for an
     // earlier flight of this aircraft are looked up again.
-    const row = this.store.rows.get(icao24);
-    return this.aircraft.get(icao24, row && (row.cs?.trim() ?? ""));
+    return this.aircraft.get(icao24, this.callsignNow(icao24));
   }
 
   trace(icao24: string): Promise<TraceResult> {
@@ -452,7 +478,13 @@ export class LiveSource implements FlightSource {
   }
 
   loadedDetails(icao24: string): AircraftDetails | undefined {
-    return this.aircraft.loaded(icao24);
+    return this.aircraft.loaded(icao24, this.callsignNow(icao24));
+  }
+
+  /** The callsign the feed reports; empty if it has none, undefined if not in the feed. */
+  private callsignNow(icao24: string): string | undefined {
+    const row = this.store.rows.get(icao24);
+    return row && (row.cs?.trim() ?? "");
   }
 
   /** Apply one poll result. Public for tests; the poller calls it. */
@@ -490,7 +522,8 @@ export class LiveSource implements FlightSource {
     this.steps.ingestModel(change, body.server_time);
     this.lastServerTime = body.server_time;
     this.appliedS = e.receivedS;
-    if (body.full) this.hold = undefined;
+    this.loaded = e.bbox;
+    if (body.full) this.release();
     this.frameT = undefined;
     this.serverStatus = body.status;
     this.state = {
@@ -511,7 +544,10 @@ export class LiveSource implements FlightSource {
    * chase view move every frame.
    */
   positionOf(id: string, t: number): Position {
-    const f = this.frame(t);
+    return this.positionIn(this.frame(t), id);
+  }
+
+  private positionIn(f: MotionFrame, id: string): Position {
     const i = f.indexOf(id);
     const row = this.store.rows.get(id);
     // The model draws a report without an altitude at the last known one, or 0.
@@ -535,7 +571,10 @@ export class LiveSource implements FlightSource {
 
   /** What the feed reports about aircraft `id` at time t; missing values stay undefined. */
   telemetryOf(id: string, t: number): Telemetry {
-    const f = this.frame(t);
+    return this.telemetryIn(this.frame(t), id);
+  }
+
+  private telemetryIn(f: MotionFrame, id: string): Telemetry {
     const i = f.indexOf(id);
     const row = this.store.rows.get(id);
     if (!row) return {};
@@ -550,8 +589,10 @@ export class LiveSource implements FlightSource {
         row.gs === null
           ? undefined
           : (drawn ? f.speed[i] : row.gs) * KNOTS_PER_MPS,
+      track: row.trk === null ? undefined : drawn ? f.heading[i] : row.trk,
       verticalRate: row.vr === null ? undefined : row.vr * FPM_PER_MPS,
       positionSource: POSITION_SOURCES[row.src],
+      stale: row.stale,
       motion: drawn
         ? MOTION_PHASES[f.phase[i]]
         : row.stale
@@ -560,20 +601,32 @@ export class LiveSource implements FlightSource {
     };
   }
 
+  /** Ends the hold, if any: time moves on to now. */
+  private release(): void {
+    if (!this.hold) return;
+    this.hold = undefined;
+    this.model.expire();
+  }
+
   /** The model's draw states at time t, computed once per frame. */
   private frame(t: number): MotionFrame {
     // Every aircraft asks for the same t within one rendered frame: compute
     // once per t. A tolerance here would freeze motion between frames.
     if (t === this.frameT && this.states) return this.states;
     this.frameT = t;
-    let serverNow = this.clock.serverNow(t + this.model.delayS);
+    const clientNow = t + this.model.delayS;
+    let serverNow = this.clock.serverNow(clientNow);
+    this.clockOffsetS = serverNow - clientNow;
     if (this.hold) {
       // Waiting for the snapshot after a pause: time stands still.
-      if (this.now() >= this.hold.untilS) this.hold = undefined;
+      if (this.now() >= this.hold.untilS) this.release();
       else serverNow = Math.min(serverNow, this.hold.serverNow);
     }
     this.drawnServerNow = serverNow;
+    // A worker that fails in this call still returns its old frame.
+    const engine = this.model;
     this.states = this.drawStates(serverNow);
+    this.heldFrame = !!this.hold || !engine.current;
     this.inFrame = true;
     try {
       // The model drops an aircraft once its stale fade ends.

@@ -120,6 +120,8 @@ export class Explorer {
     | { from: readonly Flight[]; mode: Mode; list: readonly Flight[] }
     | undefined;
   second = $state(start);
+  /** Live sources: the last drawn frame was held; see `DrawnState`. */
+  held = $state(false);
   private time = start;
   compact = $state(matchMedia(COMPACT_QUERY).matches);
   collapsed = $state(this.compact);
@@ -439,6 +441,8 @@ export class Explorer {
       this.second = second;
       this.leaveHidden();
     }
+    if (this.mode.kind === "live")
+      this.held = this.source.drawn?.().held ?? false;
     this.updateScrub(elapsed);
     return this.time;
   }

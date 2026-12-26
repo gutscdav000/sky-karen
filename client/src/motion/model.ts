@@ -147,6 +147,8 @@ export class MotionFrame {
   ids: (string | null)[] = [];
   /** The server time this frame was drawn for (`draw`'s `serverNow`), or NaN. */
   serverNow = NaN;
+  /** The server time the aircraft are drawn at: `serverNow` less the delay in use. */
+  time = NaN;
   /** Slots the buffer holds. */
   capacity = 0;
   /** The memory behind every array below. */
@@ -308,6 +310,10 @@ export class MotionModel {
     return drawDelayS(this.config);
   }
 
+  /** Always: `draw` computes each frame when it is asked for. */
+  readonly current = true;
+  expire(): void {}
+
   /** The draw delay in use at `serverNow`: `delayS` unless it changed lately. */
   private delayAt(serverNow: number): number {
     const to = this.delayS;
@@ -414,6 +420,7 @@ export class MotionModel {
     const s = this.now;
     f.reserve(f.count); // A new buffer if the last one was transferred.
     f.serverNow = serverNow;
+    f.time = tau;
     for (const tr of this.tracks.values()) {
       const ks = tr.knots;
       const i = tr.slot;
