@@ -73,7 +73,7 @@ export class AircraftDetailsCache {
     const kept = this.entries.get(icao24);
     if (
       kept &&
-      this.now() - kept.at < DETAILS_TTL_MS &&
+      this.fresh(kept) &&
       (callsign === undefined ||
         kept.callsign === undefined ||
         kept.callsign === callsign)
@@ -91,9 +91,22 @@ export class AircraftDetailsCache {
     return entry.result;
   }
 
-  /** Details already found, without a request. */
-  loaded(icao24: string): AircraftDetails | undefined {
-    return this.entries.get(icao24)?.details;
+  /**
+   * Details already found, without a request. The airframe's own fields never
+   * go out of date, but the route does: it is null unless the answer is fresh
+   * and was fetched for `callsign`, the aircraft's callsign now.
+   */
+  loaded(icao24: string, callsign?: string): AircraftDetails | undefined {
+    const kept = this.entries.get(icao24);
+    if (!kept?.details) return undefined;
+    const sameFlight = callsign !== undefined && kept.callsign === callsign;
+    return sameFlight && this.fresh(kept)
+      ? kept.details
+      : { ...kept.details, route: null };
+  }
+
+  private fresh(entry: Entry): boolean {
+    return this.now() - entry.at < DETAILS_TTL_MS;
   }
 
   private async load(icao24: string, entry: Entry): Promise<DetailsResult> {

@@ -450,8 +450,7 @@ export class LiveSource implements FlightSource {
   details(icao24: string): Promise<DetailsResult> {
     // With the callsign the feed reports now, so details fetched for an
     // earlier flight of this aircraft are looked up again.
-    const row = this.store.rows.get(icao24);
-    return this.aircraft.get(icao24, row && (row.cs?.trim() ?? ""));
+    return this.aircraft.get(icao24, this.callsignNow(icao24));
   }
 
   trace(icao24: string): Promise<TraceResult> {
@@ -459,7 +458,13 @@ export class LiveSource implements FlightSource {
   }
 
   loadedDetails(icao24: string): AircraftDetails | undefined {
-    return this.aircraft.loaded(icao24);
+    return this.aircraft.loaded(icao24, this.callsignNow(icao24));
+  }
+
+  /** The callsign the feed reports; empty if it has none, undefined if not in the feed. */
+  private callsignNow(icao24: string): string | undefined {
+    const row = this.store.rows.get(icao24);
+    return row && (row.cs?.trim() ?? "");
   }
 
   /** Apply one poll result. Public for tests; the poller calls it. */

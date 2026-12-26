@@ -95,7 +95,10 @@ export interface FlightSource {
    * aircraft over about the last 24 hours. Each call makes a request.
    */
   trace?(icao24: string): Promise<TraceResult>;
-  /** Live sources only: details already loaded, without a request. */
+  /**
+   * Live sources only: details already loaded, without a request. The route is
+   * null if it may belong to an earlier flight of the aircraft.
+   */
   loadedDetails?(icao24: string): AircraftDetails | undefined;
   /**
    * Live sources only: every aircraft at time t in bulk, for the globe's
