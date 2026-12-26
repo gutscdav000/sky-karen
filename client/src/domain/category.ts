@@ -126,7 +126,6 @@ function classify(f: Flight): Category {
   if (kind === "passenger") return "passenger";
   // An airline with freighters: only a type that has none tells.
   if (kind === "mixed" && group === "AIRLINER") return "passenger";
-  if (group === "UTILITY" && !designator) return "general";
   return "unknown";
 }
 

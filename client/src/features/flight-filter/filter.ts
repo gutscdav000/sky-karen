@@ -316,8 +316,6 @@ const PARAMS: Record<Dimension, string> = {
   altitude: "alt",
   speed: "gs",
 };
-/** The most values one dimension takes from a link. */
-const MAX_VALUES = 50;
 
 /** Adds the filters to a link's parameters. */
 export function writeFilters(q: URLSearchParams, filters: Filters): void {
@@ -346,7 +344,7 @@ export function readFilters(q: URLSearchParams): Filters | undefined {
             : tokenOf(d as TextDimension, v),
       )
       .filter(Boolean);
-    return [...new Set(values)].slice(0, MAX_VALUES);
+    return [...new Set(values)];
   };
   const filters = Object.fromEntries(
     DIMENSIONS.map((d) => [d, read(d)]),

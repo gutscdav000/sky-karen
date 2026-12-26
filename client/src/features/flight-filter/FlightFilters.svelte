@@ -19,6 +19,7 @@
   /** The advanced filters scan the fleet for values: only while shown. */
   let advanced = $state(false);
   let toggle: HTMLButtonElement;
+  const count = $derived(app.aircraftCount);
   const active = $derived(countActive(app.filters));
   // Counted only while the panel is open.
   const counts = $derived(categoryCounts(app.flights));
@@ -70,7 +71,7 @@
       Filters{#if active}<b>{active}</b>{/if}
     </button>
     <output id="filter-count" class:active for="filter-toggle">
-      {app.filteredFlights.length.toLocaleString("en-US")} / {app.flights.length.toLocaleString(
+      {count.shown.toLocaleString("en-US")} / {count.total.toLocaleString(
         "en-US",
       )}
       <span>aircraft</span>

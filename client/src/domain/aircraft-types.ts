@@ -85,7 +85,10 @@ export const FREIGHTER = codes(`
 A306 A30B A310 A332 B742 B744 B748 B763 B77L DC10 MD11
 `);
 
-/** Light aircraft that also fly for commuter and feeder airlines. */
+/**
+ * Light aircraft that also fly for commuter and feeder airlines: only a listed
+ * operator tells their use.
+ */
 export const UTILITY = codes(`
 AC90 AC95 B190 B350 BE10 BE20 BE30 BE99 BE9L BE9T BN2P BN2T C208 C402 C404
 C408 C414 C421 C425 C441 D228 DH2T DH3T DHC2 DHC3 DHC6 E110 F406 JS31 JS32
