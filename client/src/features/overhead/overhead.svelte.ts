@@ -61,6 +61,7 @@ export class Overhead {
     if (!fix || !this.open) return undefined;
     void this.refresh;
     void app.detailsLoaded;
+    void app.held; // new positions after a pause: rank them at once
     const { feed } = app;
     const t = app.liveTime();
     const { behindS, held } = app.source.drawn?.(t) ?? {

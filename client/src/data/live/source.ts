@@ -390,7 +390,8 @@ export class LiveSource implements FlightSource {
       behindS: Number.isNaN(time)
         ? this.renderDelayS()
         : this.clock.serverNow(this.now()) - time,
-      held: !!this.hold,
+      // Also until the motion worker delivers a frame from after the hold.
+      held: !!this.hold || !this.model.current,
     };
   }
 
@@ -515,7 +516,7 @@ export class LiveSource implements FlightSource {
     this.lastServerTime = body.server_time;
     this.appliedS = e.receivedS;
     this.loaded = e.bbox;
-    if (body.full) this.hold = undefined;
+    if (body.full) this.release();
     this.frameT = undefined;
     this.serverStatus = body.status;
     this.state = {
@@ -587,6 +588,13 @@ export class LiveSource implements FlightSource {
     };
   }
 
+  /** Ends the hold, if any: time moves on to now. */
+  private release(): void {
+    if (!this.hold) return;
+    this.hold = undefined;
+    this.model.expire();
+  }
+
   /** The model's draw states at time t, computed once per frame. */
   private frame(t: number): MotionFrame {
     // Every aircraft asks for the same t within one rendered frame: compute
@@ -596,7 +604,7 @@ export class LiveSource implements FlightSource {
     let serverNow = this.clock.serverNow(t + this.model.delayS);
     if (this.hold) {
       // Waiting for the snapshot after a pause: time stands still.
-      if (this.now() >= this.hold.untilS) this.hold = undefined;
+      if (this.now() >= this.hold.untilS) this.release();
       else serverNow = Math.min(serverNow, this.hold.serverNow);
     }
     this.drawnServerNow = serverNow;

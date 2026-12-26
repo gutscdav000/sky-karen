@@ -58,7 +58,7 @@ export interface DrawnState {
    * while positions are held.
    */
   behindS: number;
-  /** After a long pause: the last positions stand still until new data arrives. */
+  /** After a long pause: the last positions stand still until new ones are drawn. */
   held: boolean;
 }
 

@@ -310,6 +310,10 @@ export class MotionModel {
     return drawDelayS(this.config);
   }
 
+  /** Always: `draw` computes each frame when it is asked for. */
+  readonly current = true;
+  expire(): void {}
+
   /** The draw delay in use at `serverNow`: `delayS` unless it changed lately. */
   private delayAt(serverNow: number): number {
     const to = this.delayS;

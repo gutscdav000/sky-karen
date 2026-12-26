@@ -70,6 +70,11 @@ export class WorkerMotion implements MotionEngine {
   private spare: ArrayBuffer | undefined;
   private inFlight = false;
   private sentAt = 0;
+  /** Draw requests sent; the frame in use answers number `used`. */
+  private requests = 0;
+  private used = 0;
+  /** The first request whose frame is up to date; see `expire`. */
+  private firstCurrent = 0;
   /** Draw calls since the request in flight was sent. */
   private waits = 0;
   private lastServerNow = NaN;
@@ -105,6 +110,14 @@ export class WorkerMotion implements MotionEngine {
   /** True once the worker failed; see `onFailure`. */
   get dead(): boolean {
     return this.failed;
+  }
+
+  expire(): void {
+    this.firstCurrent = this.requests + 1;
+  }
+
+  get current(): boolean {
+    return this.used >= this.firstCurrent;
   }
 
   setNextPollS(seconds: number): void {
@@ -164,6 +177,7 @@ export class WorkerMotion implements MotionEngine {
     const buffer = this.spare;
     this.spare = undefined;
     this.inFlight = true;
+    this.requests++;
     this.waits = 0;
     this.sentAt = this.now();
     this.post({ type: "draw", serverNow, buffer }, buffer ? [buffer] : []);
@@ -198,6 +212,8 @@ export class WorkerMotion implements MotionEngine {
   /** Puts delivered frame `msg` to use; its old buffer becomes the spare. */
   private use(msg: FrameMessage): void {
     this.next = undefined;
+    // `draw` uses a frame before it asks for the next one.
+    this.used = this.requests;
     try {
       this.table.apply(msg);
     } catch (e) {
