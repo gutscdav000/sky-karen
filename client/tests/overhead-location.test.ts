@@ -37,7 +37,7 @@ function browser(state: State | undefined, stored = new Map<string, string>()) {
         setItem: (k: string, v: string) => void stored.set(k, v),
       },
     },
-    fix: (latitude: number, longitude: number, accuracy = 20) =>
+    fix: (latitude: number, longitude: number, accuracy: number = 20) =>
       ok!({
         coords: { latitude, longitude, accuracy },
       } as GeolocationPosition),
@@ -77,13 +77,14 @@ test("an invalid or useless fix does not count", async () => {
   const b = browser("granted");
   await b.start();
   b.fix(50, 8);
-  for (const bad of [
+  const invalid: [number, number, number][] = [
     [NaN, 8, 20],
     [91, 8, 20],
     [50, 181, 20],
     [50, 8, NaN],
     [50, 8, 50_000], // wider than the 25-mile circle
-  ] as const) {
+  ];
+  for (const bad of invalid) {
     b.fix(...bad);
     expect(b.last(), String(bad)).toBeUndefined();
   }

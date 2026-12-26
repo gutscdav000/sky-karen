@@ -145,7 +145,7 @@ test("the feature adds, drops and moves no request", async () => {
   expect(withIt.sent).toEqual(without.sent);
 });
 
-test("live mode with a location only; losing it clears and closes the panel", async () => {
+test("live mode with a location only; losing it clears the list", async () => {
   const flights = full.upd.id.map((icao24, i) => ({
     icao24,
     callsign: icao24,
@@ -181,8 +181,9 @@ test("live mode with a location only; losing it clears and closes the panel", as
   overhead.locate(undefined);
   expect(overhead.available).toBe(false);
   expect(overhead.view).toBeUndefined();
-  overhead.locate(FRANKFURT);
   expect(overhead.open).toBe(false);
+  overhead.locate(FRANKFURT);
+  expect(overhead.view?.candidates).toHaveLength(3);
   // Flight mode shows one aircraft's history, not the live sky.
   app.track("3c6444");
   expect(overhead.available).toBe(false);

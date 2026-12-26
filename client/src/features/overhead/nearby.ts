@@ -1,0 +1,217 @@
+// Which aircraft may just have flown over the user (F-17): those of the live
+// data inside a circle on the ground, ranked. Pure: no I/O, no DOM. It only
+// reads aircraft the app already has and never asks for more.
+import { EARTH_RADIUS_M, FEET_PER_METRE } from "../../domain/earth.ts";
+import type {
+  AircraftDetails,
+  Flight,
+  MotionState,
+} from "../../domain/flight.ts";
+import type { BBox } from "../../domain/source.ts";
+import {
+  angularDistance,
+  cross,
+  dot,
+  fromLatLon,
+  normalize,
+  track,
+  velocity,
+  type Vec3,
+} from "../../motion/geo.ts";
+import { routeCodes } from "../flight-details/format.ts";
+
+export const METRES_PER_MILE = 1609.344;
+const FEET_PER_MILE = METRES_PER_MILE * FEET_PER_METRE;
+const MPS_PER_KNOT = 1852 / 3600;
+const D2R = Math.PI / 180;
+
+/** The radii offered, in statute miles over the ground; the first is the default. */
+export const RADII_MI = [25, 50] as const;
+export type RadiusMi = (typeof RADII_MI)[number];
+
+/** A location less accurate than the smaller circle says nothing about it. */
+export const MAX_ACCURACY_M = RADII_MI[0] * METRES_PER_MILE;
+
+/** The user's location. It stays in this feature's memory. */
+export interface Fix {
+  lat: number;
+  lon: number;
+  accuracyM: number;
+}
+
+/** A closest approach projected back along the current track: an inference. */
+export interface ClosestApproach {
+  /** Ground distance from the user then. */
+  distanceMi: number;
+  /** Seconds before real time (not before the delayed drawn position). */
+  agoS: number;
+}
+
+export interface Candidate {
+  icao24: string;
+  callsign: string;
+  operator?: string;
+  type?: string;
+  altitudeFt?: number;
+  onGround: boolean;
+  /** `EDDF → LEMD`; `?` for an unknown end. */
+  route?: string;
+  /** Ground distance from the user to the drawn position. */
+  distanceMi: number;
+  /** Degrees clockwise from north, from the user; undefined right overhead. */
+  bearing?: number;
+  closest?: ClosestApproach;
+  motion?: MotionState;
+}
+
+/** How long ago a projected approach still counts as "just". */
+export const RECENT_S = 300;
+/** Below this ground speed, a straight track says nothing. */
+const MIN_SPEED_KT = 30;
+/** Ranking: each minute since the approach counts like this many miles. */
+const MILES_PER_MINUTE_AGO = 1;
+/** Ranking: an unknown altitude counts as a high cruise, so it wins nothing. */
+const UNKNOWN_ALTITUDE_FT = 45_000;
+
+function closestApproach(
+  user: Vec3,
+  at: Vec3,
+  speedKt: number | undefined,
+  heading: number | undefined,
+  delayS: number,
+): ClosestApproach | undefined {
+  if (!(speedKt! >= MIN_SPEED_KT) || !Number.isFinite(heading)) return;
+  // The great circle through `at` along the track: at·cos a + along·sin a.
+  const along = normalize(velocity(at, 1, heading!));
+  const angle = Math.atan2(dot(user, along), dot(user, at));
+  const fromNowS = (angle * EARTH_RADIUS_M) / (speedKt! * MPS_PER_KNOT);
+  const agoS = delayS - fromNowS;
+  if (agoS < 0 || agoS > RECENT_S) return;
+  const off = Math.asin(Math.min(1, Math.abs(dot(user, cross(at, along)))));
+  return { distanceMi: (off * EARTH_RADIUS_M) / METRES_PER_MILE, agoS };
+}
+
+/**
+ * Sort key in miles, lower is likelier: the slant distance now or, if that is
+ * less, at the recent projected approach plus a charge for the time since.
+ */
+function score(c: Candidate): number {
+  const ground = Math.min(
+    c.distanceMi,
+    c.closest
+      ? c.closest.distanceMi + (c.closest.agoS / 60) * MILES_PER_MINUTE_AGO
+      : Infinity,
+  );
+  const up = (c.altitudeFt ?? UNKNOWN_ALTITUDE_FT) / FEET_PER_MILE;
+  return Math.hypot(ground, up);
+}
+
+function routeOf(f: Flight, details?: AircraftDetails): string | undefined {
+  const { from, to } = f.meta ?? {};
+  if (from || to) return `${from ?? "?"} → ${to ?? "?"}`;
+  return routeCodes(f.route ?? details?.route) || undefined;
+}
+
+export interface NearbyOptions {
+  fix: Fix;
+  radiusMi: RadiusMi;
+  /** The playback time the aircraft are drawn at. */
+  t: number;
+  /** How far `t` is behind real time, seconds. */
+  delayS: number;
+  /** Details already loaded, if any; must not make a request. */
+  details?: (icao24: string) => AircraftDetails | undefined;
+}
+
+/**
+ * The drawn aircraft inside the circle, likeliest first; aircraft on the
+ * ground come last. The order depends only on the data, not on the input order.
+ */
+export function nearbyAircraft(
+  flights: readonly Flight[],
+  { fix, radiusMi, t, delayS, details }: NearbyOptions,
+): Candidate[] {
+  const user = fromLatLon(fix.lat, fix.lon);
+  const found: { c: Candidate; score: number }[] = [];
+  for (const f of flights) {
+    const p = f.position(t);
+    if ((p.opacity ?? 1) <= 0) continue;
+    const at = p.unit ?? fromLatLon(p.lat, p.lon);
+    const distanceMi =
+      (angularDistance(user, at) * EARTH_RADIUS_M) / METRES_PER_MILE;
+    // Written so that an invalid position (NaN) is left out too.
+    if (!(distanceMi <= radiusMi)) continue;
+    const report = f.telemetry?.(t);
+    const onGround = report?.onGround ?? false;
+    const altitude = report ? report.altitude : p.altitude;
+    const known = p.altitudeKnown !== false && Number.isFinite(altitude);
+    const loaded = details?.(f.icao24);
+    const c: Candidate = {
+      icao24: f.icao24,
+      callsign: f.callsign,
+      operator: loaded?.operator ?? f.meta?.airline,
+      type: loaded?.typeName ?? loaded?.typeCode ?? f.meta?.model,
+      altitudeFt: known ? altitude : undefined,
+      onGround,
+      route: routeOf(f, loaded),
+      distanceMi,
+      bearing: distanceMi < 0.01 ? undefined : track(user, at),
+      closest:
+        onGround || report?.motion === "stale"
+          ? undefined
+          : closestApproach(
+              user,
+              at,
+              report ? report.speed : p.speed,
+              report ? report.track : p.heading,
+              delayS,
+            ),
+      motion: report?.motion,
+    };
+    found.push({ c, score: score(c) });
+  }
+  found.sort(
+    (a, b) =>
+      Number(a.c.onGround) - Number(b.c.onGround) ||
+      a.score - b.score ||
+      (a.c.icao24 < b.c.icao24 ? -1 : 1),
+  );
+  return found.map(({ c }) => c);
+}
+
+/** How much of the circle the loaded live data covers. */
+export type Coverage = "full" | "partial" | "none" | "unknown";
+
+/** `box` is the area of the loaded data: null for the world, undefined if not known. */
+export function circleCoverage(
+  box: BBox | null | undefined,
+  fix: Fix,
+  radiusMi: RadiusMi,
+): Coverage {
+  if (box === undefined) return "unknown";
+  if (box === null) return "full";
+  const r = (radiusMi * METRES_PER_MILE) / EARTH_RADIUS_M;
+  const dLat = r / D2R;
+  const south = fix.lat - dLat;
+  const north = fix.lat + dLat;
+  // Over a pole the circle has every longitude.
+  const pole = south <= -90 || north >= 90;
+  const dLon = pole
+    ? 180
+    : Math.asin(Math.sin(r) / Math.cos(fix.lat * D2R)) / D2R;
+  const west = fix.lon - dLon;
+  const east = fix.lon + dLon;
+  const allLon = box[0] <= -180 && box[2] >= 180;
+  if (
+    (allLon || (west >= box[0] && east <= box[2])) &&
+    Math.max(-90, south) >= box[1] &&
+    Math.min(90, north) <= box[3]
+  )
+    return "full";
+  const latApart = south > box[3] || north < box[1];
+  // The circle can also reach the box from the other side of ±180°.
+  const lonApart = [-360, 0, 360].every(
+    (turn) => west + turn > box[2] || east + turn < box[0],
+  );
+  return latApart || lonApart ? "none" : "partial";
+}

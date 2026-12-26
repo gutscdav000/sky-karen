@@ -68,7 +68,14 @@ export function formatBBox(b: BBox): string {
 export type PollFailure = Extract<LiveResult, { kind: "error" | "network" }>;
 
 export type PollEvent =
-  | { kind: "data"; body: LiveResponse; sentS: number; receivedS: number }
+  | {
+      kind: "data";
+      body: LiveResponse;
+      /** The area asked for; null for the whole world. */
+      bbox?: BBox | null;
+      sentS: number;
+      receivedS: number;
+    }
   | { kind: "not-modified" }
   | {
       kind: "failure";
@@ -336,6 +343,7 @@ export class LivePoller {
         this.onEvent({
           kind: "data",
           body,
+          bbox: focus.bbox,
           sentS,
           receivedS: this.now(),
         });
