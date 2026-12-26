@@ -20,9 +20,10 @@
     close();
   }
   // Compact screens: opening the details sheet takes the list's place.
+  let wasCollapsed = false;
   $effect(() => {
-    if (app.compact && app.selected && app.open && !app.collapsed)
-      overhead.close();
+    if (app.compact && wasCollapsed && !app.collapsed) overhead.close();
+    wasCollapsed = app.collapsed;
   });
 </script>
 
@@ -280,6 +281,19 @@
     }
     :global(body:has(#overhead-toggle) #chase-hud) {
       top: 156px;
+    }
+  }
+  /* Portrait phones: the list covers an open sheet and the toolbar on top of
+     it. They only turn invisible: a new layout would move the camera, and
+     that could request another area. */
+  @media (max-width: 759px) and (min-height: 551px), (max-width: 559px) {
+    :global(body:has(#overhead)) :global(article:not(.collapsed)),
+    :global(body:has(#overhead):has(article:not(.collapsed):not([hidden])))
+      :global(#orbit-controls) {
+      visibility: hidden;
+    }
+    :global(body:has(article:not(.collapsed):not([hidden]))) #overhead {
+      max-height: calc(100dvh - 156px - var(--dock) - 12px);
     }
   }
   /* Landscape phones: the left column holds the card, so both sit left of

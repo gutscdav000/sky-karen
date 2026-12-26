@@ -281,14 +281,10 @@ export class OrbitCamera {
       },
     };
   }
-  /** Later layouts keep the view instead of fitting the framed track again. */
-  keepView() {
-    this.framed = undefined;
-    this.framedCenter = undefined;
-  }
   private manual() {
     this.transition = undefined;
-    this.keepView();
+    this.framed = undefined;
+    this.framedCenter = undefined;
   }
   tilt(degrees: number) {
     if (this.transition) this.manual();

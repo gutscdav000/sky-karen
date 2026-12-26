@@ -267,6 +267,8 @@ export class LiveSource implements FlightSource {
   private readonly fixedPollS: boolean;
   private frameT: number | undefined;
   private states: MotionFrame | undefined;
+  /** `states` shows a hold, or the motion worker's frame from before its end. */
+  private heldFrame = false;
   private readonly steps: PollSteps;
   private readonly publish: (state: FeedState) => void;
   private readonly drawStates: LivePorts["drawStates"];
@@ -383,15 +385,16 @@ export class LiveSource implements FlightSource {
     return this.model.delayS;
   }
 
-  drawn(t: number): DrawnState {
-    const { time } = this.frame(t);
+  drawn(): DrawnState {
+    const f = (this.states ??= new MotionFrame(new Map(), 0));
     return {
       // No time yet: the motion worker has not delivered its first frame.
-      behindS: Number.isNaN(time)
+      behindS: Number.isNaN(f.time)
         ? this.renderDelayS()
-        : this.clock.serverNow(this.now()) - time,
-      // Also until the motion worker delivers a frame from after the hold.
-      held: !!this.hold || !this.model.current,
+        : this.clock.serverNow(this.now()) - f.time,
+      held: this.heldFrame,
+      position: (id) => this.positionIn(f, id),
+      telemetry: (id) => this.telemetryIn(f, id),
     };
   }
 
@@ -446,6 +449,7 @@ export class LiveSource implements FlightSource {
         serverNow: this.drawnServerNow ?? this.lastServerTime,
         untilS: nowS + staleRemoveS,
       };
+      this.heldFrame = true;
       this.poller.snapshot();
     }
     this.poller.show();
@@ -537,7 +541,10 @@ export class LiveSource implements FlightSource {
    * chase view move every frame.
    */
   positionOf(id: string, t: number): Position {
-    const f = this.frame(t);
+    return this.positionIn(this.frame(t), id);
+  }
+
+  private positionIn(f: MotionFrame, id: string): Position {
     const i = f.indexOf(id);
     const row = this.store.rows.get(id);
     // The model draws a report without an altitude at the last known one, or 0.
@@ -561,7 +568,10 @@ export class LiveSource implements FlightSource {
 
   /** What the feed reports about aircraft `id` at time t; missing values stay undefined. */
   telemetryOf(id: string, t: number): Telemetry {
-    const f = this.frame(t);
+    return this.telemetryIn(this.frame(t), id);
+  }
+
+  private telemetryIn(f: MotionFrame, id: string): Telemetry {
     const i = f.indexOf(id);
     const row = this.store.rows.get(id);
     if (!row) return {};
@@ -609,6 +619,7 @@ export class LiveSource implements FlightSource {
     }
     this.drawnServerNow = serverNow;
     this.states = this.drawStates(serverNow);
+    this.heldFrame = !!this.hold || !this.model.current;
     this.inFrame = true;
     try {
       // The model drops an aircraft once its stale fade ends.

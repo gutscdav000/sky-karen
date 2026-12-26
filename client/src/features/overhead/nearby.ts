@@ -6,6 +6,8 @@ import type {
   AircraftDetails,
   Flight,
   MotionState,
+  Position,
+  Telemetry,
 } from "../../domain/flight.ts";
 import type { BBox } from "../../domain/source.ts";
 import {
@@ -119,8 +121,9 @@ function routeOf(f: Flight, details?: AircraftDetails): string | undefined {
 export interface NearbyOptions {
   fix: Fix;
   radiusMi: RadiusMi;
-  /** The playback time the aircraft are drawn at. */
-  t: number;
+  /** Where an aircraft is drawn, and what the feed reports about it. */
+  position: (f: Flight) => Position;
+  telemetry: (f: Flight) => Telemetry | undefined;
   /** How far the drawn positions are behind real time, seconds. */
   behindS: number;
   /** The positions stand still, waiting for new data: treat all as stale. */
@@ -135,19 +138,19 @@ export interface NearbyOptions {
  */
 export function nearbyAircraft(
   flights: readonly Flight[],
-  { fix, radiusMi, t, behindS, held, details }: NearbyOptions,
+  { fix, radiusMi, position, telemetry, behindS, held, details }: NearbyOptions,
 ): Candidate[] {
   const user = fromLatLon(fix.lat, fix.lon);
   const found: { c: Candidate; score: number }[] = [];
   for (const f of flights) {
-    const p = f.position(t);
+    const p = position(f);
     if ((p.opacity ?? 1) <= 0) continue;
     const at = p.unit ?? fromLatLon(p.lat, p.lon);
     const distanceMi =
       (angularDistance(user, at) * EARTH_RADIUS_M) / METRES_PER_MILE;
     // Written so that an invalid position (NaN) is left out too.
     if (!(distanceMi <= radiusMi)) continue;
-    const report = f.telemetry?.(t);
+    const report = telemetry(f);
     const onGround = report?.onGround ?? false;
     const motion = held || report?.stale ? "stale" : report?.motion;
     const altitude = report ? report.altitude : p.altitude;

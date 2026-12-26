@@ -52,7 +52,8 @@ const find = (
   nearbyAircraft(flights, {
     fix: HERE,
     radiusMi,
-    t: 1000,
+    position: (f) => f.position(1000),
+    telemetry: (f) => f.telemetry?.(1000),
     behindS: 35,
     ...extra,
   });

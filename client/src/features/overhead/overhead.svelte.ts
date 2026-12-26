@@ -48,12 +48,6 @@ export class Overhead {
   }
   toggle() {
     this.opened = !this.open && this.available;
-    const { app } = this;
-    if (!this.opened || !app.compact || app.collapsed) return;
-    // Compact screens have room for the details or the list. The camera stays:
-    // fitting a framed trace to the new space could ask for another area.
-    app.scene?.orbit.keepView();
-    app.collapsed = true;
   }
   close() {
     this.opened = false;
@@ -67,15 +61,17 @@ export class Overhead {
     void app.detailsLoaded;
     void app.held; // new positions after a pause: rank them at once
     const { feed } = app;
-    const t = app.liveTime();
-    const { behindS, held } = app.source.drawn?.(t) ?? {
-      behindS: app.delayS ?? 0,
-      held: false,
-    };
+    // Only what is already drawn: drawing here would move the motion model on,
+    // and with it a chase's requested area or an aircraft's removal.
+    const drawn = app.source.drawn?.();
+    const behindS = drawn?.behindS ?? app.delayS ?? 0;
+    const held = drawn?.held;
     const candidates = nearbyAircraft(app.flights, {
       fix,
       radiusMi,
-      t,
+      position: (f) => drawn?.position(f.icao24) ?? f.position(app.now),
+      telemetry: (f) =>
+        drawn ? drawn.telemetry(f.icao24) : f.telemetry?.(app.now),
       behindS,
       held,
       details: (id) => app.source.loadedDetails?.(id),

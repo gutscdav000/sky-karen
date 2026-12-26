@@ -3,6 +3,8 @@ import type {
   DetailsResult,
   FleetFrame,
   Flight,
+  Position,
+  Telemetry,
 } from "./flight.ts";
 import type { TraceResult } from "./trace.ts";
 
@@ -50,7 +52,10 @@ export interface FeedState {
   ready?: boolean;
 }
 
-/** How the drawn positions relate to real time. */
+/**
+ * The last drawn frame, as it was drawn, and how it relates to real time.
+ * Reading it draws nothing, so it changes neither the motion nor a request.
+ */
 export interface DrawnState {
   /**
    * Seconds from the time the aircraft are drawn at to real time. It differs
@@ -60,6 +65,9 @@ export interface DrawnState {
   behindS: number;
   /** After a long pause: the last positions stand still until new ones are drawn. */
   held: boolean;
+  /** Opacity 0 if the aircraft was not drawn. */
+  position(icao24: string): Position;
+  telemetry(icao24: string): Telemetry;
 }
 
 /** Time constants, in seconds, of the chase view's display smoothing. */
@@ -85,8 +93,8 @@ export interface FlightSource {
    * seconds. It may change when the poll interval changes.
    */
   renderDelayS?(): number;
-  /** Live sources only: the state of the positions drawn for time t. */
-  drawn?(t: number): DrawnState;
+  /** Live sources only: the last drawn frame. */
+  drawn?(): DrawnState;
   /**
    * Live sources only: smooth the chased aircraft with these time constants.
    * Without it, the chase view draws position(t) as it is.

@@ -96,7 +96,7 @@ export class Explorer {
     | { from: readonly Flight[]; mode: Mode; list: readonly Flight[] }
     | undefined;
   second = $state(start);
-  /** Live sources: the positions are held after a long pause; see `DrawnState`. */
+  /** Live sources: the last drawn frame was held; see `DrawnState`. */
   held = $state(false);
   private time = start;
   compact = $state(matchMedia(COMPACT_QUERY).matches);
@@ -328,11 +328,8 @@ export class Explorer {
     const r = this.trace?.result;
     return r?.kind === "found" ? r.trace.attribution : [];
   }
-  /**
-   * Live time: Unix seconds, the render delay behind the wall clock. Unlike
-   * `now`, it is right at once when a poll changes the delay between frames.
-   */
-  liveTime() {
+  /** Live time: Unix seconds, the render delay behind the wall clock. */
+  private liveTime() {
     return Date.now() / 1000 - (this.source.renderDelayS?.() ?? 0);
   }
   tick(elapsed: number) {
@@ -342,7 +339,7 @@ export class Explorer {
       this.time = advance(this.time, elapsed, this.mode.speed);
     this.second = Math.floor(this.time);
     if (this.mode.kind === "live")
-      this.held = this.source.drawn?.(this.time).held ?? false;
+      this.held = this.source.drawn?.().held ?? false;
     this.updateScrub(elapsed);
     return this.time;
   }
