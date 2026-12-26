@@ -31,7 +31,8 @@ describe("categoryOf", () => {
     ["C172", "", "general"],
     // Flight schools use airline-style callsigns too.
     ["C172", "CXK123", "general"],
-    ["PC12", "", "general"],
+    // A feeder type of an airline that carries only cargo.
+    ["C208", "FDX8012", "cargo"],
     ["EC35", "CHX15", "helicopter"],
     ["GLID", "", "glider"],
     ["BALL", "", "lighter-than-air"],
@@ -51,6 +52,10 @@ describe("categoryOf", () => {
     ["a type with factory freighters, airline flying both", "B77L", "QTR8155"],
     ["a type with converted freighters, airline flying both", "B738", "ASA12"],
     ["a feeder type under an airline callsign", "C208", "QZQ12"],
+    // Airlines fly these too: a missing operator does not tell the use.
+    ["a feeder type without a callsign", "C208", ""],
+    ["a feeder type without a callsign", "PC12", ""],
+    ["a feeder type under its registration", "PC12", "N412PC"],
   ])("%s stays unknown", (_, model, callsign) => {
     expect(categoryOf(flight(model, callsign))).toBe("unknown");
   });

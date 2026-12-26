@@ -224,6 +224,12 @@ describe("filters in the link", () => {
     });
   });
 
+  test("a link keeps every value of a long list", () => {
+    const callsign = Array.from({ length: 300 }, (_, i) => `DLH${i}`);
+    const filters: Filters = { ...NO_FILTERS, callsign };
+    expect(readView(writeView({ filters })).filters).toEqual(filters);
+  });
+
   test("a link without filters stays as it was", () => {
     expect(writeView({ filters: NO_FILTERS })).toBe("");
     expect(readView("#sel=3c6444")).toEqual({ sel: "3c6444" });

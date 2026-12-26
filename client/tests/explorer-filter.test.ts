@@ -6,11 +6,26 @@ import { BenchFeed } from "../src/bench/feed.ts";
 import { SimSource, type Flight, type FlightSource } from "../src/data.ts";
 import { LiveSource } from "../src/data/live/source.ts";
 import { mockLiveFetch } from "../src/data/live/mock.ts";
+import { toTrace } from "../src/data/live/trace.ts";
+import type { TraceResponse } from "../src/api/types.ts";
+import type { Position } from "../src/domain/flight.ts";
+import type { TraceResult } from "../src/domain/trace.ts";
 import {
   NO_FILTERS,
   type Filters,
 } from "../src/features/flight-filter/filter.ts";
+import { lastTraceTime } from "../src/features/playback/scrub.ts";
+import FlightFilters from "../src/features/flight-filter/FlightFilters.svelte";
+import { OrbitCamera } from "../src/rendering/camera/orbit.ts";
+import {
+  CHASE_BOX_HALF_DEG,
+  boxAround,
+  visibleHalfAngle,
+} from "../src/rendering/camera/view-box.ts";
 import type { Scene } from "../src/rendering/scene.ts";
+import { PerspectiveCamera } from "three";
+import { render } from "svelte/server";
+import traceJson from "../../contracts/fixtures/v1/trace.json";
 
 let Explorer: typeof import("../src/state/explorer.svelte.ts").Explorer;
 beforeAll(async () => {
@@ -116,9 +131,160 @@ describe("Explorer filters", () => {
   });
 });
 
+describe("filters in flight mode", () => {
+  const trace = toTrace(traceJson as TraceResponse);
+  const at = (altitude: number): Position => ({
+    lat: 42,
+    lon: -2.5,
+    altitude,
+    heading: 215,
+    speed: 450,
+  });
+  const live = (icao24: string, callsign: string): Flight => ({
+    icao24,
+    callsign,
+    meta: { model: "A320" },
+    position: () => at(36000),
+  });
+  const tracked = live("3c6444", "DLH4AB");
+  const others = [live("4ca1b2", "RYR12KP"), live("400a0b", "DLH9XY")];
+
+  /** Flight mode with a found trace; `leave` takes the aircraft out of the feed. */
+  async function tracking() {
+    vi.useFakeTimers();
+    vi.setSystemTime((lastTraceTime(trace) + 1000) * 1000);
+    let flights: readonly Flight[] = [tracked, ...others];
+    const source: FlightSource = {
+      label: "test",
+      capabilities: { seek: false, speed: false },
+      flights: () => flights,
+      subscribe: () => () => {},
+      trace: () => Promise.resolve<TraceResult>({ kind: "found", trace }),
+    };
+    const app = new Explorer(source);
+    app.select(tracked);
+    app.track(tracked.icao24);
+    await vi.advanceTimersByTimeAsync(0);
+    app.tick(0);
+    const leave = () => {
+      flights = others;
+      app.update();
+      app.tick(0);
+      expect(ids(app.shownFlights)).toEqual(["3c6444"]);
+    };
+    return { app, leave };
+  }
+  const bar = (app: InstanceType<typeof Explorer>) =>
+    /<output[^>]*>(.*?)<\/output>/s
+      .exec(render(FlightFilters, { props: { app } }).body)![1]
+      .replace(/<[^>]*>/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+
+  test("a filter hides a tracked aircraft that left the feed", async () => {
+    const { app, leave } = await tracking();
+    leave();
+    app.setFilters(only({ callsign: ["NOBODY"] }));
+    expect(app.mode.kind).toBe("live");
+    expect(app.shownFlights).toEqual([]);
+    expect(app.drawnSelected).toBeUndefined();
+  });
+
+  test.each([
+    ["callsign", only({ callsign: ["DLH4"] }), true],
+    ["type", only({ type: ["A320"] }), true],
+    ["type", only({ type: ["A388"] }), false],
+    // The history ends at 36,000 ft.
+    ["altitude", only({ altitude: ["30000-40000"] }), true],
+    ["altitude", only({ altitude: ["0-10000"] }), false],
+  ])(
+    "after it left the feed, its last %s still counts: %o",
+    async (_, filters, passes) => {
+      const { app, leave } = await tracking();
+      leave();
+      app.setFilters(filters);
+      expect(ids(app.shownFlights).includes("3c6444")).toBe(passes);
+      app.update();
+      app.tick(1);
+      expect(app.mode.kind).toBe(passes ? "flight" : "live");
+    },
+  );
+
+  test("an aircraft that leaves the feed under a filter it passes stays", async () => {
+    const { app, leave } = await tracking();
+    app.setFilters(only({ callsign: ["DLH"] }));
+    leave();
+    expect(app.mode.kind).toBe("flight");
+  });
+
+  test("the bar counts the aircraft on the map", async () => {
+    const { app, leave } = await tracking();
+    app.setFilters(only({ operator: ["DLH"] }));
+    expect(ids(app.shownFlights)).toEqual(["3c6444"]);
+    expect(bar(app)).toBe("1 / 3 aircraft");
+    app.untrack();
+    expect(bar(app)).toBe("2 / 3 aircraft");
+    app.track(tracked.icao24);
+    await vi.advanceTimersByTimeAsync(0);
+    app.tick(0);
+    // Drawn from its history only: one more than the feed holds.
+    leave();
+    expect(bar(app)).toBe("1 / 3 aircraft");
+  });
+});
+
+/** A scene with the real orbit camera and request box, without WebGL. */
+function cameraScene() {
+  const deg = 180 / Math.PI;
+  const camera = new PerspectiveCamera(42, 1280 / 800, 0.001, 100);
+  const orbit = new OrbitCamera();
+  const layout = (left: number) =>
+    orbit.resize(camera, 1280, 800, {
+      left,
+      right: 1180,
+      top: 96,
+      bottom: 640,
+    });
+  layout(344);
+  let chase = false;
+  let last: Position | undefined;
+  const scene = {
+    orbit,
+    /** The details card opens or closes: the camera is laid out again. */
+    layout,
+    reset(close: boolean, f: Flight | undefined, t: number) {
+      if (chase && !close && last) orbit.frame([last], false);
+      chase = close;
+      last = f?.position(t);
+    },
+    viewBox(f: Flight | undefined, t: number) {
+      if (chase && f) {
+        last = f.position(t);
+        return boxAround(last.lon, last.lat, CHASE_BOX_HALF_DEG);
+      }
+      const { lon, lat, range } = orbit.pose;
+      const half = Math.atan(Math.tan(21 / deg) * Math.hypot(1, camera.aspect));
+      return boxAround(
+        lon * deg,
+        lat * deg,
+        visibleHalfAngle(range, half) * deg,
+      );
+    },
+  };
+  return scene;
+}
+
 describe("filters and the server", () => {
   /** The requests of 95 s with a selected aircraft; `use` runs at 35 s. */
-  async function requests(use: (app: InstanceType<typeof Explorer>) => void) {
+  async function requests(
+    use: (app: InstanceType<typeof Explorer>) => void,
+    scene: object = {
+      viewBox: () => [0, 40, 20, 60],
+      reset() {},
+      orbit: { frame() {} },
+    },
+    chase = false,
+  ) {
     vi.useFakeTimers();
     vi.setSystemTime(1797432600_000);
     const seen: string[] = [];
@@ -131,11 +297,7 @@ describe("filters and the server", () => {
       }),
     });
     const app = new Explorer(source);
-    app.scene = {
-      viewBox: () => [0, 40, 20, 60],
-      reset() {},
-      orbit: { frame() {} },
-    } as unknown as Scene;
+    app.scene = scene as Scene;
     const stop = app.connect();
     const run = async (seconds: number) => {
       for (let i = 0; i < seconds; i++) {
@@ -146,6 +308,7 @@ describe("filters and the server", () => {
     };
     await run(5);
     app.select(app.flights.find((f) => f.callsign === "DLH4AB"));
+    if (chase) app.chase(true);
     await run(30);
     use(app);
     await run(60);
@@ -171,6 +334,66 @@ describe("filters and the server", () => {
       expect(app.selected?.callsign).toBe("DLH4AB");
     });
     expect(toggled).toEqual(without);
+  });
+
+  /** As `requests`, but the selected aircraft is chased for 30 s first. */
+  const chased = (
+    use: (
+      app: InstanceType<typeof Explorer>,
+      scene: ReturnType<typeof cameraScene>,
+    ) => void,
+  ) => {
+    const scene = cameraScene();
+    return requests(
+      (app) => {
+        expect(app.chasing).toBe(true);
+        use(app, scene);
+      },
+      scene,
+      true,
+    );
+  };
+
+  test("hiding the chased aircraft asks for nothing new", async () => {
+    const without = await chased(() => {});
+    const hidden = await chased((app, scene) => {
+      app.setFilters(only({ callsign: ["NOBODY"] }));
+      expect(app.chasing).toBe(false);
+      // The details card goes with the aircraft: the camera is laid out again.
+      scene.layout(16);
+    });
+    expect(hidden).toEqual(without);
+    const reset = await chased((app, scene) => {
+      app.setFilters(only({ callsign: ["NOBODY"] }));
+      scene.layout(16);
+      app.resetFilters();
+      scene.layout(344);
+    });
+    expect(reset).toEqual(without);
+  });
+
+  test("a camera move or another aircraft then asks for its own area", async () => {
+    const without = await chased(() => {});
+    const uses: ((
+      app: InstanceType<typeof Explorer>,
+      scene: ReturnType<typeof cameraScene>,
+    ) => void)[] = [
+      (_, scene) => scene.orbit.drag(5, 0),
+      (_, scene) => scene.orbit.zoom(1.2),
+      (_, scene) => scene.orbit.tilt(20),
+      (app) =>
+        app.select(
+          app.flights.find((f) => f.callsign === "RYR12KP"),
+          true,
+        ),
+    ];
+    for (const use of uses) {
+      const moved = await chased((app, scene) => {
+        app.setFilters(only({ callsign: ["RYR"] }));
+        use(app, scene);
+      });
+      expect(moved.length).toBeGreaterThan(without.length);
+    }
   });
 });
 
