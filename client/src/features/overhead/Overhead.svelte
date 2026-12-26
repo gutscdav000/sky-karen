@@ -14,6 +14,11 @@
     overhead.close();
     toggle?.focus();
   }
+  /** Arrow keys scroll the list; the app would turn the globe. */
+  function panelKey(e: KeyboardEvent) {
+    if (e.key.startsWith("Arrow")) e.stopPropagation();
+    else escape(e);
+  }
   function escape(e: KeyboardEvent) {
     if (e.key !== "Escape" || !overhead.open) return;
     e.stopPropagation();
@@ -49,7 +54,7 @@
     class="panel"
     role="region"
     aria-label="What just flew over me?"
-    onkeydown={escape}
+    onkeydown={panelKey}
   >
     <div class="head">
       <b>Likely aircraft near you</b>

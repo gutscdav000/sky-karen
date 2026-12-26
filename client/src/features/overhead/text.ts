@@ -57,6 +57,8 @@ export function overheadStatus(s: {
   accuracyM: number;
   /** The positions stand still after a pause, waiting for new data. */
   held?: boolean;
+  /** Aircraft near here are loaded but not drawn yet. */
+  pending?: boolean;
 }): OverheadStatus {
   const notes: string[] = [];
   const { feed, coverage, radiusMi } = s;
@@ -87,8 +89,10 @@ export function overheadStatus(s: {
       ? "The live data loaded now does not cover your location."
       : old
         ? "No up-to-date aircraft to show."
-        : coverage === "partial"
-          ? `No aircraft found in the loaded part of the ${radiusMi}-mile circle.`
-          : `No aircraft in the live data within ${radiusMi} miles of you right now.`;
+        : s.pending
+          ? "Loading aircraft…"
+          : coverage === "partial"
+            ? `No aircraft found in the loaded part of the ${radiusMi}-mile circle.`
+            : `No aircraft in the live data within ${radiusMi} miles of you right now.`;
   return { empty, notes };
 }

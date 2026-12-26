@@ -66,7 +66,7 @@ export class Overhead {
     const drawn = app.source.drawn?.();
     const behindS = drawn?.behindS ?? app.delayS ?? 0;
     const held = drawn?.held;
-    const candidates = nearbyAircraft(app.flights, {
+    const { candidates, pending } = nearbyAircraft(app.flights, {
       fix,
       radiusMi,
       position: (f) => drawn?.position(f.icao24) ?? f.position(app.now),
@@ -79,11 +79,21 @@ export class Overhead {
     const coverage = circleCoverage(app.source.coverage?.(), fix, radiusMi);
     const { accuracyM } = fix;
     const count = candidates.length;
+    // Nothing moves under a finger yet: do not wait for the next ranking.
+    if (!count || pending) void app.second;
     return {
       candidates,
       coverage,
       behindS,
-      ...overheadStatus({ feed, coverage, radiusMi, count, accuracyM, held }),
+      ...overheadStatus({
+        feed,
+        coverage,
+        radiusMi,
+        count,
+        accuracyM,
+        held,
+        pending,
+      }),
     };
   });
   private readonly refresh = $derived.by(() =>

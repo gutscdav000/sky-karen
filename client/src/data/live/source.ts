@@ -269,6 +269,8 @@ export class LiveSource implements FlightSource {
   private states: MotionFrame | undefined;
   /** `states` shows a hold, or the motion worker's frame from before its end. */
   private heldFrame = false;
+  /** Server time less client time, as the last frame used it. */
+  private clockOffsetS = 0;
   private readonly steps: PollSteps;
   private readonly publish: (state: FeedState) => void;
   private readonly drawStates: LivePorts["drawStates"];
@@ -391,7 +393,8 @@ export class LiveSource implements FlightSource {
       // No time yet: the motion worker has not delivered its first frame.
       behindS: Number.isNaN(f.time)
         ? this.renderDelayS()
-        : this.clock.serverNow(this.now()) - f.time,
+        : // Not from the clock: each reading of it moves its correction on.
+          this.now() + this.clockOffsetS - f.time,
       held: this.heldFrame,
       position: (id) => this.positionIn(f, id),
       telemetry: (id) => this.telemetryIn(f, id),
@@ -611,15 +614,19 @@ export class LiveSource implements FlightSource {
     // once per t. A tolerance here would freeze motion between frames.
     if (t === this.frameT && this.states) return this.states;
     this.frameT = t;
-    let serverNow = this.clock.serverNow(t + this.model.delayS);
+    const clientNow = t + this.model.delayS;
+    let serverNow = this.clock.serverNow(clientNow);
+    this.clockOffsetS = serverNow - clientNow;
     if (this.hold) {
       // Waiting for the snapshot after a pause: time stands still.
       if (this.now() >= this.hold.untilS) this.release();
       else serverNow = Math.min(serverNow, this.hold.serverNow);
     }
     this.drawnServerNow = serverNow;
+    // A worker that fails in this call still returns its old frame.
+    const engine = this.model;
     this.states = this.drawStates(serverNow);
-    this.heldFrame = !!this.hold || !this.model.current;
+    this.heldFrame = !!this.hold || !engine.current;
     this.inFrame = true;
     try {
       // The model drops an aircraft once its stale fade ends.

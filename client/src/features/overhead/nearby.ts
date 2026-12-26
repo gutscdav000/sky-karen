@@ -132,6 +132,15 @@ export interface NearbyOptions {
   details?: (icao24: string) => AircraftDetails | undefined;
 }
 
+/** How far an aircraft flies at most while its positions are drawn late, miles. */
+const LATE_MI = 25;
+
+export interface Nearby {
+  candidates: Candidate[];
+  /** Up-to-date aircraft in or near the circle are loaded but not drawn yet. */
+  pending: boolean;
+}
+
 /**
  * The drawn aircraft inside the circle, likeliest first; aircraft on the
  * ground come last. The order depends only on the data, not on the input order.
@@ -139,20 +148,25 @@ export interface NearbyOptions {
 export function nearbyAircraft(
   flights: readonly Flight[],
   { fix, radiusMi, position, telemetry, behindS, held, details }: NearbyOptions,
-): Candidate[] {
+): Nearby {
   const user = fromLatLon(fix.lat, fix.lon);
   const found: { c: Candidate; score: number }[] = [];
+  let pending = false;
   for (const f of flights) {
     const p = position(f);
-    if ((p.opacity ?? 1) <= 0) continue;
     const at = p.unit ?? fromLatLon(p.lat, p.lon);
     const distanceMi =
       (angularDistance(user, at) * EARTH_RADIUS_M) / METRES_PER_MILE;
+    const hidden = (p.opacity ?? 1) <= 0;
     // Written so that an invalid position (NaN) is left out too.
-    if (!(distanceMi <= radiusMi)) continue;
+    if (!(distanceMi <= radiusMi + (hidden ? LATE_MI : 0))) continue;
     const report = telemetry(f);
     const onGround = report?.onGround ?? false;
     const motion = held || report?.stale ? "stale" : report?.motion;
+    if (hidden) {
+      if (motion !== "stale") pending = true;
+      continue;
+    }
     const altitude = report ? report.altitude : p.altitude;
     const known = p.altitudeKnown !== false && Number.isFinite(altitude);
     const loaded = details?.(f.icao24);
@@ -186,7 +200,7 @@ export function nearbyAircraft(
       a.score - b.score ||
       (a.c.icao24 < b.c.icao24 ? -1 : 1),
   );
-  return found.map(({ c }) => c);
+  return { candidates: found.map(({ c }) => c), pending };
 }
 
 /** How much of the circle the loaded live data covers. */
