@@ -107,10 +107,13 @@ function score(c: Candidate): number {
   return Math.hypot(ground, up);
 }
 
+/** The feed's route if it has both ends, else a complete loaded one, else the known end. */
 function routeOf(f: Flight, details?: AircraftDetails): string | undefined {
   const { from, to } = f.meta ?? {};
-  if (from || to) return `${from ?? "?"} → ${to ?? "?"}`;
-  return routeCodes(f.route ?? details?.route) || undefined;
+  if (from && to) return `${from} → ${to}`;
+  const complete = routeCodes(f.route ?? details?.route);
+  if (complete) return complete;
+  return from || to ? `${from ?? "?"} → ${to ?? "?"}` : undefined;
 }
 
 export interface NearbyOptions {
@@ -184,6 +187,27 @@ export function nearbyAircraft(
 /** How much of the circle the loaded live data covers. */
 export type Coverage = "full" | "partial" | "none" | "unknown";
 
+/** The angle in radians from a point to the nearest point of a box; 0 inside it. */
+function angleToBox({ lat, lon }: Fix, [w, s, e, n]: BBox): number {
+  // Below, above or inside: the nearest point has the same longitude.
+  if ([-360, 0, 360].some((turn) => lon + turn >= w && lon + turn <= e))
+    return Math.max(0, s - lat, lat - n) * D2R;
+  // Beside it: on the west or east edge, at a corner or where the edge's
+  // meridian comes nearest to the point.
+  const at = fromLatLon(lat, lon);
+  const angles = [w, e].flatMap((edge) => {
+    const nearest =
+      Math.atan2(
+        Math.sin(lat * D2R),
+        Math.cos(lat * D2R) * Math.cos((edge - lon) * D2R),
+      ) / D2R;
+    return [s, n, ...(nearest > s && nearest < n ? [nearest] : [])].map((y) =>
+      angularDistance(at, fromLatLon(y, edge)),
+    );
+  });
+  return Math.min(...angles);
+}
+
 /** `box` is the area of the loaded data: null for the world, undefined if not known. */
 export function circleCoverage(
   box: BBox | null | undefined,
@@ -210,10 +234,5 @@ export function circleCoverage(
     Math.min(90, north) <= box[3]
   )
     return "full";
-  const latApart = south > box[3] || north < box[1];
-  // The circle can also reach the box from the other side of ±180°.
-  const lonApart = [-360, 0, 360].every(
-    (turn) => west + turn > box[2] || east + turn < box[0],
-  );
-  return latApart || lonApart ? "none" : "partial";
+  return angleToBox(fix, box) <= r ? "partial" : "none";
 }
