@@ -82,6 +82,11 @@ export interface Telemetry {
   verticalRate?: number;
   positionSource?: PositionSource;
   motion?: MotionState;
+  /**
+   * The feed flags the last report as too old. `motion` can still be
+   * `predicted` then: it follows the delayed drawn position.
+   */
+  stale?: boolean;
 }
 
 /** Static details of one aircraft from a lookup by ICAO 24-bit address. */

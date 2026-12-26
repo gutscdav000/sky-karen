@@ -61,6 +61,7 @@ export interface Candidate {
   /** Degrees clockwise from north, from the user; undefined right overhead. */
   bearing?: number;
   closest?: ClosestApproach;
+  /** `stale` also when the feed flags the last report as too old. */
   motion?: MotionState;
 }
 
@@ -143,6 +144,7 @@ export function nearbyAircraft(
     if (!(distanceMi <= radiusMi)) continue;
     const report = f.telemetry?.(t);
     const onGround = report?.onGround ?? false;
+    const motion = report?.stale ? "stale" : report?.motion;
     const altitude = report ? report.altitude : p.altitude;
     const known = p.altitudeKnown !== false && Number.isFinite(altitude);
     const loaded = details?.(f.icao24);
@@ -157,7 +159,7 @@ export function nearbyAircraft(
       distanceMi,
       bearing: distanceMi < 0.01 ? undefined : track(user, at),
       closest:
-        onGround || report?.motion === "stale"
+        onGround || motion === "stale"
           ? undefined
           : closestApproach(
               user,
@@ -166,7 +168,7 @@ export function nearbyAircraft(
               report ? report.track : p.heading,
               delayS,
             ),
-      motion: report?.motion,
+      motion,
     };
     found.push({ c, score: score(c) });
   }

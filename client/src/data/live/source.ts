@@ -566,6 +566,7 @@ export class LiveSource implements FlightSource {
       track: row.trk === null ? undefined : drawn ? f.heading[i] : row.trk,
       verticalRate: row.vr === null ? undefined : row.vr * FPM_PER_MPS,
       positionSource: POSITION_SOURCES[row.src],
+      stale: row.stale,
       motion: drawn
         ? MOTION_PHASES[f.phase[i]]
         : row.stale

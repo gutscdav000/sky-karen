@@ -144,7 +144,7 @@ test("the feature adds, drops and moves no request", async () => {
   expect(withIt.coverage).toEqual(new Set(["full", "none", "partial"]));
   // Identical: same URLs, parameters (bbox, sel, since) and send times.
   expect(withIt.sent).toEqual(without.sent);
-});
+}, 30_000); // minutes of frames: about 4 s alone, more on a busy machine
 
 test("live mode with a location only; losing it clears the list", async () => {
   const flights = full.upd.id.map((icao24, i) => ({
