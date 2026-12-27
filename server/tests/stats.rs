@@ -248,6 +248,57 @@ fn numbers(value: Value) -> Value {
     }
 }
 
+/// `total`, `stale` and `without_position` of the last global snapshot.
+async fn counted(sky: &Sky) -> [u64; 3] {
+    let aircraft = &sky.stats().await["aircraft"];
+    ["total", "stale", "without_position"].map(|key| aircraft[key].as_u64().unwrap())
+}
+
+/// `s` with a position of second `time`.
+fn positioned_at(mut s: AircraftState, time: i64) -> AircraftState {
+    s.last_position_at = Some(at(time));
+    s
+}
+
+fn without_position(mut s: AircraftState) -> AircraftState {
+    s.position = None;
+    s
+}
+
+#[tokio::test]
+async fn each_aircraft_is_counted_once() {
+    let sky = Sky::new();
+    let a = || positioned_at(state("000001", "", 0.0, 0.0), 0);
+    sky.ingest(Lane::Overview, 0, vec![a()]);
+    assert_eq!(counted(&sky).await, [1, 0, 0]);
+    // Its last position is still fresh: it counts, and is not left out too.
+    sky.ingest(Lane::Overview, 10, vec![without_position(a())]);
+    assert_eq!(counted(&sky).await, [1, 0, 0]);
+    // The same aircraft with an old position: left out, for one reason.
+    sky.ingest(Lane::Overview, 90, vec![without_position(a())]);
+    assert_eq!(counted(&sky).await, [0, 1, 0]);
+    // After the retention time no position is known.
+    sky.ingest(Lane::Overview, 700, vec![without_position(a())]);
+    assert_eq!(counted(&sky).await, [0, 0, 1]);
+}
+
+#[tokio::test]
+async fn an_aircraft_first_seen_with_an_old_position_is_stale() {
+    let sky = Sky::new();
+    let old = positioned_at(state("000001", "", 0.0, 0.0), 0);
+    let lost = without_position(state("000002", "", 0.0, 0.0));
+    // Repeated rows of one address are one aircraft.
+    let rows = vec![
+        without_position(old.clone()),
+        old.clone(),
+        old,
+        lost.clone(),
+        lost,
+    ];
+    sky.ingest(Lane::Overview, 100, rows);
+    assert_eq!(counted(&sky).await, [0, 1, 1]);
+}
+
 #[tokio::test]
 async fn unknown_values_are_in_no_extreme_and_no_band() {
     let sky = Sky::new();
@@ -407,6 +458,41 @@ async fn an_unchanged_snapshot_is_304_and_a_query_is_400() {
     let (status, _, body) = get(&sky.app, "/api/v1/stats?bbox=1,2,3,4", None).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["error"]["code"], "bad_request");
+}
+
+/// What any delivery of the statistics relies on, by poll or by push: see
+/// "Delivery" in `src/stats/mod.rs`.
+#[test]
+fn one_immutable_value_replaces_the_last_per_global_snapshot() {
+    let latest = Arc::new(LatestStats::default());
+    let locked = LockedData::new(StoreConfig::default(), TrailConfig::default());
+    let data = StatsData::new(locked, static_data(), latest.clone());
+    let ingest = |lane, time| {
+        let states = fixture_sky();
+        let snapshot = Snapshot {
+            time: at(time),
+            states,
+        };
+        data.ingest(&poll(lane), &snapshot, at(time)).epoch
+    };
+    ingest(Lane::Focus, 0);
+    assert!(latest.get().is_none(), "nothing to deliver yet");
+
+    let epoch = ingest(Lane::Overview, 1);
+    let first = latest.get().unwrap();
+    assert_eq!((first.epoch, first.snapshot_time), (epoch, at(1)));
+    ingest(Lane::Focus, 2);
+    assert!(
+        Arc::ptr_eq(&first, &latest.get().unwrap()),
+        "no new event for a focus poll or a read"
+    );
+
+    let kept = first.as_ref().clone();
+    let epoch = ingest(Lane::Overview, 3);
+    let second = latest.get().unwrap();
+    assert_eq!((second.epoch, second.snapshot_time), (epoch, at(3)));
+    assert!(second.epoch > first.epoch, "the key orders the values");
+    assert_eq!(*first, kept, "a slow reader keeps a whole value");
 }
 
 // ---- Upstream requests ---------------------------------------------------------

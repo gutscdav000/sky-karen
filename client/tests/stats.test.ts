@@ -12,6 +12,7 @@ import {
   boxText,
   clockText,
   coverageText,
+  noEmergencyText,
 } from "../src/features/stats/text.ts";
 import fixtureJson from "../../contracts/fixtures/v1/stats.json";
 
@@ -176,6 +177,25 @@ describe("global statistics", () => {
       ["group", { ...fixture, types: undefined }],
       ["list", { ...fixture, highest: {} }],
       ["entry", { ...fixture, fastest: [{ icao24: "3c6444" }] }],
+      // A list of extremes or emergencies without the value it is about.
+      [
+        "highest without an altitude",
+        { ...fixture, highest: [{ ...fixture.highest[0], alt: null }] },
+      ],
+      [
+        "fastest without a speed",
+        { ...fixture, fastest: [{ ...fixture.fastest[0], gs: null }] },
+      ],
+      [
+        "emergency without a squawk",
+        {
+          ...fixture,
+          emergencies: {
+            ...fixture.emergencies,
+            aircraft: [{ ...fixture.emergencies.aircraft[0], squawk: null }],
+          },
+        },
+      ],
       [
         "band",
         { ...fixture, speed: { known: 1, unknown: 0, bands: [{ id: "x" }] } },
@@ -242,4 +262,16 @@ test("the texts disclose the age, the area and what is unknown", () => {
   expect(coverageText("Type", { known: 0, unknown: 0 })).toBe(
     "Type: no aircraft.",
   );
+});
+
+test("no emergency is claimed only of the squawks that are known", () => {
+  expect(noEmergencyText({ known: 0, unknown: 1 })).toMatch(
+    /no squawks are available/i,
+  );
+  expect(noEmergencyText({ known: 0, unknown: 0 })).toMatch(
+    /no squawks are available/i,
+  );
+  const some = noEmergencyText({ known: 3, unknown: 2 });
+  expect(some).toMatch(/none reported/i);
+  expect(some).toMatch(/with a known squawk/);
 });

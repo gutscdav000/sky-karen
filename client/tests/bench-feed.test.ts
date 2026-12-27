@@ -3,6 +3,7 @@ import { ApiClient } from "../src/api/client.ts";
 import { BenchFeed } from "../src/bench/feed.ts";
 import { SyntheticFleet } from "../src/bench/fleet.ts";
 import { benchOptions, benchWanted } from "../src/bench/index.ts";
+import { frameTimeRegressions } from "./e2e/bench-verdict.mjs";
 
 test("the same seed gives the same fleet, whatever was asked before", () => {
   const a = new SyntheticFleet(3);
@@ -61,6 +62,15 @@ test("the feed answers like the server: a full snapshot, then deltas", async () 
   expect(grown.body.upd.id).toHaveLength(300);
 
   expect((await api.aircraft(feed.chaseId)).kind).toBe("error");
+
+  // The statistics dashboard can be measured too: new numbers per snapshot.
+  const stats = await api.stats();
+  if (stats.kind !== "data") throw new Error(JSON.stringify(stats));
+  expect(stats.body.epoch).toBe(grown.body.epoch);
+  expect(stats.body.aircraft.total).toBe(300);
+  expect((await api.stats(stats.etag!)).kind).toBe("not-modified");
+  now += 10;
+  expect((await api.stats(stats.etag!)).kind).toBe("data");
 });
 
 test("benchmark options come from the URL, with defaults", () => {
@@ -73,8 +83,27 @@ test("benchmark options come from the URL, with defaults", () => {
   expect(o.label).toBe("iphone");
   expect(o.phaseS).toBe(8);
   expect(o.warmupS).toBe(20);
+  expect(o.stats).toBe("closed");
+  expect(benchOptions("?bench=1&stats=region").stats).toBe("region");
+  expect(benchOptions("?bench=1&stats=x").stats).toBe("closed");
   expect(benchOptions("?bench=1&fleet=x&poll=-3")).toMatchObject({
     fleets: [1000, 5000, 10000],
     pollS: 10,
   });
+});
+
+test("a longer frame interval is a regression, noise is not", () => {
+  const interval = (p50: number, p95: number) => ({ p50, p95 });
+  const base = new Map([[10_000, interval(16.7, 18)]]);
+  const verdict = (p50: number, p95: number) =>
+    frameTimeRegressions(base, new Map([[10_000, interval(p50, p95)]]));
+  expect(verdict(16.7, 18)).toEqual([]);
+  expect(verdict(17.5, 19)).toEqual([]);
+  expect(verdict(10, 10)).toEqual([]);
+  expect(verdict(16.7, 33)).toHaveLength(1);
+  expect(verdict(33, 33)).toHaveLength(2);
+  // Without a measurement there is no pass.
+  expect(verdict(NaN, 18)).toHaveLength(1);
+  expect(frameTimeRegressions(base, new Map())).toHaveLength(2);
+  expect(frameTimeRegressions(new Map(), new Map())).toHaveLength(1);
 });

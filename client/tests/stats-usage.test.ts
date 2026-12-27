@@ -37,12 +37,20 @@ function setup() {
   const pending = new Map<number, { at: number; fn: () => void }>();
   let next = 0;
   vi.spyOn(Date, "now").mockImplementation(() => nowS * 1000);
-  const net = { statsDown: false };
+  const net = {
+    statsDown: false,
+    /** The epoch of every answer from now on; undefined: it follows the time. */
+    epoch: undefined as number | undefined,
+    status: "ok" as LiveResponse["status"],
+    /** An aircraft that the deltas leave out: it has no new report. */
+    silent: "",
+  };
   const source = new LiveSource({
     label: "test",
     client: new ApiClient("/api/v1", async (url) => {
       sent.push({ url, at: nowS });
-      const epoch = full.epoch + Math.round(nowS - START);
+      const epoch = net.epoch ?? full.epoch + Math.round(nowS - START);
+      const { status } = net;
       if (url.endsWith("/stats"))
         return net.statsDown
           ? new Response("{}", { status: 503 })
@@ -50,21 +58,31 @@ function setup() {
               JSON.stringify({
                 ...statsJson,
                 epoch,
+                status,
                 server_time: nowS,
                 snapshot_time: nowS - 2,
               }),
-              { status: 200, headers: { ETag: `"${epoch}"` } },
+              { status: 200, headers: { ETag: `"${epoch}-${status}"` } },
             );
       if (url.includes("/aircraft/"))
         return new Response("{}", { status: 404 });
       const since = url.includes("since=");
+      const upd = {
+        ...full.upd,
+        t: full.upd.t.map(() => Math.floor(nowS) - 8),
+      };
+      const silent = since ? upd.id.indexOf(net.silent) : -1;
+      if (silent >= 0)
+        for (const [key, column] of Object.entries(upd))
+          Object.assign(upd, { [key]: column.toSpliced(silent, 1) });
       return new Response(
         JSON.stringify({
           ...full,
           epoch,
           full: !since,
+          status,
           server_time: nowS,
-          upd: { ...full.upd, t: full.upd.t.map(() => Math.floor(nowS) - 8) },
+          upd,
           meta: since ? {} : full.meta,
         } satisfies LiveResponse),
         { status: 200 },
@@ -174,6 +192,21 @@ describe("requests", () => {
     s.off();
   }, 30_000);
 
+  test("a new health status at the same epoch reaches the global view", async () => {
+    const s = setup();
+    await settle();
+    await s.frames(35);
+    s.dashboard.show();
+    await s.frames(1);
+    expect(s.dashboard.global!.status).toBe("ok");
+    s.net.epoch = s.app.source.lastUpdate!()!.epoch;
+    s.net.status = "stale";
+    await s.frames(40);
+    expect(s.app.feed!.status).toBe("stale");
+    expect(s.dashboard.global!.status).toBe("stale");
+    s.off();
+  }, 30_000);
+
   test("a failure keeps the last statistics and says so", async () => {
     const s = setup();
     await settle();
@@ -219,6 +252,53 @@ describe("region", () => {
     expect(s.dashboard.region!.partial).toBe(true);
     s.off();
   });
+
+  test("a new area at the same epoch is counted", async () => {
+    const s = setup();
+    await settle();
+    await s.frames(35);
+    s.net.epoch = s.app.source.lastUpdate!()!.epoch;
+    // The view moves, and the answer for its area is not there yet.
+    s.scene.box = [20, 47, 27, 53];
+    s.app.syncFocus();
+    s.dashboard.show();
+    s.dashboard.choose("region");
+    await vi.waitFor(() => expect(s.dashboard.region).toBeDefined());
+    expect(s.dashboard.region!.partial).toBe(true);
+    await s.frames(5);
+    expect(s.app.source.lastUpdate!()!.epoch).toBe(s.net.epoch);
+    await vi.waitFor(() => expect(s.dashboard.region!.partial).toBe(false));
+    s.off();
+  });
+
+  test("an aircraft that the map fades as stale is only counted as stale", async () => {
+    const s = setup();
+    await settle();
+    await s.frames(35);
+    s.dashboard.show();
+    s.dashboard.choose("region");
+    await vi.waitFor(() => expect(s.dashboard.region?.aircraft.total).toBe(3));
+    expect(s.dashboard.region!.highest[0].icao24).toBe("3c6444");
+    s.net.silent = "3c6444";
+    const silent = () => s.app.source.drawn!().telemetry("3c6444");
+    for (let i = 0; i < 150 && silent().motion !== "stale"; i++)
+      await s.frames(1);
+    // The feed never flagged it: the map alone knows that its report is old.
+    expect(silent()).toMatchObject({ motion: "stale", stale: false });
+    s.dashboard.choose("region");
+    await vi.waitFor(() =>
+      expect(s.dashboard.region!.aircraft).toMatchObject({
+        total: 2,
+        stale: 1,
+      }),
+    );
+    for (const list of [
+      s.dashboard.region!.highest,
+      s.dashboard.region!.fastest,
+    ])
+      expect(list.map((a) => a.icao24)).toEqual(["4ca1b2"]);
+    s.off();
+  }, 30_000);
 
   test("before the first data it shows no zeros", async () => {
     const s = setup();
