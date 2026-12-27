@@ -18,7 +18,26 @@ const candidate = (icao24: string, c: Partial<Candidate> = {}): Candidate => ({
   ...c,
 });
 
-/** The text of each line of each row, by aircraft. */
+/**
+ * The text of each direct child of a row's button. The button is a grid with
+ * one column, so each direct child is a line; nested elements share theirs.
+ */
+function lines(row: string): string[] {
+  const found: string[] = [];
+  let depth = 0;
+  for (const [part] of row
+    .replace(/<!--[^]*?-->/g, "")
+    .matchAll(/<[^>]+>|[^<]+/g)) {
+    if (part.startsWith("</")) depth--;
+    else if (part.startsWith("<")) {
+      if (depth++ === 0) found.push("");
+    } else if (depth > 0) found[found.length - 1] += part;
+    else if (part.trim()) throw new Error(`Text outside a line: ${part}`);
+  }
+  return found.map((text) => text.replace(/\s+/g, " ").trim());
+}
+
+/** The lines of each row, by aircraft. */
 function rows(...candidates: Candidate[]): Record<string, string[]> {
   const { body } = render(OverheadPanel, {
     props: {
@@ -35,12 +54,7 @@ function rows(...candidates: Candidate[]): Record<string, string[]> {
   for (const [, id, row] of body.matchAll(
     /<button data-icao24="(\w+)"[^>]*>([^]*?)<\/button>/g,
   ))
-    found[id] = row
-      .replace(/<!--[^]*?-->/g, "")
-      .replace(/<(\w+) class="(?:line|where)[^>]*>|<b[^>]*>|<\/b>/g, "")
-      .split(/<[^>]+>/)
-      .map((text) => text.replace(/\s+/g, " ").trim())
-      .filter(Boolean);
+    found[id] = lines(row);
   return found;
 }
 
