@@ -78,7 +78,7 @@ describe("the circle", () => {
     const near = plane("near", { ...hidden, lat: 0.3 });
     expect(search([near])).toEqual({ candidates: [], pending: true });
     // Reported just outside, it may still be drawn inside: positions are late.
-    expect(search([plane("a", { ...hidden, lat: 0.5 })]).pending).toBe(true);
+    expect(search([plane("a", { ...hidden, lat: 0.9 })]).pending).toBe(true);
     expect(search([plane("a", { ...hidden, lat: 2 })]).pending).toBe(false);
     expect(
       search([plane("a", { ...hidden, lat: 0.3, stale: true })]).pending,

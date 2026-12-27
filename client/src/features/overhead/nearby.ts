@@ -135,8 +135,8 @@ export interface NearbyOptions {
   details?: (icao24: string) => AircraftDetails | undefined;
 }
 
-/** How far an aircraft flies at most while its positions are drawn late, miles. */
-const LATE_MI = 25;
+/** More than an aircraft flies while its positions are drawn late (about 2 min), miles. */
+const LATE_MI = 50;
 
 export interface Nearby {
   candidates: Candidate[];
