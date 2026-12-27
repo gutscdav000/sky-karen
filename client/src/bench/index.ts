@@ -4,10 +4,15 @@
 // client/README.md ("Benchmark").
 import type { Fetch } from "../api/client.ts";
 import type { Explorer } from "../state/explorer.svelte.ts";
+import type { Dashboard } from "../features/stats/dashboard.svelte.ts";
 import type { FrameSegment } from "../telemetry/index.ts";
 
 export const PHASES = ["globe", "region", "map", "chase"] as const;
 export type Phase = (typeof PHASES)[number];
+
+/** The statistics dashboard during the measured phases. */
+export const STATS_MODES = ["closed", "global", "region"] as const;
+export type StatsMode = (typeof STATS_MODES)[number];
 
 /** The run's settings, from the URL. */
 export interface BenchOptions {
@@ -24,6 +29,7 @@ export interface BenchOptions {
   mapWaitS: number;
   /** Seconds between the synthetic feed's snapshots (`next_poll_s`). */
   pollS: number;
+  stats: StatsMode;
   label: string;
 }
 
@@ -35,6 +41,7 @@ const DEFAULTS: BenchOptions = {
   settleS: 2,
   mapWaitS: 8,
   pollS: 10,
+  stats: "closed",
   label: "",
 };
 
@@ -68,6 +75,7 @@ export function benchOptions(search: string): BenchOptions {
     settleS: num("settle", DEFAULTS.settleS, 0, 60),
     mapWaitS: num("mapWait", DEFAULTS.mapWaitS, 0, 120),
     pollS: num("poll", DEFAULTS.pollS, 1, 120),
+    stats: STATS_MODES.find((m) => m === q.get("stats")) ?? DEFAULTS.stats,
     label: (q.get("label") ?? "").slice(0, 80),
   };
 }
@@ -79,8 +87,8 @@ export interface Bench {
   readonly fetch: Fetch;
   /** The fleet × phase being measured now, for the frame telemetry. */
   segment(): FrameSegment | undefined;
-  /** Runs the script on the app, then shows the results. */
-  start(app: Explorer): void;
+  /** Runs the script on the app and its dashboard, then shows the results. */
+  start(app: Explorer, dashboard: Dashboard): void;
 }
 
 /** Loads the benchmark chunk. */

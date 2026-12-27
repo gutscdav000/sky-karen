@@ -5,6 +5,7 @@
 // attributes (telemetry/frames.ts).
 import { mount } from "svelte";
 import type { Explorer } from "../state/explorer.svelte.ts";
+import type { Dashboard } from "../features/stats/dashboard.svelte.ts";
 import type { FrameSegment } from "../telemetry/index.ts";
 import { rateMode } from "../rendering/frame-pacer.ts";
 import { BenchFeed } from "./feed.ts";
@@ -100,6 +101,7 @@ export function createBench(options: BenchOptions): Bench {
         "bench.fleet": fleet,
         "bench.phase": phase,
         "bench.seed": options.seed,
+        "bench.stats": options.stats,
         "map.status": phase === "map" ? mapStatus() : "none",
         ...(options.label ? { "app.label": options.label } : {}),
       },
@@ -114,7 +116,17 @@ export function createBench(options: BenchOptions): Bench {
     phases.push(summary ?? { fleet, phase, frames: 0 });
   }
 
-  async function run(app: Explorer) {
+  /** Opens the statistics if the run measures them, with numbers in them. */
+  async function openStats(dashboard: Dashboard) {
+    const { stats } = options;
+    if (stats === "closed") return;
+    dashboard.show();
+    dashboard.choose(stats);
+    if (!(await until(() => dashboard[stats] !== undefined, 60)))
+      throw new Error(`no ${stats} statistics`);
+  }
+
+  async function run(app: Explorer, dashboard: Dashboard) {
     const started = new Date();
     const onHidden = () => {
       if (document.visibilityState === "hidden") hidden = true;
@@ -138,7 +150,9 @@ export function createBench(options: BenchOptions): Bench {
         for (const [p, phase] of PHASES.entries()) {
           status.text = `Fleet ${fleet} (${n + 1}/${options.fleets.length}): ${phase} (${p + 1}/${PHASES.length})`;
           await enter(app, phase);
+          await openStats(dashboard);
           await measure(fleet, phase);
+          dashboard.close();
         }
         if (app.chasing) app.chase(false);
         app.deselect();
@@ -174,6 +188,7 @@ export function createBench(options: BenchOptions): Bench {
       warmupS: options.warmupS,
       phaseS: options.phaseS,
       pollS: options.pollS,
+      stats: options.stats,
       hidden,
       phases,
     };
@@ -183,9 +198,9 @@ export function createBench(options: BenchOptions): Bench {
     options,
     fetch: feed.fetch,
     segment: () => current,
-    start(app) {
+    start(app, dashboard) {
       mount(Overlay, { target: document.body, props: { status } });
-      void run(app);
+      void run(app, dashboard);
     },
   };
 }

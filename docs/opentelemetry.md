@@ -25,6 +25,10 @@ browser live.poll  bbox, result, epoch, rows   live.poll       lane, kind, cost
 └ rebuild
 ```
 
+`store.ingest` of a global poll includes computing the statistics that
+`GET /api/v1/stats` serves. The dashboard's own requests are separate
+`GET /api/v1/stats` spans.
+
 The page's first load is one more trace, from the navigation to the first
 up-to-date aircraft drawn. Its first poll is that load's `live.poll`, so the
 server's spans for the first `/live` appear in it too:
@@ -265,7 +269,7 @@ turns tracing on and uses the same telemetry: the runner marks segments
 through `FrameContext.segment`, one per fleet size × camera phase. A segment
 is one window, whatever its length and view, and becomes a `bench.phase` span
 instead of `frame.window`: the same attributes, plus `bench.run_id`,
-`bench.fleet`, `bench.phase` (globe, region, map, chase), `bench.seed`,
+`bench.fleet`, `bench.phase` (globe, region, map, chase), `bench.seed`, `bench.stats`,
 `map.status` and `app.label`. The on-screen results are these attributes.
 
 The frame loop draws at up to 60 fps while the p95 cost of the last

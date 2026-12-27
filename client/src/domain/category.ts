@@ -45,7 +45,7 @@ export function airlineDesignator(f: Flight): string | undefined {
  * ICAO address blocks that states assign to their armed forces, first and last
  * address, sorted. From readsb (https://github.com/wiedehopf/readsb).
  */
-const MILITARY_BLOCKS: readonly (readonly [number, number])[] = [
+export const MILITARY_BLOCKS: readonly (readonly [number, number])[] = [
   [0x010070, 0x01008f], // Egypt
   [0x0a4000, 0x0a4fff], // Algeria
   [0x33ff00, 0x33ffff], // Italy
@@ -90,7 +90,7 @@ function inMilitaryBlock(icao24: string): boolean {
 }
 
 /** Every listed type designator with its group: one lookup per aircraft. */
-const GROUPS = new Map(
+export const GROUPS = new Map(
   Object.entries(types).flatMap(([group, designators]) =>
     [...designators].map((d) => [d, group as keyof typeof types] as const),
   ),

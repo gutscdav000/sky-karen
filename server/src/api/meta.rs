@@ -7,7 +7,7 @@
 
 use serde::Serialize;
 
-use super::aircraft::{icao_code, is_type_code};
+use super::aircraft::icao_code;
 use crate::domain::{Icao24, Position};
 use crate::enrichment::{RoutePlausibility, StaticData};
 
@@ -55,8 +55,7 @@ pub fn live_meta<'a>(
     let type_code = data
         .aircraft
         .get(icao24)
-        .and_then(|record| record.type_code())
-        .filter(|code| is_type_code(code));
+        .and_then(|record| record.icao_type());
     let route = callsign.and_then(|c| data.current_route(c, position, check));
     let airports = route.map_or(&[][..], |r| r.airports());
     LiveMeta {

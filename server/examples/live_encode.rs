@@ -1,5 +1,6 @@
 //! Measures `/api/v1/live` encoding for a busy sky: time and size of full
-//! snapshots, cached copies, `bbox` responses and deltas.
+//! snapshots, cached copies, `bbox` responses and deltas; and the statistics
+//! that each global snapshot costs.
 //!
 //! Run `just live-measure [aircraft] [data dir]` (defaults 9000 and `data`).
 //! The aircraft are synthetic, spread over the globe with fixed pseudo-random
@@ -29,6 +30,7 @@ use sky_karen::enrichment::{
 };
 use sky_karen::live::governor::{Status, Tier};
 use sky_karen::live::{AircraftStore, Intervals, LastFetch, LiveStatus, StoreConfig};
+use sky_karen::stats::Stats;
 
 struct Feed {
     store: RwLock<AircraftStore>,
@@ -201,17 +203,22 @@ async fn main() {
         store: RwLock::new(AircraftStore::new(StoreConfig::default())),
         now: RwLock::new(t0),
     });
-    feed.store
-        .write()
-        .unwrap()
-        .ingest(&snapshot(&planes, t0, 0.0));
+    let global = snapshot(&planes, t0, 0.0);
+    feed.store.write().unwrap().ingest(&global);
+    let data = Arc::new(data);
+    // The first run also unpacks the country grid.
+    for run in ["first", "next"] {
+        let start = Instant::now();
+        let stats = Stats::compute(&feed.store.read().unwrap(), &data, &global);
+        let measured = Measured {
+            elapsed: start.elapsed(),
+            bytes: serde_json::to_vec(&stats).unwrap().len(),
+        };
+        report(&format!("statistics of the snapshot, {run} run"), &measured);
+    }
     let app = api::router(
         AppState::new(Arc::new(NotStarted), BuildInfo::from_crate())
-            .with_aircraft(
-                Arc::new(data),
-                Arc::new(NoLiveData),
-                RoutePlausibility::default(),
-            )
+            .with_aircraft(data, Arc::new(NoLiveData), RoutePlausibility::default())
             .with_live(feed.clone()),
     );
 

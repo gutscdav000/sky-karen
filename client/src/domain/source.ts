@@ -6,6 +6,7 @@ import type {
   Position,
   Telemetry,
 } from "./flight.ts";
+import type { StatsResult } from "./stats.ts";
 import type { TraceResult } from "./trace.ts";
 
 /** What the playback controls may do with a source. */
@@ -50,6 +51,19 @@ export interface FeedState {
    * the server waking, a stale snapshot) the app shows a loading overlay.
    */
   ready?: boolean;
+}
+
+/** The last feed update that a live source applied. */
+export interface FeedUpdate {
+  /** Changes with the server's data. */
+  epoch: number;
+  /**
+   * Counts the responses applied. One can bring another area or status at the
+   * same epoch.
+   */
+  revision: number;
+  /** The server's clock when it answered, Unix seconds. */
+  serverTime: number;
 }
 
 /**
@@ -137,6 +151,13 @@ export interface FlightSource {
    * whole world, or undefined before the first data.
    */
   coverage?(): BBox | null | undefined;
+  /** Live sources only: the last feed update; undefined before the first. */
+  lastUpdate?(): FeedUpdate | undefined;
+  /**
+   * Live sources only: the server's statistics of its last global snapshot.
+   * Each call makes a small request, but none upstream.
+   */
+  stats?(): Promise<StatsResult>;
   /** Live sources only: the page is hidden; make no requests until `resume()`. */
   pause?(): void;
   /**

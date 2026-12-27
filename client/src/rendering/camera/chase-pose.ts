@@ -1,10 +1,8 @@
 // Where the chase view draws the selected aircraft. Pure: no three.js, no DOM.
 import type { ChaseDamping } from "../../domain/source.ts";
 import type { Flight, Position } from "../../domain/flight.ts";
-import { METRES_PER_FOOT } from "../../domain/earth.ts";
+import { KNOTS_PER_MPS, METRES_PER_FOOT } from "../../domain/earth.ts";
 import { ChaseSmoother } from "../../motion/chase.ts";
-
-const KNOTS_PER_MPS = 3600 / 1852;
 
 /** The pose to draw the selected aircraft at, and the camera heading behind it. */
 export interface DrawnPose {

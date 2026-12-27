@@ -231,6 +231,19 @@ test('trace: rejects a track of 360 degrees', () => {
   assertRejected(TRACE, (d) => { d.legs[1].trk[0] = 360; }, /\/legs\/1\/trk\/0/);
 });
 
+test('stats: rejects sums that do not add up', () => {
+  const file = 'fixtures/v1/stats.json';
+  assertRejected(file, (d) => { d.aircraft.total++; }, /aircraft.total/);
+  assertRejected(file, (d) => { d.altitude.unknown = 0; }, /altitude.known/);
+  assertRejected(file, (d) => { d.speed.bands[0].count++; }, /speed.bands/);
+});
+
+test('stats: rejects an unknown value or a wrong order in the extremes', () => {
+  const file = 'fixtures/v1/stats.json';
+  assertRejected(file, (d) => { d.highest[0].alt = null; }, /highest\[0\] has no alt/);
+  assertRejected(file, (d) => d.fastest.reverse(), /descending/);
+});
+
 test('coverage: reports fixtures that the spec does not reference, and missing files', () => {
   const errors = checkCoverage(['fixtures/v1/a.json', 'fixtures/v1/b.json'], ['fixtures/v1/a.json', 'fixtures/v1/c.json']);
   assert.equal(errors.length, 2);

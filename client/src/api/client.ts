@@ -3,6 +3,7 @@ import type {
   ErrorCode,
   LiveQuery,
   LiveResponse,
+  StatsResponse,
   TraceResponse,
 } from "./types.ts";
 
@@ -50,6 +51,12 @@ export type AircraftResult =
 
 export type TraceApiResult =
   | { kind: "data"; body: TraceResponse }
+  | ApiError
+  | { kind: "network"; message: string };
+
+export type StatsApiResult =
+  | { kind: "data"; body: StatsResponse; etag: string | null }
+  | { kind: "not-modified" }
   | ApiError
   | { kind: "network"; message: string };
 
@@ -117,6 +124,45 @@ export class ApiClient {
       };
     }
     return errorResult(response, body);
+  }
+
+  /**
+   * GET /stats: statistics of the server's last global snapshot. It carries
+   * no viewer id: only /live counts viewers. `etag` is that of the last answer.
+   */
+  async stats(etag?: string): Promise<StatsApiResult> {
+    let response: Response;
+    try {
+      response = await this.fetch(`${this.base}/stats`, {
+        headers: {
+          Accept: "application/json",
+          ...(etag ? { "If-None-Match": etag } : {}),
+        },
+      });
+    } catch (e) {
+      return { kind: "network", message: String((e as Error)?.message ?? e) };
+    }
+    if (response.status === 304) return { kind: "not-modified" };
+    let body: unknown;
+    try {
+      body = await response.json();
+    } catch {
+      body = undefined;
+    }
+    if (!response.ok) return errorResult(response, body);
+    const problem = statsProblem(body);
+    if (problem)
+      return {
+        kind: "error",
+        status: 0,
+        code: "unknown",
+        message: `invalid /stats response: ${problem}`,
+      };
+    return {
+      kind: "data",
+      body: body as StatsResponse,
+      etag: response.headers.get("ETag"),
+    };
   }
 
   /** GET /aircraft/{icao24}: static details and route. A 404 is code `not_found`. */
@@ -235,6 +281,77 @@ export function traceProblem(body: unknown): string | null {
         return `legs[${i}].${column} does not match legs[${i}].t`;
     }
   }
+  return null;
+}
+
+type Fields = Record<string, unknown>;
+const isCount = (v: unknown) => Number.isInteger(v) && Number(v) >= 0;
+const isList = (v: unknown, ok: (item: Fields) => boolean) =>
+  Array.isArray(v) &&
+  v.every((item) => !!item && typeof item === "object" && ok(item));
+/** A list of `{ [name]: string, count }`. */
+const isCounted = (v: unknown, name: string) =>
+  isList(v, (x) => typeof x[name] === "string" && isCount(x.count));
+/** A list of aircraft that all have the value which the list is about. */
+const isListed = (v: unknown, about: "alt" | "gs" | "squawk") =>
+  isList(
+    v,
+    (a) =>
+      typeof a.icao24 === "string" &&
+      isText(a.callsign) &&
+      isText(a.type) &&
+      isText(a.squawk) &&
+      typeof a.lat === "number" &&
+      typeof a.lon === "number" &&
+      isNumberOrNull(a.alt) &&
+      isNumberOrNull(a.gs) &&
+      a[about] !== null,
+  );
+
+/** The groups of /stats that count known and unknown values, and their lists. */
+const STATS_GROUPS: Record<string, (group: Fields) => boolean> = {
+  operators: (g) => isCounted(g.top, "code"),
+  types: (g) => isCounted(g.top, "code") && isCounted(g.military, "code"),
+  altitude: (g) => isCounted(g.bands, "id"),
+  speed: (g) => isCounted(g.bands, "id"),
+  countries: (g) => isCounted(g.top, "name"),
+  emergencies: (g) => isCount(g.count) && isListed(g.aircraft, "squawk"),
+};
+
+/** A short reason why a body is not a usable /stats response, or null. */
+export function statsProblem(body: unknown): string | null {
+  if (!body || typeof body !== "object") return "not an object";
+  const b = body as Fields;
+  if (b.v !== 1) return `unsupported version ${String(b.v)}`;
+  if (typeof b.server_time !== "number") return "server_time is not a number";
+  if (typeof b.snapshot_time !== "number")
+    return "snapshot_time is not a number";
+  if (!["ok", "degraded", "stale"].includes(String(b.status)))
+    return `unknown status ${String(b.status)}`;
+  if (!isNames(b.attribution)) return "attribution is not a list of names";
+  const aircraft = b.aircraft as Fields | undefined;
+  for (const key of [
+    "total",
+    "airborne",
+    "on_ground",
+    "ground_unknown",
+    "stale",
+    "without_position",
+  ])
+    if (!isCount(aircraft?.[key])) return `aircraft.${key} is not a count`;
+  if (!isCounted(b.categories, "id")) return "categories is not usable";
+  for (const [name, ok] of Object.entries(STATS_GROUPS)) {
+    const group = b[name] as Fields | undefined;
+    if (
+      !group ||
+      !isCount(group.known) ||
+      !isCount(group.unknown) ||
+      !ok(group)
+    )
+      return `${name} is not usable`;
+  }
+  if (!isListed(b.highest, "alt")) return "highest is not usable";
+  if (!isListed(b.fastest, "gs")) return "fastest is not usable";
   return null;
 }
 

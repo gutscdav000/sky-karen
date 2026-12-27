@@ -18,6 +18,7 @@ import type {
   ChaseDamping,
   DrawnState,
   FeedState,
+  FeedUpdate,
   FlightSource,
   Focus,
 } from "../../domain/source.ts";
@@ -43,11 +44,12 @@ import { LiveStore, toSample, type LiveChange, type LiveRow } from "./store.ts";
 import { AircraftDetailsCache } from "./aircraft.ts";
 import { loadTrace } from "./trace.ts";
 import { nextRequestBox } from "./coverage.ts";
-import { FEET_PER_METRE } from "../../domain/earth.ts";
+import { StatsLoader } from "./stats.ts";
+import { FEET_PER_METRE, KNOTS_PER_MPS } from "../../domain/earth.ts";
 import { emergencyOf, type EmergencyCode } from "../../domain/emergency.ts";
+import type { StatsResult } from "../../domain/stats.ts";
 import type { TraceResult } from "../../domain/trace.ts";
 
-const KNOTS_PER_MPS = 3600 / 1852;
 const STALE = MOTION_PHASES.indexOf("stale");
 const FPM_PER_MPS = 60 * FEET_PER_METRE;
 /** OpenSky `position_source` codes (contract column `src`). */
@@ -255,6 +257,7 @@ export class LiveSource implements FlightSource {
   private readonly store = new LiveStore();
   private readonly client: ApiClient;
   private readonly aircraft: AircraftDetailsCache;
+  private readonly globalStats: StatsLoader;
   private readonly poller: LivePoller;
   private readonly byId = new Map<string, LiveFlight>();
   /** The rows with an emergency code, stale or not: few. See `frame`. */
@@ -285,6 +288,10 @@ export class LiveSource implements FlightSource {
   private readonly bulk = new LiveFleetFrame(this);
   /** The server time of the last poll applied. */
   private lastServerTime: number | undefined;
+  /** The epoch of the last poll applied. */
+  private lastEpoch = 0;
+  /** The number of polls applied. */
+  private revision = 0;
   /** Client wall clock, seconds. */
   private readonly now: () => number;
   /** The client time at which the last poll applied was received. */
@@ -306,6 +313,7 @@ export class LiveSource implements FlightSource {
     this.client = options.client;
     this.now = options.now ?? (() => Date.now() / 1000);
     this.aircraft = new AircraftDetailsCache(options.client);
+    this.globalStats = new StatsLoader(options.client, this.now);
     const ports = (options.wrap ?? ((p) => p))({
       api: options.client,
       onPoll: (e) => this.onPoll(e),
@@ -426,6 +434,17 @@ export class LiveSource implements FlightSource {
     return this.loaded;
   }
 
+  lastUpdate(): FeedUpdate | undefined {
+    const serverTime = this.lastServerTime;
+    return serverTime === undefined
+      ? undefined
+      : { epoch: this.lastEpoch, revision: this.revision, serverTime };
+  }
+
+  stats(): Promise<StatsResult> {
+    return this.globalStats.load();
+  }
+
   /**
    * Records the view. The request box changes only when the view leaves the
    * padded box asked for so far (see `nextRequestBox`); then, and when the
@@ -533,6 +552,8 @@ export class LiveSource implements FlightSource {
     const change = this.steps.applyStore(body);
     this.steps.ingestModel(change, body.server_time);
     this.lastServerTime = body.server_time;
+    this.lastEpoch = body.epoch;
+    this.revision++;
     this.appliedS = e.receivedS;
     this.loaded = e.bbox;
     if (body.full) this.release();

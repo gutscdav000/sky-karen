@@ -54,6 +54,18 @@ pub enum LiveHealth {
     Stale,
 }
 
+impl LiveHealth {
+    /// The contract's name of this status.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Degraded => "degraded",
+            Self::Stale => "stale",
+        }
+    }
+}
+
 /// The credit budget of one upstream bucket for the current day.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BudgetStatus {
@@ -201,11 +213,7 @@ impl<'a> StatusBody<'a> {
     fn new(now: Timestamp, status: &'a ServerStatus, build: &'a BuildInfo) -> Self {
         Self {
             server_time: unix_seconds(now),
-            status: match status.health {
-                LiveHealth::Ok => "ok",
-                LiveHealth::Degraded => "degraded",
-                LiveHealth::Stale => "stale",
-            },
+            status: status.health.as_str(),
             governor: Governor { tier: &status.tier },
             budgets: status
                 .budgets

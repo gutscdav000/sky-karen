@@ -3,10 +3,16 @@
 // live path (ApiClient, poller, store, motion model, scene) runs with no
 // network. A snapshot is taken every pollS seconds; each aircraft's report
 // advances like a real feed's, so the motion model keeps switching segments.
+// GET .../stats answers with made-up statistics that change per snapshot.
 // The feed ignores `bbox`: every phase draws the whole fleet, so phases and
 // runs carry the same load. Aircraft details and traces are 404s.
 import type { Fetch } from "../api/client.ts";
-import type { LiveMeta, LiveResponse } from "../api/types.ts";
+import type { LiveMeta, LiveResponse, StatsResponse } from "../api/types.ts";
+import { CATEGORIES } from "../domain/category.ts";
+import {
+  ALTITUDE_BANDS,
+  SPEED_BANDS,
+} from "../features/flight-filter/filter.ts";
 import { SyntheticFleet } from "./fleet.ts";
 
 const FIRST_EPOCH = 1000;
@@ -54,13 +60,86 @@ export class BenchFeed {
     const path = new URL(url, "http://bench.invalid").pathname;
     if (/\/aircraft\/[^/]+\/trace$/.test(path)) return notFound("trace");
     if (/\/aircraft\/[^/]+$/.test(path)) return notFound("details");
+    if (path.endsWith("/stats")) return this.stats(init);
     if (!path.endsWith("/live")) return notFound(path);
     return this.live(new URL(url, "http://bench.invalid"), init);
   };
 
+  /** The number of the newest snapshot. */
+  private snapshotAt(nowS: number): number {
+    return Math.max(0, Math.floor((nowS - this.startS) / this.pollS));
+  }
+
+  /** As many rows as the server sends, with new counts per snapshot. */
+  private stats(init: RequestInit | undefined): Response {
+    const nowS = this.now();
+    const snapshot = this.snapshotAt(nowS);
+    const total = this.size;
+    const etag = `"bench-stats-${snapshot}-${total}"`;
+    if (new Headers(init?.headers).get("If-None-Match") === etag)
+      return new Response(null, { status: 304, headers: { ETag: etag } });
+    const known = { known: total, unknown: 0 };
+    const rows = <T>(n: number, row: (i: number, count: number) => T) =>
+      Array.from({ length: n }, (_, i) =>
+        row(i, Math.floor(total / (i + 2 + (snapshot % 3)))),
+      );
+    const bands = (list: readonly { id: string }[]) =>
+      rows(list.length, (i, count) => ({ id: list[i].id, count })).filter(
+        ({ id }) => id !== "unknown",
+      );
+    const codes = (prefix: string, n = 10) =>
+      rows(n, (i, count) => ({ code: `${prefix}${i}`, name: null, count }));
+    const aircraft = (n: number) =>
+      rows(Math.min(n, total), (i) => {
+        const r = this.fleet.report(i, 0);
+        return {
+          icao24: this.fleet.id(i),
+          callsign: this.fleet.callsign(i),
+          type: this.fleet.type(i),
+          lat: r.lat,
+          lon: r.lon,
+          alt: 12_000 - i - (snapshot % 100),
+          gs: 260 - i - (snapshot % 10),
+          squawk: "7700",
+        };
+      });
+    const body = {
+      v: 1,
+      epoch: FIRST_EPOCH + snapshot,
+      server_time: Math.round(nowS * 10) / 10,
+      snapshot_time: this.startS + snapshot * this.pollS,
+      status: "ok",
+      attribution: ["Synthetic benchmark feed"],
+      aircraft: {
+        total,
+        airborne: total,
+        on_ground: 0,
+        ground_unknown: 0,
+        stale: 0,
+        without_position: 0,
+      },
+      categories: rows(CATEGORIES.length, (i, count) => ({
+        id: CATEGORIES[i].id,
+        count,
+      })),
+      operators: { ...known, top: codes("OP") },
+      types: { ...known, top: codes("T"), military: codes("M", 5) },
+      altitude: { ...known, bands: bands(ALTITUDE_BANDS) },
+      speed: { ...known, bands: bands(SPEED_BANDS) },
+      countries: {
+        ...known,
+        top: rows(10, (i, count) => ({ name: `Country ${i}`, count })),
+      },
+      highest: aircraft(5),
+      fastest: aircraft(5),
+      emergencies: { ...known, count: 20, aircraft: aircraft(20) },
+    } as StatsResponse;
+    return json(body, 200, { ETag: etag, "Cache-Control": "no-cache" });
+  }
+
   private live(u: URL, init: RequestInit | undefined): Response {
     const nowS = this.now();
-    const snapshot = Math.max(0, Math.floor((nowS - this.startS) / this.pollS));
+    const snapshot = this.snapshotAt(nowS);
     const epoch = FIRST_EPOCH + snapshot;
     const n = this.size;
     const etag = `"bench-${epoch}-${n}"`;

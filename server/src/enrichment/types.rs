@@ -73,6 +73,18 @@ impl<'a> AircraftRecord<'a> {
         self.type_code
     }
 
+    /// The type designator if it has the ICAO form: 2 to 4 uppercase letters
+    /// or digits, the API contract's pattern. The database also holds others.
+    #[must_use]
+    pub fn icao_type(&self) -> Option<&'a str> {
+        self.type_code.filter(|code| {
+            (2..=4).contains(&code.len())
+                && code
+                    .bytes()
+                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+        })
+    }
+
     /// The free-text type description, such as `BOEING 737-800`.
     #[must_use]
     pub fn type_name(&self) -> Option<&'a str> {
@@ -158,6 +170,26 @@ pub(super) fn text(field: &str) -> Option<Box<str>> {
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    #[test]
+    fn only_icao_type_designators_pass() {
+        let icao_type = |code| {
+            let record = AircraftRecord {
+                registration: None,
+                type_code: Some(code),
+                type_name: None,
+                year: None,
+                operator: None,
+            };
+            record.icao_type()
+        };
+        for good in ["A20N", "C1"] {
+            assert_eq!(icao_type(good), Some(good));
+        }
+        for bad in ["A", "B7378", "b738"] {
+            assert_eq!(icao_type(bad), None);
+        }
+    }
 
     #[test]
     fn airport_codes_accept_three_or_four_alphanumerics() {

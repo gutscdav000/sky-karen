@@ -179,6 +179,30 @@ function checkTrace(data) {
   return errors;
 }
 
+function checkStats(data) {
+  const errors = [];
+  const sum = (items) => items.reduce((n, item) => n + item.count, 0);
+  const { total, airborne, on_ground, ground_unknown } = data.aircraft;
+  const equal = (what, actual, expected) => {
+    if (actual !== expected) errors.push(`${what} is ${actual}, expected ${expected}`);
+  };
+  equal('aircraft.total', total, airborne + on_ground + ground_unknown);
+  equal('the sum of categories', sum(data.categories), total);
+  for (const name of ['types', 'altitude', 'speed', 'countries', 'emergencies']) {
+    equal(`${name}.known + ${name}.unknown`, data[name].known + data[name].unknown, total);
+  }
+  equal('operators.known + operators.unknown', data.operators.known + data.operators.unknown, airborne);
+  for (const name of ['altitude', 'speed']) equal(`the sum of ${name}.bands`, sum(data[name].bands), data[name].known);
+  for (const [name, column] of [['highest', 'alt'], ['fastest', 'gs']]) {
+    data[name].forEach((a, i) => {
+      if (a[column] === null) errors.push(`${name}[${i}] has no ${column}`);
+      else if (i > 0 && a[column] > data[name][i - 1][column]) errors.push(`${name} is not in descending order`);
+    });
+  }
+  if (data.snapshot_time > data.server_time) errors.push('snapshot_time is after server_time');
+  return errors;
+}
+
 function checkError(kase, data) {
   const allowed = CODES_BY_STATUS[kase.status] ?? [];
   if (!allowed.includes(data.error.code)) {
@@ -195,6 +219,7 @@ export function checkFixture(_contract, kase, data) {
   if (kase.path === '/api/v1/live' && kase.status === 200) return checkLive(data);
   if (kase.path === '/api/v1/aircraft/{icao24}' && kase.status === 200) return checkAircraft(data);
   if (kase.path === '/api/v1/aircraft/{icao24}/trace' && kase.status === 200) return checkTrace(data);
+  if (kase.path === '/api/v1/stats' && kase.status === 200) return checkStats(data);
   if (kase.status >= 400) return checkError(kase, data);
   return [];
 }

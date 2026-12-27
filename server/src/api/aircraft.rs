@@ -215,7 +215,7 @@ impl<'a> AircraftBody<'a> {
         Some(Self {
             icao24: icao24.to_string(),
             reg: field(AircraftRecord::registration),
-            type_code: field(AircraftRecord::type_code).filter(|t| is_type_code(t)),
+            type_code: field(AircraftRecord::icao_type),
             type_name: field(AircraftRecord::type_name),
             operator: field(AircraftRecord::operator),
             callsign: callsign.map(str::to_owned),
@@ -282,15 +282,6 @@ impl<'a> AirportBody<'a> {
 pub(super) fn icao_code(code: &AirportCode) -> Option<&str> {
     let text = code.as_str();
     (text.len() == 4).then_some(text)
-}
-
-/// Whether `code` matches the contract's type designator pattern
-/// `^[A-Z0-9]{2,4}$`.
-pub(super) fn is_type_code(code: &str) -> bool {
-    (2..=4).contains(&code.len())
-        && code
-            .bytes()
-            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
 }
 
 fn is_iata_code(code: &str) -> bool {
@@ -528,11 +519,6 @@ mod tests {
         let body = render("48479c", None).unwrap();
         assert_eq!(body["type_code"], Value::Null);
         assert_eq!(body["type_name"], "Grob G102");
-        assert!(is_type_code("A20N"));
-        assert!(is_type_code("C1"));
-        assert!(!is_type_code("A"));
-        assert!(!is_type_code("B7378"));
-        assert!(!is_type_code("b738"));
     }
 
     #[test]

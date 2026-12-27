@@ -33,6 +33,8 @@ export interface BenchResult {
   warmupS: number;
   phaseS: number;
   pollS: number;
+  /** `?stats=`: the statistics dashboard while the phases were measured. */
+  stats: string;
   /** True if the page was hidden during the run: its numbers are suspect. */
   hidden: boolean;
   phases: PhaseSummary[];

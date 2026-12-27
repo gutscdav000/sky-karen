@@ -38,6 +38,21 @@ Filtering is client-side over loaded data (`src/features/flight-filter/filter.ts
 
 Of 2,802 aircraft in ADSB.lol snapshots of 11 areas (2026-12-26), 99% had a type, 71% an airline-style callsign, and 91% got a category other than `unknown`. OpenSky coverage can differ. Most unknown ones are types that fly both passengers and cargo (also the A320, with an airline that flies both), or light types that also fly for feeder airlines (such as the C208 and PC12), without an operator that tells which.
 
+## Statistics
+
+The chart button beside **Filters** opens the statistics (`src/features/stats/`): totals, categories, top operators in the air, common types, altitude and ground speed, the country below the aircraft, the highest and the fastest, and reported emergency squawks. A row selects its aircraft, or opens the map with only its filter. Countries have no filter, so their rows do nothing.
+
+They count **observed** aircraft, never all air traffic. The dashboard shows the area, the snapshot time and its age, and for each group how many aircraft have the value. An aircraft without a value is in no band and no extreme; one with an old position is counted only as such. The filters of the map do not change the numbers.
+
+| Area           | Source                                                                                       | Limits                                                                    |
+| -------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| **Global**     | `GET /api/v1/stats`: the server's last global snapshot                                       | live mode only                                                            |
+| **Map region** | the loaded aircraft in the map's view, as drawn; a very wide view counts all that are loaded | no count of aircraft without a position: the live feed does not send them |
+
+While it is open, the dashboard follows the feed updates that the app gets anyway. Each one, also one that only brings another area or feed status, causes one small `/stats` request (Global) or one count in short slices (Map region); it changes no `/live` request (`tests/stats-usage.test.ts`). Closed, it does nothing.
+
+The server counts with this client's taxonomy. `npm run gen:stats` writes the shared tables, and the 0.25° country grid from the World Atlas, after a change in `src/domain/category.ts`, `operators.ts` or `aircraft-types.ts`; a test fails while they are stale. The grid is approximate near borders and coasts, and very small states have no cell.
+
 ## Fusion
 
 The app opens directly on the Fusion globe. Existing `#/fusion` links still work. The browser needs WebGL 2.
@@ -158,6 +173,7 @@ URL options, all optional: `fleet=1000,5000,10000` (fleet sizes, in order), `lab
 - **Deployed version:** `npm run bench -- --url https://<host>/ --out deployed.json`, or open `https://<host>/?bench=1&label=macbook-safari` in any browser.
 - **iPhone:** open `https://<host>/?bench=1&label=iphone`, or a local build: `npm run build && npx vite preview --host`, then `http://<laptop-ip>:4173/?bench=1&label=iphone`. Keep the screen on. At the end, tap **Copy JSON** and save the text as a file.
 - **Two options, one build:** `npm run bench -- --vary motion=main,worker` runs the same build with each value, interleaved, and prints the A/B table of the first value against the second. Any run option works, for example `--vary fps=30,60`.
+- **Statistics dashboard:** `npm run bench:stats` runs one build with the dashboard closed, on Global and on Map region (`stats=closed|global|region` in the URL), interleaved, with a poll each 3 s. It fails if the open dashboard makes the p50 or p95 interval between frames longer by more than 10 % and 2 ms. Run it after a change to `src/features/stats/`.
 - **A/B:** `npm run bench:ab -- <baseRef> [--runs N]` builds `<baseRef>` in a temporary git worktree and the current tree, serves both, runs them interleaved (A, B, A, B, …, 5 runs each by default) and prints a markdown table: per fleet and stage, the medians of p50 and p95, base against candidate, and the change in %. It removes the worktree at the end. The base must have the benchmark mode.
 - **Compare saved results:** `npm run bench:compare -- a.json b.json` prints the same table from two files of `--out`, or from two results copied with **Copy JSON** (for example two devices, or two deployed versions).
 
@@ -181,8 +197,9 @@ The table's stage values are, per run, the mean over the phases where the stage 
    - Scrubbing the paused bar into the current leg changes the shown time and position. The position is on the stub's path.
    - Back to live removes the path and the bar, and the LIVE badge returns.
    - Picking FRA just after a poll asks for a box around it in less than 3.5 s, before the next scheduled poll, and the aircraft circling there is drawn.
+   - The statistics show the stub's 4 aircraft, 3 of them airborne.
    - `/api/v1/status` shows a recent successful fetch.
-   - The stub sees no polls after the page closes and the idle timeout ends.
+   - The stub sees no polls after the page closes and the idle timeout ends, while the check still reads `/api/v1/stats` each second.
    - A new page after that idle time gets current data in its first `/live` response (status `ok`, no older than one poll interval), draws the aircraft, and the loading overlay closes, all with no input.
    - Neither stub gets an unexpected request, and the ADSB.lol stub gets exactly one trace request, for `a4d849`. The page sends no request to another origin.
 5. It stops every process, also after a failure.

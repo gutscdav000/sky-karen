@@ -21,6 +21,8 @@
     browserLocation,
     watchLocation,
   } from "./features/overhead/location.ts";
+  import StatsDashboard from "./features/stats/StatsDashboard.svelte";
+  import { Dashboard } from "./features/stats/dashboard.svelte.ts";
   import EmergencyAlerts from "./features/emergency/EmergencyAlerts.svelte";
   import EmergencyPanel from "./features/emergency/EmergencyPanel.svelte";
   import { Emergencies } from "./features/emergency/emergencies.svelte.ts";
@@ -88,9 +90,10 @@
       : new Emergencies(app, new Chime(browserAudio()));
   onMount(() => emergencies?.connect());
   onMount(() => emergencies?.chime.arm(window));
-  onMount(() => bench?.start(app));
   // "What just flew over me?": live aircraft only, and no prompt in a benchmark.
   const overhead = new Overhead(app);
+  const dashboard = new Dashboard(app);
+  onMount(() => bench?.start(app, dashboard));
   onMount(() =>
     app.mode.kind === "live" && !bench
       ? watchLocation(browserLocation(), (fix) => overhead.locate(fix))
@@ -204,7 +207,7 @@
 </header>
 <section>
   <FlightSearch bind:this={picker} {app} bind:search bind:searchPanel />
-  <FlightFilters {app} />
+  <FlightFilters {app} onstats={() => dashboard.show()} />
   <FlightCard
     {app}
     shown={panels.shows("info")}
@@ -223,6 +226,7 @@
 <AltitudeLegend {app} />
 <OverheadPanel {app} {overhead} />
 <PlaybackBar {app} />
+<StatsDashboard {app} {dashboard} />
 {#if emergencies}
   <!-- Flight mode has its own panels in this place. -->
   {#if app.mode.kind === "live"}<EmergencyPanel {app} {emergencies} />{/if}

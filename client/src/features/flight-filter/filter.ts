@@ -18,7 +18,7 @@ import { airportCodes } from "../flight-search/airports.ts";
 export const UNKNOWN = "unknown";
 
 /** Ranges [from, to); a missing end is open. `ground` is not a range. */
-interface Band {
+export interface Band {
   id: string;
   label: string;
   from?: number;

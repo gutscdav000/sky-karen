@@ -8,6 +8,7 @@ mod error;
 mod live;
 mod meta;
 mod routeset;
+mod stats;
 mod status;
 mod trace;
 
@@ -22,6 +23,7 @@ use tower_http::compression::CompressionLayer;
 use tower_http::trace::TraceLayer;
 
 use crate::enrichment::{RoutePlausibility, StaticData};
+use crate::stats::LatestStats;
 
 pub use aircraft::{LiveFlight, LiveLookup, NoLiveData, source};
 pub use error::ApiError;
@@ -44,6 +46,7 @@ pub struct AppState {
     routeset: Option<Arc<routeset::RoutesetLookup>>,
     trace: Option<Arc<trace::TraceLookup>>,
     trail: Option<Arc<dyn LiveTrail>>,
+    stats: Option<Arc<LatestStats>>,
 }
 
 impl AppState {
@@ -61,6 +64,7 @@ impl AppState {
             routeset: None,
             trace: None,
             trail: None,
+            stats: None,
         }
     }
 
@@ -121,6 +125,15 @@ impl AppState {
         self.trail = Some(trail);
         self
     }
+
+    /// Answers `/stats` from `latest`, which a
+    /// [`StatsData`](crate::stats::StatsData) fills. Without this call,
+    /// `/stats` answers `503`.
+    #[must_use]
+    pub fn with_stats(mut self, latest: Arc<LatestStats>) -> Self {
+        self.stats = Some(latest);
+        self
+    }
 }
 
 impl std::fmt::Debug for AppState {
@@ -145,6 +158,7 @@ pub fn router(state: AppState) -> Router {
 pub fn routes(state: AppState) -> Router {
     Router::new()
         .route("/api/v1/live", get(live::get_live))
+        .route("/api/v1/stats", get(stats::get_stats))
         .route("/api/v1/status", get(status::get_status))
         .route("/api/v1/aircraft/{icao24}", get(aircraft::get_aircraft))
         .route("/api/v1/aircraft/{icao24}/trace", get(trace::get_trace))
