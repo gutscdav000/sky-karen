@@ -1,7 +1,11 @@
 import { globeHeight } from "../height.ts";
 import { MathUtils, PerspectiveCamera, Ray, Sphere, Vector3 } from "three";
 import type { AirPoint, Point, Position } from "../../domain/flight.ts";
-import { EARTH_RADIUS_FT, EARTH_RADIUS_KM } from "../../domain/earth.ts";
+import {
+  EARTH_RADIUS_FT,
+  EARTH_RADIUS_KM,
+  MAX_CAMERA_LAT,
+} from "../../domain/earth.ts";
 import type { Vec3 } from "../../motion/geo.ts";
 
 const rad = Math.PI / 180;
@@ -10,7 +14,8 @@ const AIRPORT_KM = 6;
 /** The same for `regional`: about 150 miles. */
 const REGION_KM = 240;
 const globe = new Sphere(new Vector3(), 1);
-const clampLat = (lat: number) => MathUtils.clamp(lat, -89.9 * rad, 89.9 * rad);
+const clampLat = (lat: number) =>
+  MathUtils.clamp(lat, -MAX_CAMERA_LAT * rad, MAX_CAMERA_LAT * rad);
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 export function earthPoint([a, b]: Point, out = new Vector3()) {
   const x = a * rad,
@@ -365,10 +370,8 @@ export class OrbitCamera {
     // Rotate each axis independently, including swipes outside the globe.
     const step = Math.min(this.pose.range / this.focal, 0.007);
     this.pose.lon -= (dx * step) / (this.local ? Math.cos(this.pose.lat) : 1);
-    this.pose.lat = MathUtils.clamp(
+    this.pose.lat = clampLat(
       this.pose.lat + (dy * step) / (this.local ? Math.cos(this.pose.tilt) : 1),
-      -82 * rad,
-      82 * rad,
     );
   }
   zoom(factor: number, x = this.x, y = this.y) {
@@ -381,7 +384,5 @@ export class OrbitCamera {
     );
     const after = this.surface(x, y);
     if (before && after) this.anchor(before, after);
-    if (this.local)
-      this.pose.lat = MathUtils.clamp(this.pose.lat, -82 * rad, 82 * rad);
   }
 }
