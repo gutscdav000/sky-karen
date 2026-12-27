@@ -35,13 +35,16 @@ const json = (body: unknown) =>
   new Response(JSON.stringify(body), { status: 200 });
 const settle = () => new Promise((r) => setImmediate(r));
 
-/** The app on a fake clock and a recording fetch. */
-function start(box: BBox | null) {
+/**
+ * The app on a fake clock and a recording fetch. The client's clock is
+ * `skewS` ahead of the server's.
+ */
+function start(box: BBox | null, skewS = 0) {
   let nowS = full.server_time;
   const sent: { url: string; at: number }[] = [];
   const pending = new Map<number, { at: number; fn: () => void }>();
   let next = 0;
-  vi.spyOn(Date, "now").mockImplementation(() => nowS * 1000);
+  vi.spyOn(Date, "now").mockImplementation(() => (nowS + skewS) * 1000);
   const source = new LiveSource({
     label: "test",
     client: new ApiClient("/api/v1", async (url) => {
@@ -58,7 +61,7 @@ function start(box: BBox | null) {
         meta: since ? {} : full.meta,
       } satisfies LiveResponse);
     }),
-    now: () => nowS,
+    now: () => nowS + skewS,
     timer: {
       set: (fn, ms) => {
         pending.set(++next, { at: nowS + ms / 1000, fn });
@@ -98,7 +101,7 @@ function start(box: BBox | null) {
       }
     }
   }
-  return { app, board, sent, frames, framed, off };
+  return { app, board, sent, frames, framed, off, serverNow: () => nowS };
 }
 
 test("over the globe overview, opening, switching and refreshing the board changes no request", async () => {
@@ -153,6 +156,25 @@ test("over a zoomed-in map, the board asks for the world: never for a box or an 
   await frames(2);
   expect(sent.at(-1)!.url).toContain("bbox=");
   off();
+}, 30_000);
+
+test("the board's times are real UTC times, whatever the client's clock says", async () => {
+  const session = async (skewS: number) => {
+    const { app, board, frames, off, serverNow } = start(null, skewS);
+    await frames(40);
+    app.openBoard(FRA);
+    board.refresh();
+    const { atS, behindS, inbound } = board.view!;
+    // The time of the positions, in server time.
+    expect(atS).toBeCloseTo(serverNow() - behindS, 3);
+    off();
+    vi.restoreAllMocks();
+    expect(inbound).toHaveLength(1);
+    return inbound[0].eta!.atS;
+  };
+  const eta = await session(0);
+  expect(await session(600)).toBeCloseTo(eta, 1);
+  expect(await session(-600)).toBeCloseTo(eta, 1);
 }, 30_000);
 
 test("a row selects its aircraft on the map and closes the board", async () => {

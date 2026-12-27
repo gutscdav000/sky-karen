@@ -341,6 +341,47 @@ test("the log keeps airports apart", () => {
   expect(log.at(FRA)).toHaveLength(1);
 });
 
+/** Seen parked at FRA; then the board shows LHR for `awayS` seconds. */
+function parkedThenAway(awayS: number): DepartureLog {
+  const log = new DepartureLog();
+  const parked = { id: "000001", cs: "DLH1", km: 1, t: { onGround: true } };
+  log.observe(input([parked]));
+  // It leaves the feed meanwhile.
+  for (let s = 5; s < awayS; s += 5)
+    log.observe(input([], { airport: LHR, atS: NOW + s }));
+  return log;
+}
+
+test("an aircraft parked before an airport switch that comes back on another flight is inbound", () => {
+  const back = { id: "000001", cs: "DLH2", from: "EGLL", to: "EDDF" };
+  const log = parkedThenAway(3 * 3600);
+  const states: Partial<Plane>[] = [
+    { km: 20, t: { altitude: 6000, verticalRate: -1200 } },
+    { km: 10, t: { altitude: 3000, verticalRate: -800 } },
+  ];
+  states.forEach((state, i) => {
+    const now = input([{ ...back, ...state }], {
+      atS: NOW + 3 * 3600 + i * 5,
+    });
+    log.observe(now);
+    const board = airportBoard(now, log.at(FRA));
+    expect(board.departures).toEqual([]);
+    expect(board.inbound).toMatchObject([{ callsign: "DLH2" }]);
+  });
+});
+
+test("a short look at another airport does not lose a takeoff", () => {
+  const log = parkedThenAway(60);
+  log.observe(
+    input([{ id: "000001", cs: "DLH1", km: 5, t: climbing }], {
+      atS: NOW + 60,
+    }),
+  );
+  expect(log.at(FRA)).toMatchObject([
+    { icao24: "000001", basis: "ground-to-air", atS: NOW + 60 },
+  ]);
+});
+
 test("the coverage counts the airborne aircraft near the airport without a route", () => {
   const { coverage } = airportBoard(
     input([
