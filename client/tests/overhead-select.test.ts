@@ -5,6 +5,7 @@ import { PerspectiveCamera } from "three";
 import type { Flight, Position } from "../src/domain/flight.ts";
 import type { FlightSource } from "../src/domain/source.ts";
 import { OrbitCamera } from "../src/rendering/camera/orbit.ts";
+import { readView, writeView } from "../src/features/share/link.ts";
 import type { Scene } from "../src/rendering/scene.ts";
 
 let Explorer: typeof import("../src/state/explorer.svelte.ts").Explorer;
@@ -194,6 +195,36 @@ test("a feed update does not recenter, and the user can pan and zoom", () => {
   // A new layout keeps a view the user chose.
   s.lay(DESKTOP);
   expect(s.frame(1000).range).toBe(range);
+});
+
+test.each([83, -84.9])(
+  "near a pole (%d°), a shared link and a pan keep the latitude of the aircraft",
+  (lat) => {
+    const s = setup();
+    s.at["3c6444"] = { lon: 10, lat };
+    s.overhead.select("3c6444");
+    s.frame(TRANSITION_MS);
+    expectCenteredOn(s, { lon: 10, lat });
+    const { cam } = readView(writeView(s.app.sharedView()));
+    s.orbit.drag(1, 0);
+    expect(Math.abs(s.orbit.view.lat - lat)).toBeLessThan(TOLERANCE_DEG);
+    s.orbit.setView(cam!);
+    expectCenteredOn(s, { lon: 10, lat });
+  },
+);
+
+test("beyond the edge of the map, the camera stops where a link and a pan do", () => {
+  const s = setup();
+  s.at["3c6444"] = { lon: 10, lat: 88 };
+  s.overhead.select("3c6444");
+  s.frame(TRANSITION_MS);
+  const { lat } = s.orbit.view;
+  expect(lat).toBeCloseTo(85, 8);
+  expect(readView(writeView(s.app.sharedView())).cam!.lat).toBeCloseTo(lat, 8);
+  s.orbit.drag(1, 0);
+  expect(s.orbit.view.lat).toBeCloseTo(lat, 8);
+  s.orbit.zoom(1.2);
+  expect(s.orbit.view.lat).toBeCloseTo(lat, 8);
 });
 
 test("a pan during the flight stops it", () => {

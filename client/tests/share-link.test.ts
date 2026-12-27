@@ -46,7 +46,7 @@ describe("readView and writeView", () => {
   test("the camera wraps longitude and clamps latitude, range and tilt", () => {
     const { cam } = readView("#cam=370,89,-1,95");
     expect(cam!.lon).toBeCloseTo(10);
-    expect(cam!.lat).toBe(82);
+    expect(cam!.lat).toBe(85);
     expect(cam!.range).toBeGreaterThan(0);
     expect(cam!.tilt).toBe(70);
   });
