@@ -1,6 +1,8 @@
 :root {
   --accent: #63e2ff;
   --muted: #9cacbf;
+  /* EMERGENCY_COLOR in domain/emergency.ts. */
+  --emergency: #ff4d4d;
   --line: #b1cee925;
   --bg: #0b1626ed;
   --pad: 28px;

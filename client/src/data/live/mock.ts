@@ -117,6 +117,7 @@ function columns(rows: LiveRow[]): LiveResponse["upd"] {
     vr: rows.map((r) => r.vr),
     gnd: rows.map((r) => (r.gnd ? 1 : 0)),
     src: rows.map((r) => r.src as 0 | 1 | 2 | 3),
+    sq: rows.map((r) => r.sq),
     stale: rows.map((r) => (r.stale ? 1 : 0)),
   };
 }

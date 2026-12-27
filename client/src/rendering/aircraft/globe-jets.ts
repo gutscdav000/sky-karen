@@ -130,6 +130,7 @@ export class GlobeJets {
       if (!thin.keep(i, flights[i])) continue;
       shown[m] = flights[i];
       fleet.fade(m, opacities[i]);
+      fleet.alert(m, !!flights[i].emergency);
       const dx = x - cx,
         dy = y - cy,
         dz = z - cz;

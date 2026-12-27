@@ -17,6 +17,7 @@ import { boxAround, chaseBox, visibleHalfAngle } from "./camera/view-box.ts";
 import type { BBox, ChaseDamping } from "../domain/source.ts";
 import type { FleetFrame, Position } from "../domain/flight.ts";
 import { METRES_PER_FOOT } from "../domain/earth.ts";
+import { EMERGENCY_COLOR } from "../domain/emergency.ts";
 import { subsolarPoint } from "../domain/sun.ts";
 import {
   disposeSurfaces,
@@ -309,6 +310,10 @@ export function createScene(
     azimuth = 0,
     pitch = 0,
     zoomScale = 1;
+  /** The selected jet's trim: the style's colour, or the emergency one. */
+  function paintTrim(f: Flight | undefined) {
+    trim.color.set(f?.emergency ? EMERGENCY_COLOR : palettes[style].trim);
+  }
   /** Lift lines on the surface over the globe's facets; in chase, by about 10 m. */
   const lineLift = () => (chase ? 0.0000015 : 0.0002);
   /** Drop the lines built for another height scale or lift. */
@@ -338,7 +343,6 @@ export function createScene(
     behindArc.material.color.set(palette.route);
     aheadArc.material.color.set(palette.route);
     tailLine.material.color.set(palette.route);
-    trim.color.set(palette.trim);
     sun.color.set(palette.sun);
     earth.material = night;
   }
@@ -609,6 +613,7 @@ export function createScene(
       (3 * Math.tan(T.MathUtils.degToRad(camera.fov / 2))) / innerHeight;
     if (current !== f) rebuild(f);
     model.visible = !!f;
+    paintTrim(f);
     if (!f) {
       syncTail(undefined, t);
       tailLine.line.visible = false;

@@ -339,8 +339,8 @@ fn parse_sel(value: &str) -> Result<Icao24, ApiError> {
 
 /// Columns in contract order. `stale` is last and is not pre-rendered: it
 /// depends on the response time.
-const COLUMNS: [&str; 12] = [
-    "id", "cs", "t", "lat", "lon", "alt", "gs", "trk", "vr", "gnd", "src", "stale",
+const COLUMNS: [&str; 13] = [
+    "id", "cs", "t", "lat", "lon", "alt", "gs", "trk", "vr", "gnd", "src", "sq", "stale",
 ];
 const RENDERED: usize = COLUMNS.len() - 1;
 
@@ -388,7 +388,7 @@ impl Row {
 fn render_row(icao24: Icao24, tracked: &TrackedAircraft, meta: &MetaEntry) -> Row {
     let sample = tracked.newest();
     let report = tracked.latest_report();
-    let mut text = String::with_capacity(96);
+    let mut text = String::with_capacity(104);
     let mut ends = [0; RENDERED];
     let mut push = |column: usize, text_so_far: &mut String| {
         ends[column] = u32::try_from(text_so_far.len()).unwrap_or(u32::MAX);
@@ -441,6 +441,13 @@ fn render_row(icao24: Icao24, tracked: &TrackedAircraft, meta: &MetaEntry) -> Ro
         _ => '0',
     });
     push(10, &mut text);
+    match report.squawk {
+        Some(squawk) => {
+            let _ = write!(text, "\"{squawk}\"");
+        }
+        None => text.push_str("null"),
+    }
+    push(11, &mut text);
     Row {
         icao24,
         text,

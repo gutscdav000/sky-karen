@@ -5,6 +5,7 @@
 // count. A pan keeps almost the same set, and a zoom adds or drops aircraft
 // in rank order, so markers do not flicker as the camera moves. Spacing is
 // random, so some icons overlap.
+import type { Flight } from "../../domain/flight.ts";
 
 /**
  * Integer keys with a number each. Empties in O(1) and does not allocate
@@ -119,7 +120,7 @@ export function tileCorner(key: number, degrees: number): [number, number] {
  * One frame's thinning for a renderer: call `tiles`, then `keep` for each
  * aircraft.
  */
-export class Thinning<T extends { icao24: string }> {
+export class Thinning<T extends Pick<Flight, "icao24" | "emergency">> {
   /** Per tile size: aircraft per tile and capacity in aircraft. */
   private readonly counts = [new KeyMap(), new KeyMap()];
   private readonly capacities = [new KeyMap(), new KeyMap()];
@@ -166,8 +167,12 @@ export class Thinning<T extends { icao24: string }> {
     }
   }
 
-  /** Whether to draw `item`, list index `i`, after `tiles`. */
+  /**
+   * Whether to draw `item`, list index `i`, after `tiles`. An aircraft with an
+   * emergency code always shows.
+   */
   keep(i: number, item: T): boolean {
+    if (item.emergency) return true;
     // The share of each tile to show, blended between the two sizes.
     const share = (l: number) => {
       const key = this.keys[2 * i + l];

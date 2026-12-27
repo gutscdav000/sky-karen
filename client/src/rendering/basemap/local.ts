@@ -6,6 +6,10 @@ import {
   type LabelItem,
 } from "../aircraft/labels.ts";
 import { Thinning } from "../aircraft/thinning.ts";
+import {
+  drawEmergencyRing,
+  markedCallsign,
+} from "../aircraft/emergency-mark.ts";
 import { COMPACT_QUERY } from "../../compact.ts";
 import { aboveGround, heightLimit, installDepth } from "./depth.ts";
 import {
@@ -32,6 +36,7 @@ import {
 import type { Style } from "../themes/styles.ts";
 import type { OrbitCamera } from "../camera/orbit.ts";
 import { METRES_PER_FOOT } from "../../domain/earth.ts";
+import { EMERGENCY_COLOR } from "../../domain/emergency.ts";
 import type { Position } from "../../domain/flight.ts";
 import { altitudeColor, cssColor, type PathPoint } from "../trace/path.ts";
 import {
@@ -88,6 +93,13 @@ const TAG_CHAR = 6.6;
 const TAG_SMALL_FONT = '10px "IBM Plex Mono",monospace';
 const TAG_SMALL_CHAR = 6;
 const TAG_HEIGHT = 25;
+/** The two lines of a compact tag. */
+interface TagText {
+  callsign: string;
+  altitude: string;
+  /** An emergency squawk: in the emergency colour. */
+  urgent: boolean;
+}
 export type Status = "loading" | "ready" | "unavailable";
 export function createLocal(
   container: HTMLElement,
@@ -236,7 +248,7 @@ export function createLocal(
   function drawTags(
     ctx: CanvasRenderingContext2D,
     items: readonly LabelItem[],
-    lines: readonly (readonly [string, string])[],
+    lines: readonly TagText[],
     selected: number,
     accent: string,
   ) {
@@ -247,9 +259,13 @@ export function createLocal(
       selected,
       innerWidth,
     )) {
-      const [callsign, altitude] = lines[index];
+      const { callsign, altitude, urgent } = lines[index];
       ctx.font = TAG_FONT;
-      ctx.fillStyle = index === selected ? accent : "#fff";
+      ctx.fillStyle = urgent
+        ? EMERGENCY_COLOR
+        : index === selected
+          ? accent
+          : "#fff";
       ctx.strokeText(callsign, left, top + 10);
       ctx.fillText(callsign, left, top + 10);
       ctx.font = TAG_SMALL_FONT;
@@ -341,7 +357,7 @@ export function createLocal(
     tiles(flights, time, camera.zoom, base);
     const tagged = compact.matches;
     const tags: LabelItem[] = [];
-    const lines: [string, string][] = [];
+    const lines: TagText[] = [];
     let selectedTag = -1;
     for (let i = 0; i < flights.length; i++) {
       const flight = flights[i];
@@ -373,7 +389,7 @@ export function createLocal(
         continue;
       // The selected jet always shows.
       if (flight !== selected && !thin.keep(i, flight)) continue;
-      jets.add(x, y, heading, opacity, flight === selected);
+      jets.add(x, y, heading, opacity, flight === selected, !!flight.emergency);
       hits.push({ x, y, radius: Math.max(20, size / 2), value: flight });
       if (flight === selected && Math.hypot(x - ground.x, y - ground.y) > 4) {
         ctx.save();
@@ -397,20 +413,25 @@ export function createLocal(
         ctx.arc(x, y, size * 0.57, 0, Math.PI * 2);
         ctx.stroke();
       }
-      const labelled = camera.zoom >= 8 || flight === selected;
+      const urgent = !!flight.emergency;
+      if (urgent) drawEmergencyRing(ctx, x, y, size * 0.57 + 4);
+      const labelled = camera.zoom >= 8 || flight === selected || urgent;
+      const callsign = markedCallsign(flight);
       if (tagged) {
         if (flight === selected) selectedTag = tags.length;
         if (labelled) {
           const altitude = feetTag(position);
-          lines.push([flight.callsign, altitude]);
+          lines.push({ callsign, altitude, urgent });
           tags.push({
             id: flight.icao24,
             x,
             y,
-            // The selected aircraft's tag also clears its ring.
-            half: size * (flight === selected ? 0.6 : 0.5),
+            // The tag also clears the ring of a selected or marked aircraft.
+            half: urgent
+              ? size * 0.57 + 6
+              : size * (flight === selected ? 0.6 : 0.5),
             width: Math.max(
-              flight.callsign.length * TAG_CHAR,
+              callsign.length * TAG_CHAR,
               altitude.length * TAG_SMALL_CHAR,
             ),
             height: TAG_HEIGHT,
@@ -418,9 +439,9 @@ export function createLocal(
         }
         continue;
       }
-      const gap = size * 0.6 + 4;
+      const gap = size * 0.6 + (urgent ? 8 : 4);
       if (!labelled) continue;
-      const text = mapLabel(flight.callsign, position);
+      const text = mapLabel(callsign, position);
       const tx =
         x + ctx.measureText(text).width + gap > innerWidth
           ? x - ctx.measureText(text).width - gap
@@ -428,7 +449,11 @@ export function createLocal(
       ctx.lineWidth = 5;
       ctx.strokeStyle = "#081424";
       ctx.strokeText(text, tx, y + 4);
-      ctx.fillStyle = flight === selected ? accent : "#fff";
+      ctx.fillStyle = urgent
+        ? EMERGENCY_COLOR
+        : flight === selected
+          ? accent
+          : "#fff";
       ctx.fillText(text, tx, y + 4);
     }
     if (tagged) drawTags(ctx, tags, lines, selectedTag, accent);

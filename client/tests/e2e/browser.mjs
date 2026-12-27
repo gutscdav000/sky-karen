@@ -10,6 +10,7 @@ import { airportBoard } from "./airport-board.mjs";
 import { share } from "./share.mjs";
 import { filters } from "./filters.mjs";
 import { stats } from "./stats.mjs";
+import { emergency } from "./emergency.mjs";
 import { night } from "./night.mjs";
 import { launchBrowser, testPage } from "./harness.mjs";
 import assert from "node:assert/strict";
@@ -30,6 +31,7 @@ try {
   await share(browser, server.resolvedUrls.local[0]);
   await filters(browser, server.resolvedUrls.local[0]);
   await stats(browser, server.resolvedUrls.local[0]);
+  await emergency(browser, server.resolvedUrls.local[0]);
   await night(browser, server.resolvedUrls.local[0]);
   const { page: p, blocked } = await testPage(
     browser,
@@ -105,7 +107,7 @@ try {
   assert.deepEqual(errors, []);
   assert.deepEqual(blocked, [], "requests that left the preview server");
   console.log(
-    "Fusion, Chase, styles, mobile layout, pinch, picking, selection, playback, live mode, mock-live, mock-live chase, the phone flight panels, the overhead list, the airport board, filters, statistics and the day/night shading passed",
+    "Fusion, Chase, styles, mobile layout, pinch, picking, selection, playback, live mode, mock-live, mock-live chase, the phone flight panels, the overhead list, the airport board, filters, statistics, the day/night shading and emergency squawks passed",
   );
 } finally {
   await browser?.close();
