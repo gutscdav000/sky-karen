@@ -140,6 +140,7 @@
               app.drawnSelected,
               app.join,
               app.routeLine,
+              app.night ? app.solarTime : undefined,
             );
             app.syncFocus();
             app.local = !app.chasing && scene.orbit.local;
