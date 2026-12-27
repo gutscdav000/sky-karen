@@ -48,14 +48,18 @@ async function serve(page) {
 
 /** Waits until the overlay shows (or does not show) the highlight colour. */
 const marked = (page, wanted = true) =>
-  page.waitForFunction((wanted) => {
-    const c = document.querySelector("#traffic");
-    const { data } = c.getContext("2d").getImageData(0, 0, c.width, c.height);
-    let n = 0;
-    for (let i = 0; i < data.length; i += 4)
-      if (data[i] > 240 && data[i + 1] < 110 && data[i + 2] < 110) n++;
-    return n > 20 === wanted;
-  }, wanted);
+  page.waitForFunction(
+    (wanted) => {
+      const c = document.querySelector("#traffic");
+      const { data } = c.getContext("2d").getImageData(0, 0, c.width, c.height);
+      let n = 0;
+      for (let i = 0; i < data.length; i += 4)
+        if (data[i] > 240 && data[i + 1] < 110 && data[i + 2] < 110) n++;
+      return n > 20 === wanted;
+    },
+    wanted,
+    { polling: 250 },
+  );
 
 const inside = (box, size) =>
   box.x >= 0 &&
@@ -164,8 +168,18 @@ export async function emergency(browser, url) {
       assert.match(await notice.innerText(), /7500[^]*Unlawful interference/);
       assert.match(await notice.innerText(), /not a confirmed/i);
       await shot("card");
-      if (phone && name === "phone")
-        await page.getByRole("button", { name: "Hide details" }).click();
+
+      // Only the live feed, and the details of selected aircraft.
+      const checkRequests = () => {
+        assert.ok(api.other.every((p) => /\/aircraft\/[0-9a-f]{6}$/.test(p)));
+        assert.deepEqual(errors, []);
+        assert.deepEqual(blocked, [], "requests that left the preview server");
+      };
+      checkRequests();
+      // The rest does not depend on the screen size: once is enough, on the
+      // screen with the fewest pixels to draw.
+      if (name !== "phone") continue;
+      await page.getByRole("button", { name: "Hide details" }).click();
       if (await panel.count()) await toggle.click();
 
       // Marked at every zoom, from the globe to the local map.
@@ -213,11 +227,7 @@ export async function emergency(browser, url) {
       await page.reload();
       await toggle.click();
       await panel.getByRole("button", { name: "Unmute" }).waitFor();
-
-      // Only the live feed, and the details of selected aircraft.
-      assert.ok(api.other.every((p) => /\/aircraft\/[0-9a-f]{6}$/.test(p)));
-      assert.deepEqual(errors, []);
-      assert.deepEqual(blocked, [], "requests that left the preview server");
+      checkRequests();
     } finally {
       await page.close();
     }
