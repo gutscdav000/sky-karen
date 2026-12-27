@@ -38,3 +38,9 @@ export function coverageText(
   const percent = Math.floor((known / total) * 100);
   return `${what} known for ${number(known)} of ${number(total)} ${of} (${percent}%); ${number(unknown)} unknown.`;
 }
+
+/** What an empty list of emergencies means, by how many squawks are known. */
+export const noEmergencyText = ({ known }: Known): string =>
+  known
+    ? "None reported: no aircraft with a known squawk sends 7500, 7600 or 7700."
+    : "No squawks are available, so emergencies are unknown.";

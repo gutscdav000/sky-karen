@@ -8,6 +8,27 @@
 //!
 //! One computation reads each aircraft once and sorts short lists. The result
 //! holds at most a fixed number of entries, whatever the traffic.
+//!
+//! # Delivery
+//!
+//! This is what the event-driven delivery spike needs to know about F-24.
+//! Clients read the statistics with `GET /api/v1/stats` after each `/live`
+//! update they get anyway. A push transport can replace that request without
+//! a change here, because `tests/stats.rs` pins these properties:
+//!
+//! - **One event per global snapshot.** [`LatestStats`] changes only when an
+//!   overview poll is ingested. A focus poll, a read or a new viewer changes
+//!   nothing, so a push must not start a poll either.
+//! - **Whole values, no deltas.** Each value is immutable, complete and a few
+//!   KiB. A slow or reconnecting client needs only the newest one: there is
+//!   nothing to replay, and older ones can be dropped.
+//! - **The key** is `(epoch, snapshot_time)`. Epochs increase, but start
+//!   again with the server process; the snapshot time tells the two apart.
+//! - **Health is not in the value.** `status` can change without a new
+//!   snapshot, so it is part of the `ETag`, and a push needs an event for it.
+//!
+//! `GET /stats` stays as the first read and the fallback. The map region needs
+//! no event: the client counts the aircraft it already has.
 
 mod countries;
 #[rustfmt::skip]
@@ -15,7 +36,7 @@ mod countries;
 mod tables;
 mod taxonomy;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, PoisonError, RwLock};
 
 use jiff::Timestamp;
@@ -87,7 +108,7 @@ struct AircraftCounts {
     /// The store's flag is never missing: see the contract.
     ground_unknown: u32,
     stale: u32,
-    without_position: u64,
+    without_position: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -213,16 +234,12 @@ impl<'a> Seen<'a> {
 }
 
 impl Stats {
-    /// Computes the statistics of `store` for the global snapshot of
-    /// `snapshot_time`, in which `without_position` rows had no position.
+    /// Computes the statistics of `store` for the global `snapshot`, the last
+    /// one it ingested.
     #[must_use]
-    pub fn compute(
-        store: &AircraftStore,
-        data: &StaticData,
-        snapshot_time: Timestamp,
-        without_position: u64,
-    ) -> Self {
-        let (seen, stale) = current(store, data, snapshot_time);
+    pub fn compute(store: &AircraftStore, data: &StaticData, snapshot: &Snapshot) -> Self {
+        let (seen, stale) = current(store, data, snapshot.time);
+        let untracked = Untracked::of(store, snapshot);
         let mut categories = [0; Category::ALL.len()];
         let mut operators = Tally::default();
         let mut types = Tally::default();
@@ -274,14 +291,14 @@ impl Stats {
         };
         Self {
             epoch: store.epoch(),
-            snapshot_time,
+            snapshot_time: snapshot.time,
             aircraft: AircraftCounts {
                 total,
                 airborne,
                 on_ground,
                 ground_unknown: 0,
-                stale,
-                without_position,
+                stale: stale + untracked.stale,
+                without_position: untracked.without_position,
             },
             categories: Category::ALL
                 .iter()
@@ -338,6 +355,37 @@ fn current<'a>(
         }
     }
     (seen, stale)
+}
+
+/// The aircraft of a snapshot that the store does not have, because it never
+/// got a fresh position for them. Those in the store are counted there.
+struct Untracked {
+    stale: u32,
+    without_position: u32,
+}
+
+impl Untracked {
+    fn of(store: &AircraftStore, snapshot: &Snapshot) -> Self {
+        let mut stale = HashSet::new();
+        let mut lost = HashSet::new();
+        for state in &snapshot.states {
+            if store.get(state.icao24).is_some() {
+                continue;
+            }
+            // The store keeps every aircraft with a fresh position, so a
+            // position here is an old one.
+            if state.position.is_some() && state.last_position_at.is_some() {
+                stale.insert(state.icao24);
+            } else {
+                lost.insert(state.icao24);
+            }
+        }
+        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        Self {
+            stale: count(stale.len()),
+            without_position: count(lost.difference(&stale).count()),
+        }
+    }
 }
 
 /// 7500 unlawful interference, 7600 radio failure, 7700 emergency.
@@ -483,12 +531,7 @@ impl<D: LiveData> LiveData for StatsData<D> {
         let report = self.inner.ingest(poll, snapshot, now);
         if poll.lane == Lane::Overview {
             self.inner.read(&mut |store| {
-                self.latest.set(Stats::compute(
-                    store,
-                    &self.data,
-                    snapshot.time,
-                    report.counts.without_position,
-                ));
+                self.latest.set(Stats::compute(store, &self.data, snapshot));
             });
         }
         report

@@ -78,10 +78,10 @@
   // page that loads hidden makes no request.
   onMount(() => followVisibility(document, app.source));
   onMount(() => app.connect());
-  onMount(() => bench?.start(app));
   // "What just flew over me?": live aircraft only, and no prompt in a benchmark.
   const overhead = new Overhead(app);
   const dashboard = new Dashboard(app);
+  onMount(() => bench?.start(app, dashboard));
   onMount(() =>
     app.mode.kind === "live" && !bench
       ? watchLocation(browserLocation(), (fix) => overhead.locate(fix))

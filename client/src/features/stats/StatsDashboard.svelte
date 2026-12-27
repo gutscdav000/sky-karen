@@ -16,7 +16,14 @@
     type Filters,
   } from "../flight-filter/filter.ts";
   import type { Dashboard } from "./dashboard.svelte.ts";
-  import { ageText, boxText, clockText, coverageText, number } from "./text.ts";
+  import {
+    ageText,
+    boxText,
+    clockText,
+    coverageText,
+    noEmergencyText,
+    number,
+  } from "./text.ts";
   let { app, dashboard }: { app: Explorer; dashboard: Dashboard } = $props();
   let dialog: HTMLDialogElement;
 
@@ -241,7 +248,7 @@
                   </p>
                 {/if}
               {:else}
-                <p>None reported: no aircraft sends 7500, 7600 or 7700.</p>
+                <p>{noEmergencyText(e)}</p>
               {/if}
               {@render coverage("Squawk", e)}
               <p class="coverage">

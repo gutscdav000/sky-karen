@@ -203,15 +203,13 @@ async fn main() {
         store: RwLock::new(AircraftStore::new(StoreConfig::default())),
         now: RwLock::new(t0),
     });
-    feed.store
-        .write()
-        .unwrap()
-        .ingest(&snapshot(&planes, t0, 0.0));
+    let global = snapshot(&planes, t0, 0.0);
+    feed.store.write().unwrap().ingest(&global);
     let data = Arc::new(data);
     // The first run also unpacks the country grid.
     for run in ["first", "next"] {
         let start = Instant::now();
-        let stats = Stats::compute(&feed.store.read().unwrap(), &data, t0, 0);
+        let stats = Stats::compute(&feed.store.read().unwrap(), &data, &global);
         let measured = Measured {
             elapsed: start.elapsed(),
             bytes: serde_json::to_vec(&stats).unwrap().len(),

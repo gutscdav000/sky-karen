@@ -3,6 +3,7 @@ import { ApiClient } from "../src/api/client.ts";
 import { BenchFeed } from "../src/bench/feed.ts";
 import { SyntheticFleet } from "../src/bench/fleet.ts";
 import { benchOptions, benchWanted } from "../src/bench/index.ts";
+// @ts-expect-error: a plain script, without types
 import { frameTimeRegressions } from "./e2e/bench-verdict.mjs";
 
 test("the same seed gives the same fleet, whatever was asked before", () => {

@@ -292,7 +292,8 @@ const isList = (v: unknown, ok: (item: Fields) => boolean) =>
 /** A list of `{ [name]: string, count }`. */
 const isCounted = (v: unknown, name: string) =>
   isList(v, (x) => typeof x[name] === "string" && isCount(x.count));
-const isListed = (v: unknown) =>
+/** A list of aircraft that all have the value which the list is about. */
+const isListed = (v: unknown, about: "alt" | "gs" | "squawk") =>
   isList(
     v,
     (a) =>
@@ -303,7 +304,8 @@ const isListed = (v: unknown) =>
       typeof a.lat === "number" &&
       typeof a.lon === "number" &&
       isNumberOrNull(a.alt) &&
-      isNumberOrNull(a.gs),
+      isNumberOrNull(a.gs) &&
+      a[about] !== null,
   );
 
 /** The groups of /stats that count known and unknown values, and their lists. */
@@ -313,7 +315,7 @@ const STATS_GROUPS: Record<string, (group: Fields) => boolean> = {
   altitude: (g) => isCounted(g.bands, "id"),
   speed: (g) => isCounted(g.bands, "id"),
   countries: (g) => isCounted(g.top, "name"),
-  emergencies: (g) => isCount(g.count) && isListed(g.aircraft),
+  emergencies: (g) => isCount(g.count) && isListed(g.aircraft, "squawk"),
 };
 
 /** A short reason why a body is not a usable /stats response, or null. */
@@ -348,8 +350,8 @@ export function statsProblem(body: unknown): string | null {
     )
       return `${name} is not usable`;
   }
-  for (const key of ["highest", "fastest"])
-    if (!isListed(b[key])) return `${key} is not a list of aircraft`;
+  if (!isListed(b.highest, "alt")) return "highest is not usable";
+  if (!isListed(b.fastest, "gs")) return "fastest is not usable";
   return null;
 }
 

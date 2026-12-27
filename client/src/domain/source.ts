@@ -57,6 +57,11 @@ export interface FeedState {
 export interface FeedUpdate {
   /** Changes with the server's data. */
   epoch: number;
+  /**
+   * Counts the responses applied. One can bring another area or status at the
+   * same epoch.
+   */
+  revision: number;
   /** The server's clock when it answered, Unix seconds. */
   serverTime: number;
 }

@@ -74,7 +74,9 @@ function setup() {
       const silent = since ? upd.id.indexOf(net.silent) : -1;
       if (silent >= 0)
         for (const [key, column] of Object.entries(upd))
-          Object.assign(upd, { [key]: column.toSpliced(silent, 1) });
+          Object.assign(upd, {
+            [key]: [...column].filter((_, i) => i !== silent),
+          });
       return new Response(
         JSON.stringify({
           ...full,

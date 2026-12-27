@@ -49,7 +49,7 @@ export interface Stats {
     groundUnknown: number;
     /** Left out: the last report is too old. */
     stale: number;
-    /** Left out: reported without a position. Only the server knows them. */
+    /** Left out: no position is known. Only the server knows them. */
     withoutPosition?: number;
   };
   categories: readonly { id: Category; count: number }[];

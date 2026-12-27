@@ -269,7 +269,7 @@ turns tracing on and uses the same telemetry: the runner marks segments
 through `FrameContext.segment`, one per fleet size × camera phase. A segment
 is one window, whatever its length and view, and becomes a `bench.phase` span
 instead of `frame.window`: the same attributes, plus `bench.run_id`,
-`bench.fleet`, `bench.phase` (globe, region, map, chase), `bench.seed`,
+`bench.fleet`, `bench.phase` (globe, region, map, chase), `bench.seed`, `bench.stats`,
 `map.status` and `app.label`. The on-screen results are these attributes.
 
 The frame loop draws at up to 60 fps while the p95 cost of the last

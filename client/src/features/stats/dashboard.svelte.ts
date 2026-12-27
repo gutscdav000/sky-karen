@@ -66,7 +66,7 @@ export class Dashboard {
     if (!this.open) return;
     const { source } = this.app;
     const update = source.lastUpdate
-      ? source.lastUpdate()?.epoch
+      ? source.lastUpdate()?.revision
       : Math.floor(this.app.now / REFRESH_S);
     if (this.done && this.done.update === update) return;
     if (this.scope === "region") {
@@ -175,7 +175,9 @@ function observe(
     altitude: telemetry.altitude,
     speed: telemetry.speed,
     onGround: telemetry.onGround,
-    stale: telemetry.stale,
+    // An aircraft without new reports gets old on the map, before or without
+    // a flag from the feed.
+    stale: telemetry.stale || telemetry.motion === "stale",
   };
 }
 

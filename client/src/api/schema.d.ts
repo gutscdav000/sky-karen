@@ -73,7 +73,8 @@ export interface paths {
          *
          *     **What counts.** An aircraft counts when its last position is at most
          *     60 seconds older than the snapshot. `aircraft.stale` and
-         *     `aircraft.without_position` count the ones left out. A missing value
+         *     `aircraft.without_position` count the ones left out; no aircraft is
+         *     in more than one of the three counts. A missing value
          *     is never guessed: each group reports how many aircraft are `known`
          *     and `unknown`, and only known ones are in its lists and bands.
          *
@@ -506,9 +507,15 @@ export interface components {
                  *     flag, so this is 0 today.
                  */
                 ground_unknown: components["schemas"]["StatsCount"];
-                /** @description Left out, the last position is too old. */
+                /**
+                 * @description Left out, the last known position is too old. This includes
+                 *     an aircraft whose first reported position is already too old.
+                 */
                 stale: components["schemas"]["StatsCount"];
-                /** @description Left out, the fetch had no position for them. */
+                /**
+                 * @description Left out, the fetch had no position for them and the server
+                 *     knows no earlier one.
+                 */
                 without_position: components["schemas"]["StatsCount"];
             };
             /**

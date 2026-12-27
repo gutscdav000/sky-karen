@@ -282,6 +282,8 @@ export class LiveSource implements FlightSource {
   private lastServerTime: number | undefined;
   /** The epoch of the last poll applied. */
   private lastEpoch = 0;
+  /** The number of polls applied. */
+  private revision = 0;
   /** Client wall clock, seconds. */
   private readonly now: () => number;
   /** The client time at which the last poll applied was received. */
@@ -425,7 +427,7 @@ export class LiveSource implements FlightSource {
     const serverTime = this.lastServerTime;
     return serverTime === undefined
       ? undefined
-      : { epoch: this.lastEpoch, serverTime };
+      : { epoch: this.lastEpoch, revision: this.revision, serverTime };
   }
 
   stats(): Promise<StatsResult> {
@@ -540,6 +542,7 @@ export class LiveSource implements FlightSource {
     this.steps.ingestModel(change, body.server_time);
     this.lastServerTime = body.server_time;
     this.lastEpoch = body.epoch;
+    this.revision++;
     this.appliedS = e.receivedS;
     this.loaded = e.bbox;
     if (body.full) this.release();

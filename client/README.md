@@ -49,7 +49,7 @@ They count **observed** aircraft, never all air traffic. The dashboard shows the
 | **Global**     | `GET /api/v1/stats`: the server's last global snapshot                                       | live mode only                                                                      |
 | **Map region** | the loaded aircraft in the map's view, as drawn; a very wide view counts all that are loaded | no squawks and no count of aircraft without a position: the live feed sends neither |
 
-While it is open, the dashboard follows the feed updates that the app gets anyway. Each one causes one small `/stats` request (Global) or one count in short slices (Map region); it changes no `/live` request (`tests/stats-usage.test.ts`). Closed, it does nothing.
+While it is open, the dashboard follows the feed updates that the app gets anyway. Each one, also one that only brings another area or feed status, causes one small `/stats` request (Global) or one count in short slices (Map region); it changes no `/live` request (`tests/stats-usage.test.ts`). Closed, it does nothing.
 
 The server counts with this client's taxonomy. `npm run gen:stats` writes the shared tables, and the 0.25° country grid from the World Atlas, after a change in `src/domain/category.ts`, `operators.ts` or `aircraft-types.ts`; a test fails while they are stale. The grid is approximate near borders and coasts, and very small states have no cell.
 
@@ -160,6 +160,7 @@ URL options, all optional: `fleet=1000,5000,10000` (fleet sizes, in order), `lab
 - **Deployed version:** `npm run bench -- --url https://<host>/ --out deployed.json`, or open `https://<host>/?bench=1&label=macbook-safari` in any browser.
 - **iPhone:** open `https://<host>/?bench=1&label=iphone`, or a local build: `npm run build && npx vite preview --host`, then `http://<laptop-ip>:4173/?bench=1&label=iphone`. Keep the screen on. At the end, tap **Copy JSON** and save the text as a file.
 - **Two options, one build:** `npm run bench -- --vary motion=main,worker` runs the same build with each value, interleaved, and prints the A/B table of the first value against the second. Any run option works, for example `--vary fps=30,60`.
+- **Statistics dashboard:** `npm run bench:stats` runs one build with the dashboard closed, on Global and on Map region (`stats=closed|global|region` in the URL), interleaved, with a poll each 3 s. It fails if the open dashboard makes the p50 or p95 interval between frames longer by more than 10 % and 2 ms. Run it after a change to `src/features/stats/`.
 - **A/B:** `npm run bench:ab -- <baseRef> [--runs N]` builds `<baseRef>` in a temporary git worktree and the current tree, serves both, runs them interleaved (A, B, A, B, …, 5 runs each by default) and prints a markdown table: per fleet and stage, the medians of p50 and p95, base against candidate, and the change in %. It removes the worktree at the end. The base must have the benchmark mode.
 - **Compare saved results:** `npm run bench:compare -- a.json b.json` prints the same table from two files of `--out`, or from two results copied with **Copy JSON** (for example two devices, or two deployed versions).
 
