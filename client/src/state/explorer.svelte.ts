@@ -48,6 +48,9 @@ import type { SharedView } from "../features/share/link.ts";
 /** Seconds between trace refreshes while flight mode stays open (the server caches 5 min). */
 export const TRACE_REFRESH_S = 300;
 
+/** Whether the camera may fly to a new view, or must jump. */
+const animates = () => !matchMedia("(prefers-reduced-motion: reduce)").matches;
+
 /** Flight mode with a found trace: what the playback bar shows, each frame. */
 export interface ScrubView {
   range: ScrubRange;
@@ -521,9 +524,7 @@ export class Explorer {
     if (!trace || !this.scene) return;
     if (this.chasing) this.chase(false);
     this.scene.setTrace(trace);
-    this.scene.frameTrace(
-      !matchMedia("(prefers-reduced-motion: reduce)").matches,
-    );
+    this.scene.frameTrace(animates());
   }
   /** Data sources to credit for the trace on screen; empty without one. */
   get traceAttribution(): readonly string[] {
@@ -754,9 +755,14 @@ export class Explorer {
   frameRoute() {
     if (this.chasing) this.chase(false);
     if (!this.selected) return;
-    this.scene?.orbit.frame(
-      flightTrack(this.selected, this.time),
-      !matchMedia("(prefers-reduced-motion: reduce)").matches,
-    );
+    this.scene?.orbit.frame(flightTrack(this.selected, this.time), animates());
+  }
+  /**
+   * Fly to a drawn position, at regional zoom, once: the camera does not
+   * follow. A position that is not valid or not drawn leaves the camera.
+   */
+  center({ lon, lat, opacity = 1 }: Position) {
+    if (!(Math.abs(lon) <= 180 && Math.abs(lat) <= 90 && opacity > 0)) return;
+    this.scene?.orbit.regional([lon, lat], animates());
   }
 }

@@ -5,6 +5,10 @@ import { EARTH_RADIUS_FT, EARTH_RADIUS_KM } from "../../domain/earth.ts";
 import type { Vec3 } from "../../motion/geo.ts";
 
 const rad = Math.PI / 180;
+/** Kilometres that `focus` (an airport) fits across the shorter usable axis. */
+const AIRPORT_KM = 6;
+/** The same for `regional`: about 150 miles. */
+const REGION_KM = 240;
 const globe = new Sphere(new Vector3(), 1);
 const clampLat = (lat: number) => MathUtils.clamp(lat, -89.9 * rad, 89.9 * rad);
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -91,6 +95,8 @@ export class OrbitCamera {
   private framed?: readonly AirPoint[];
   private framedCenter?: AirPoint;
   private wholeGlobe = false;
+  /** The view is `regional`: a new layout keeps its scale. */
+  private atRegion = false;
   resize(
     camera: PerspectiveCamera,
     w: number,
@@ -117,7 +123,8 @@ export class OrbitCamera {
       else this.frame(this.framed, false, undefined, this.framedCenter);
       this.pose.tilt = tilt;
       this.moves = moves;
-    }
+    } else if (this.atRegion)
+      (this.transition?.to ?? this.pose).range = this.rangeAcross(REGION_KM);
   }
   /** Show the whole globe, centered on a track. */
   overview(track: readonly AirPoint[]) {
@@ -169,6 +176,10 @@ export class OrbitCamera {
     this.framed = track;
     this.framedCenter = center;
     this.wholeGlobe = false;
+    this.atRegion = false;
+    this.go(to, animate, now);
+  }
+  private go(to: Pose, animate: boolean, now: number) {
     this.transition = animate
       ? { from: { ...this.pose }, to, start: now }
       : undefined;
@@ -260,14 +271,29 @@ export class OrbitCamera {
   }
   focus([lon, lat]: Point) {
     this.manual();
-    // Fit about six kilometres across the shorter usable screen axis.
-    const pixels = Math.max(110, 2 * Math.min(this.halfWidth, this.halfHeight));
     this.pose = {
       lon: lon * rad,
       lat: lat * rad,
-      range: (6 * this.focal) / (EARTH_RADIUS_KM * pixels),
+      range: this.rangeAcross(AIRPORT_KM),
       tilt: 0,
     };
+  }
+  /** Center a point, with the region around it (`REGION_KM`) on screen. */
+  regional([lon, lat]: Point, animate: boolean, now = performance.now()) {
+    this.manual();
+    this.atRegion = true;
+    const to = {
+      lon: lon * rad,
+      lat: clampLat(lat * rad),
+      range: this.rangeAcross(REGION_KM),
+      tilt: 0,
+    };
+    this.go(to, animate, now);
+  }
+  /** The range that fits `km` of ground across the shorter usable screen axis. */
+  private rangeAcross(km: number) {
+    const pixels = Math.max(110, 2 * Math.min(this.halfWidth, this.halfHeight));
+    return (km * this.focal) / (EARTH_RADIUS_KM * pixels);
   }
   localView(width: number, height: number) {
     const { lon, lat, range, tilt } = this.pose;
@@ -294,6 +320,7 @@ export class OrbitCamera {
     this.transition = undefined;
     this.framed = undefined;
     this.framedCenter = undefined;
+    this.atRegion = false;
   }
   tilt(degrees: number) {
     if (this.transition) this.manual();
