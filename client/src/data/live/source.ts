@@ -395,7 +395,8 @@ export class LiveSource implements FlightSource {
         ? this.renderDelayS()
         : // Not from the clock: each reading of it moves its correction on.
           this.now() + this.clockOffsetS - f.time,
-      held: this.heldFrame,
+      // Without aircraft no frame is drawn, and nothing is held.
+      held: !!this.hold || (this.heldFrame && this.store.rows.size > 0),
       position: (id) => this.positionIn(f, id),
       telemetry: (id) => this.telemetryIn(f, id),
     };
