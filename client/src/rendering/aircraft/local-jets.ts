@@ -37,6 +37,7 @@ export function localJets(renderer: T.WebGLRenderer) {
       heading: number,
       opacity: number,
       selected: boolean,
+      emergency: boolean,
     ) {
       const i = fleet.mesh.count++;
       const scale = selected ? size * 1.25 : size;
@@ -48,6 +49,7 @@ export function localJets(renderer: T.WebGLRenderer) {
         .setPosition(x, innerHeight - y, selected ? 80 : 0);
       fleet.mesh.setMatrixAt(i, pose);
       fleet.fade(i, opacity);
+      fleet.alert(i, emergency);
     },
     render() {
       fleet.commit();

@@ -22,6 +22,8 @@
 //!   rejected and counted. After
 //!   [`StoreConfig::max_consecutive_rejections`] rejections in a row, the store
 //!   assumes its old sample was the bad one and restarts the track.
+//! - A new transponder code counts even when the row's position does not: the
+//!   aircraft keeps its samples and is in the change set.
 //! - An aircraft is removed when its newest sample is older than
 //!   [`StoreConfig::retention`] at snapshot time.
 
@@ -175,11 +177,24 @@ impl TrackedAircraft {
         self.stale
     }
 
-    /// The last row that changed this aircraft's samples: callsign, squawk,
-    /// category and the like.
+    /// The last row that changed this aircraft's samples: callsign, category
+    /// and the like. Its squawk and contact time can be from a newer row.
     #[must_use]
     pub const fn latest_report(&self) -> &AircraftState {
         &self.latest
+    }
+
+    /// Takes a new squawk from a row heard after the last one, whether or not
+    /// the row has a usable position. Returns whether the squawk changed.
+    fn hear_squawk(&mut self, state: &AircraftState) -> bool {
+        if state.squawk == self.latest.squawk
+            || state.last_contact_at <= self.latest.last_contact_at
+        {
+            return false;
+        }
+        self.latest.squawk = state.squawk;
+        self.latest.last_contact_at = state.last_contact_at;
+        true
     }
 
     fn update(&self) -> Update {
@@ -428,6 +443,11 @@ impl AircraftStore {
         counts: &mut Counts,
     ) {
         let icao24 = state.icao24;
+        if let Some(tracked) = self.aircraft.get_mut(&icao24)
+            && tracked.hear_squawk(state)
+        {
+            changes.upsert(icao24, tracked.update());
+        }
         let (Some(time), Some(position)) = (state.last_position_at, state.position) else {
             counts.without_position += 1;
             return;
@@ -656,6 +676,62 @@ mod tests {
         let report = store.ingest(&snapshot(15, vec![row(1, 0, 0.0)]));
         assert_eq!(report.counts.duplicates, 1);
         assert_eq!(times(&store, 1), vec![t(0)]);
+        assert!(store.changes_since(1).unwrap().is_empty());
+    }
+
+    /// `row`, heard at `contact` with transponder code `code`.
+    fn squawking(mut row: AircraftState, contact: i64, code: Option<&str>) -> AircraftState {
+        row.last_contact_at = t(contact);
+        row.squawk = code.map(|code| code.parse().unwrap());
+        row
+    }
+
+    fn squawk(store: &AircraftStore, address: u32) -> Option<String> {
+        let latest = store.get(icao(address)).unwrap().latest_report();
+        latest.squawk.map(|squawk| squawk.to_string())
+    }
+
+    #[test]
+    fn a_new_code_counts_without_a_new_position() {
+        let mut store = AircraftStore::default();
+        store.ingest(&snapshot(5, vec![squawking(row(1, 0, 0.0), 0, None)]));
+        // The same position report, but a later contact with another code.
+        let steps = [(10, Some("7600")), (20, Some("7700")), (30, None)];
+        for (at, code) in steps {
+            let since = store.epoch();
+            store.ingest(&snapshot(at, vec![squawking(row(1, 0, 0.0), at, code)]));
+            assert_eq!(squawk(&store, 1).as_deref(), code);
+            let changes = store.changes_since(since).unwrap();
+            assert!(changes.upserted.contains_key(&icao(1)), "{code:?}");
+        }
+        assert_eq!(times(&store, 1), vec![t(0)], "no new sample");
+
+        // Without any position at all, and after the position got too old.
+        let mut blind = squawking(row(1, 0, 0.0), 40, Some("7700"));
+        blind.position = None;
+        store.ingest(&snapshot(40, vec![blind]));
+        assert_eq!(squawk(&store, 1).as_deref(), Some("7700"));
+        let old = squawking(row(1, 0, 0.0), 100, Some("1000"));
+        store.ingest(&snapshot(100, vec![old]));
+        assert_eq!(squawk(&store, 1).as_deref(), Some("1000"));
+    }
+
+    #[test]
+    fn an_older_contact_or_the_same_code_changes_nothing() {
+        let mut store = AircraftStore::default();
+        store.ingest(&snapshot(
+            20,
+            vec![squawking(row(1, 0, 0.0), 20, Some("7700"))],
+        ));
+        store.ingest(&snapshot(
+            30,
+            vec![squawking(row(1, 0, 0.0), 10, Some("1000"))],
+        ));
+        assert_eq!(squawk(&store, 1).as_deref(), Some("7700"));
+        store.ingest(&snapshot(
+            40,
+            vec![squawking(row(1, 0, 0.0), 40, Some("7700"))],
+        ));
         assert!(store.changes_since(1).unwrap().is_empty());
     }
 

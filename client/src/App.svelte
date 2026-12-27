@@ -21,6 +21,10 @@
     browserLocation,
     watchLocation,
   } from "./features/overhead/location.ts";
+  import EmergencyAlerts from "./features/emergency/EmergencyAlerts.svelte";
+  import EmergencyPanel from "./features/emergency/EmergencyPanel.svelte";
+  import { Emergencies } from "./features/emergency/emergencies.svelte.ts";
+  import { Chime, browserAudio } from "./features/emergency/chime.svelte.ts";
   import { nightDefault } from "./features/day-night/default.ts";
   import { COMPACT_QUERY } from "./compact.ts";
   import { sourceFor, type Flight } from "./data.ts";
@@ -77,6 +81,13 @@
   // page that loads hidden makes no request.
   onMount(() => followVisibility(document, app.source));
   onMount(() => app.connect());
+  // Emergency squawks (F-22): live sources only, and no sound in a benchmark.
+  const emergencies =
+    app.mode.kind === "sim" || bench
+      ? undefined
+      : new Emergencies(app, new Chime(browserAudio()));
+  onMount(() => emergencies?.connect());
+  onMount(() => emergencies?.chime.arm(window));
   onMount(() => bench?.start(app));
   // "What just flew over me?": live aircraft only, and no prompt in a benchmark.
   const overhead = new Overhead(app);
@@ -212,6 +223,11 @@
 <AltitudeLegend {app} />
 <OverheadPanel {app} {overhead} />
 <PlaybackBar {app} />
+{#if emergencies}
+  <!-- Flight mode has its own panels in this place. -->
+  {#if app.mode.kind === "live"}<EmergencyPanel {app} {emergencies} />{/if}
+  <EmergencyAlerts {app} {emergencies} />
+{/if}
 {#if app.board}<AirportBoardPage {app} />{/if}
 
 <style>

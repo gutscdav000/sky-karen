@@ -10,6 +10,11 @@ import { drawGeography, pixels } from "./map.ts";
 import type { Airport, Flight, Route } from "../../data.ts";
 import { earthPoint, positionPoint } from "../camera/orbit.ts";
 import { levelTag } from "../aircraft/labels.ts";
+import {
+  drawEmergencyRing,
+  markedCallsign,
+} from "../aircraft/emergency-mark.ts";
+import { EMERGENCY_COLOR } from "../../domain/emergency.ts";
 
 import type { Style } from "../themes/styles.ts";
 const surfaces = new Map<Style, MeshBasicMaterial>();
@@ -177,6 +182,7 @@ export function annotate(
     }
     ctx.restore();
   }
+  drawEmergencies(ctx, camera, f, flights, t, labels, heightScale);
   if (!amber) return;
   ctx.font = '11px "IBM Plex Mono"';
   const ordered = f ? [f, ...flights.filter((other) => other !== f)] : flights;
@@ -213,6 +219,47 @@ export function annotate(
     ctx.fillStyle = accent;
     ctx.fillText(level, x, y + 3);
   }
+}
+
+/**
+ * A ring and the code at every aircraft with an emergency squawk, the selected
+ * one first. A label that would cover another one is left out, never a ring.
+ */
+function drawEmergencies(
+  ctx: CanvasRenderingContext2D,
+  camera: PerspectiveCamera,
+  selected: Flight | undefined,
+  flights: readonly Flight[],
+  t: number,
+  labels: { x: number; y: number }[],
+  heightScale: number,
+) {
+  ctx.save();
+  ctx.font = 'bold 12px "IBM Plex Mono",monospace';
+  ctx.textAlign = "center";
+  ctx.lineJoin = "round";
+  const draw = (flight: Flight) => {
+    const position = flight.position(t);
+    if (position.opacity === 0) return;
+    const at = project(positionPoint(position, heightScale), camera);
+    if (!at) return;
+    const { x } = at;
+    const radius = flight === selected ? 24 : 16;
+    drawEmergencyRing(ctx, x, at.y, radius);
+    const y = at.y + radius + 14;
+    if (labels.some((l) => Math.abs(x - l.x) < 90 && Math.abs(y - l.y) < 16))
+      return;
+    labels.push({ x, y });
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = "#071423";
+    ctx.strokeText(markedCallsign(flight), x, y);
+    ctx.fillStyle = EMERGENCY_COLOR;
+    ctx.fillText(markedCallsign(flight), x, y);
+  };
+  if (selected?.emergency) draw(selected);
+  for (const flight of flights)
+    if (flight.emergency && flight !== selected) draw(flight);
+  ctx.restore();
 }
 
 export function starfield() {

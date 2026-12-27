@@ -9,6 +9,7 @@
     X,
   } from "@lucide/svelte";
   import type { DetailsResult } from "../../data.ts";
+  import { EMERGENCIES, REPORTED_ONLY } from "../../domain/emergency.ts";
   import type { Explorer } from "../../state/explorer.svelte";
   import {
     DASH,
@@ -80,6 +81,8 @@
     result?.kind === "found" ? result.details : undefined,
   );
   const route = $derived(live ? details?.route : f?.route);
+  // The code is about now, not about a replayed time.
+  const emergency = $derived(replay ? undefined : f?.emergency);
   const phase = $derived(f?.plan?.progress(app.second) ?? 0);
   const typeText = $derived(
     text(details?.typeName ?? details?.typeCode ?? f?.meta?.model),
@@ -179,7 +182,8 @@
       onclick={tap}
     >
       <span class="grip" aria-hidden="true"></span>
-      <div class="badge"><Plane /></div>
+      {#if emergency}<div class="badge code">{emergency}</div>
+      {:else}<div class="badge"><Plane /></div>{/if}
       <div class="title">
         <h2>{f.callsign}</h2>
         <small class="operator">{operator}</small>
@@ -215,6 +219,13 @@
       </button>
     </div>
     <div class="detail">
+      {#if emergency}
+        <p id="squawk-notice">
+          <b>{emergency} · {EMERGENCIES[emergency].name}</b>
+          {EMERGENCIES[emergency].explanation}
+          {REPORTED_ONLY}
+        </p>
+      {/if}
       {#if route}
         <div class="route">
           <div>
@@ -300,6 +311,10 @@
           <dd id="reg">{text(details?.registration)}</dd>
           <dt>Type</dt>
           <dd id="type" class="wide">{typeText}</dd>
+          <dt class="squawk-row" title="Transponder code">Squawk</dt>
+          <dd class="squawk-row" id="squawk">
+            {replay ? DASH : text(f.squawk)}
+          </dd>
           <dt class="operator-row">Operator</dt>
           <dd class="operator-row">{text(details?.operator)}</dd>
         </dl>
@@ -354,6 +369,25 @@
     margin: 0;
     letter-spacing: -0.4px;
   }
+  .code {
+    flex: none;
+    background: var(--emergency);
+    color: #1c0508;
+    font: 700 12px var(--mono);
+  }
+  #squawk-notice {
+    margin: 14px 0 0;
+    padding: 9px 11px;
+    border: 1px solid var(--emergency);
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--emergency) 12%, transparent);
+    font-size: 12px;
+    line-height: 1.4;
+  }
+  #squawk-notice b {
+    display: block;
+    color: var(--emergency);
+  }
   #lookup {
     color: var(--muted);
     font-size: 13px;
@@ -401,7 +435,8 @@
   }
   /* The bottom sheet (portrait phones) is short, so the map stays in view and
      its details fit without scrolling: three stats and two facts to a row. The
-     operator is already under the callsign. */
+     operator is already under the callsign, and an emergency code has its
+     notice. */
   @media (max-width: 559px), (max-width: 759px) and (min-height: 551px) {
     #lookup {
       margin: 8px 0;
@@ -427,6 +462,7 @@
     .facts .wide {
       grid-column: 2 / -1;
     }
+    .facts .squawk-row,
     .facts .operator-row {
       display: none;
     }

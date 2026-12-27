@@ -182,6 +182,9 @@ paths:
                 degraded:
                   summary: Reduced service
                   externalValue: fixtures/v1/live-degraded.json
+                emergency:
+                  summary: Aircraft that report the codes 7700, 7600 and 7500
+                  externalValue: fixtures/v1/live-emergency.json
         '304':
           description: |
             Not Modified. The `If-None-Match` value matches the current
@@ -655,6 +658,19 @@ components:
           items:
             type: integer
             enum: [0, 1, 2, 3]
+        sq:
+          type: array
+          description: |
+            Transponder code (squawk) of the last report, four octal digits,
+            for example `1000`. Null if the aircraft reported none. 7500
+            means unlawful interference, 7600 a radio communication failure
+            and 7700 a general emergency: reported by the transponder, not
+            confirmed. A code can change without a new position, so `t` can
+            be the same as before. Optional: a server older than this column
+            does not send it.
+          items:
+            type: [string, 'null']
+            pattern: '^[0-7]{4}$'
         stale:
           type: array
           description: |

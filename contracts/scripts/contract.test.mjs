@@ -37,7 +37,7 @@ test('every fixture in the repository passes', () => {
 test('the spec references one fixture per required case', () => {
   const files = contract.cases.map((c) => c.file).sort();
   for (const name of [
-    'live-full', 'live-delta', 'live-stale', 'live-degraded', 'aircraft', 'aircraft-no-route',
+    'live-full', 'live-delta', 'live-stale', 'live-degraded', 'live-emergency', 'aircraft', 'aircraft-no-route',
     'status', 'trace', 'trace-stale-budget', 'trace-stale-upstream', 'error-bad_request', 'error-not_found', 'error-upstream_unavailable',
     'error-budget_exhausted',
   ]) {
@@ -111,6 +111,19 @@ test('live: accepts every governor tier', () => {
   for (const tier of ['full', 'reduced', 'low', 'exhausted', 'not_started']) {
     assert.deepEqual(errorsFor(FULL, (d) => { d.tier = tier; }), [], tier);
   }
+});
+
+test('live: the squawk column is optional, and a squawk is four octal digits or null', () => {
+  assert.deepEqual(errorsFor(FULL, (d) => delete d.upd.sq), []);
+  for (const bad of ['7800', '770', 7700, ''])
+    assertRejected(FULL, (d) => { d.upd.sq[0] = bad; }, /\/upd\/sq\/0/);
+  assertRejected(FULL, (d) => d.upd.sq.pop(), /equal length/);
+});
+
+test('live: the emergency fixture has every code, a normal, a missing and a stale one', () => {
+  const { sq, stale } = fixture('fixtures/v1/live-emergency.json').upd;
+  assert.deepEqual(sq.filter((_, i) => !stale[i]), ['7700', '1000', '7500', '7600', null]);
+  assert.deepEqual(sq.filter((_, i) => stale[i]), ['7700']);
 });
 
 test('aircraft: rejects a missing nullable field', () => {

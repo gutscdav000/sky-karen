@@ -1013,7 +1013,7 @@ body[data-style="orbit"] {
     translate: none;
   }
   .grip,
-  .identity .badge,
+  .identity .badge:not(.code),
   .route small,
   .model {
     display: none;

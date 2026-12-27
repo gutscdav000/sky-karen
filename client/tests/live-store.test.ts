@@ -25,8 +25,15 @@ describe("readRows and toSample", () => {
       vr: null,
       gnd: true,
       src: 0,
+      sq: null,
       stale: false,
     });
+  });
+
+  test("reads the squawk; a server without the column reports none", () => {
+    expect(readRows(full.upd).map((r) => r.sq)).toEqual(["1000", "4254", null]);
+    const { sq: _, ...older } = full.upd;
+    expect(readRows(older).map((r) => r.sq)).toEqual([null, null, null]);
   });
 
   test("a sample takes the position time, not the snapshot time", () => {
