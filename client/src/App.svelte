@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { PlaneLanding } from "@lucide/svelte";
+  import { PlaneLanding, TowerControl } from "@lucide/svelte";
   import { onMount } from "svelte";
   import { Explorer } from "./state/explorer.svelte";
   import MapViewport from "./rendering/MapViewport.svelte";
@@ -15,6 +15,7 @@
   import PlaybackBar from "./features/playback/PlaybackBar.svelte";
   import LiveLoading from "./features/live-loading/LiveLoading.svelte";
   import OverheadPanel from "./features/overhead/Overhead.svelte";
+  import AirportBoardPage from "./features/airport-board/AirportBoard.svelte";
   import { Overhead } from "./features/overhead/overhead.svelte.ts";
   import {
     browserLocation,
@@ -24,6 +25,7 @@
   import EmergencyPanel from "./features/emergency/EmergencyPanel.svelte";
   import { Emergencies } from "./features/emergency/emergencies.svelte.ts";
   import { Chime, browserAudio } from "./features/emergency/chime.svelte.ts";
+  import { nightDefault } from "./features/day-night/default.ts";
   import { COMPACT_QUERY } from "./compact.ts";
   import { sourceFor, type Flight } from "./data.ts";
   import { followVisibility } from "./data/live/visibility.ts";
@@ -33,6 +35,7 @@
   const app = new Explorer(
     sourceFor(location.search, { tracing, benchFetch: bench?.fetch }),
   );
+  app.night = nightDefault(navigator, location.search);
   // ?probe: a read-only hook for the end-to-end check (tests/e2e/live-e2e.mjs).
   // It reads each flight's drawn position at the current playback time, and
   // which aircraft the renderer got in its last frame.
@@ -117,6 +120,7 @@
   });
   function key(e: KeyboardEvent) {
     if (
+      app.board || // it covers the globe and has its own keys
       e.target instanceof HTMLInputElement ||
       e.ctrlKey ||
       e.metaKey ||
@@ -185,6 +189,16 @@
       {app.activeAirport?.code ?? "Airports"}
     </button>
   {/if}
+  {#if app.mode.kind === "live"}
+    <button
+      id="board-open"
+      title="Airport board: arrivals and departures"
+      aria-label="Airport board: arrivals and departures"
+      onclick={() => app.openBoard()}
+    >
+      <TowerControl size={17} aria-hidden="true" />
+    </button>
+  {/if}
   <aside><i></i>{app.source.label}</aside>
   {#if panels.active}<PanelToggle {app} {panels} />{/if}
 </header>
@@ -214,6 +228,7 @@
   {#if app.mode.kind === "live"}<EmergencyPanel {app} {emergencies} />{/if}
   <EmergencyAlerts {app} {emergencies} />
 {/if}
+{#if app.board}<AirportBoardPage {app} />{/if}
 
 <style>
   #airport-picker {
@@ -226,6 +241,14 @@
   }
   #airport {
     width: 54px;
+  }
+  #board-open {
+    width: 34px;
+    min-height: 34px;
+    flex-shrink: 0;
+    color: var(--accent);
+    border: 1px solid var(--line);
+    background: color-mix(in srgb, var(--accent) 8%, transparent);
   }
   #airport,
   #airport-picker {

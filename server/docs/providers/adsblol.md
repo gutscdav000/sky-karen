@@ -28,8 +28,9 @@ records only behavior that we observed and that the docs omit or contradict.
   1,000 with a free adhoc key, 7,200 with a feeder key.
 - The quota window is a fixed 24 hours aligned to the Unix epoch, not a
   midnight reset. Over quota returns `429` with `Retry-After` in seconds.
-- The client counts its own requests (`ADSB_LOL_DAILY_REQUEST_LIMIT`), because
-  responses carry no remaining-quota header.
+- The client counts its own requests (`ADSB_LOL_DAILY_REQUEST_LIMIT`): when it
+  was written, responses carried no remaining-quota header. They do now (see
+  below), but the client does not read it yet.
 
 ## Undocumented and contradicted behavior
 
@@ -42,8 +43,8 @@ notice.
 | Behavior | Observation | Docs |
 | --- | --- | --- |
 | Invalid key | `401` with the body `invalid api key`. The same request with no key returned `200`. A wrong key is worse than none. | No `401` in the schema. |
-| Quota headers | Successful responses carry no remaining-quota or limit headers. | Not described. |
-| Free-tier burst windows | Sub-day windows (30 s, 1 min, 1 h) exist, but their sizes are published only for sponsor plans. | Sizes not given for free tiers. |
+| Quota headers | On 2026-12-16, none. On 2026-12-27, keyless `/v2/point` answers carried `x-ratelimit-limit`, `x-ratelimit-remaining` and `x-ratelimit-reset`. | Not described. |
+| Free-tier burst windows | Sub-day windows (30 s, 1 min, 1 h) exist, but their sizes are published only for sponsor plans. On 2026-12-27, about 12 metered keyless requests within a minute returned `429`; one request per 15 s did not. | Sizes not given for free tiers. |
 
 ### Trace endpoints (`/1/trace/full/{hex}`, `/1/trace/recent/{hex}`)
 
@@ -68,7 +69,7 @@ for every live aircraft.
 | --- | --- | --- |
 | Quota | The schema marks it `x-quota: free`, so it does not count against the daily quota. The client does not spend its budget on it, but still pauses after a `429`. | Not described outside the schema. |
 | Response shape | The schema types the `200` answer only as `string`. The source code (`adsblol/api`, commit `3c969c8`, `utils/api_routes.py` and `utils/provider.py`) returns a JSON list with one object per callsign: `callsign`, `number`, `airline_code`, `airport_codes` (`EDDF-KJFK` or `unknown`), `_airport_codes_iata`, `_airports` (objects with `name`, `icao`, `iata`, `location`, `countryiso2`, `lat`, `lon`, `alt_feet`, `alt_meters`) and `plausible`. `_airports` leaves out airports it cannot place. | Only `string`. |
-| Live answer | On 2026-12-17 at about 02:19 UTC, three requests (`DLH400`, `UAL1`, `AAL100` and an unknown callsign, keyless) all returned `201 Created` with an empty body (`content-length: 0`). The client treats an empty body as "no routes" and `/aircraft` falls back to the local route database. Recheck later. | `200` with a body. |
+| Live answer | On 2026-12-17 at about 02:19 UTC, three requests (`DLH400`, `UAL1`, `AAL100` and an unknown callsign, keyless) all returned `201 Created` with an empty body (`content-length: 0`). The client treats an empty body as "no routes" and `/aircraft` falls back to the local route database. The same on 2026-12-27, for a batch of 100 callsigns with a local route and one of 100 without. So a batch lookup adds no route to the airport board (F-18), which makes none. Recheck later. | `200` with a body. |
 | Limits | More than 100 planes, or none, returns `400`. The client refuses more than 100 before sending. | Not described. |
 | Cache | ADSB.lol caches an answer for 20 minutes if plausible, 1 minute if not. sky-karen caches per callsign for 6 hours (`ROUTESET_CACHE_TTL_SECS`). | Not described. |
 

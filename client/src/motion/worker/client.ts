@@ -212,13 +212,13 @@ export class WorkerMotion implements MotionEngine {
   /** Puts delivered frame `msg` to use; its old buffer becomes the spare. */
   private use(msg: FrameMessage): void {
     this.next = undefined;
-    // `draw` uses a frame before it asks for the next one.
-    this.used = this.requests;
     try {
       this.table.apply(msg);
     } catch (e) {
       return this.fail((e as Error).message);
     }
+    // `draw` uses a frame before it asks for the next one.
+    this.used = this.requests;
     const f = this.frame;
     if (f.capacity > 0 && !f.detached) this.spare = f.buffer;
     f.attach(msg.buffer);

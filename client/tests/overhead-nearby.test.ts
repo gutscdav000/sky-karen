@@ -78,7 +78,7 @@ describe("the circle", () => {
     const near = plane("near", { ...hidden, lat: 0.3 });
     expect(search([near])).toEqual({ candidates: [], pending: true });
     // Reported just outside, it may still be drawn inside: positions are late.
-    expect(search([plane("a", { ...hidden, lat: 0.5 })]).pending).toBe(true);
+    expect(search([plane("a", { ...hidden, lat: 0.9 })]).pending).toBe(true);
     expect(search([plane("a", { ...hidden, lat: 2 })]).pending).toBe(false);
     expect(
       search([plane("a", { ...hidden, lat: 0.3, stale: true })]).pending,
@@ -212,20 +212,47 @@ describe("what a candidate shows", () => {
     });
     expect(find([f])[0]).toMatchObject({
       callsign: "3C6444",
-      type: "A320",
+      typeCode: "A320",
+      typeName: undefined,
       operator: undefined,
       route: "EDDF → LEMD",
       altitudeFt: 35000,
     });
     const details = {
       operator: "Lufthansa",
-      typeName: "Airbus A320-214",
+      typeCode: "A20N",
+      typeName: "Airbus A320-251N",
       route: null,
       sources: [],
     };
     expect(find([f], 25, { details: () => details })[0]).toMatchObject({
       operator: "Lufthansa",
-      type: "Airbus A320-214",
+      typeCode: "A20N",
+      typeName: "Airbus A320-251N",
+    });
+  });
+
+  test("loaded details with a model but no type code keep the feed's code", () => {
+    const details = () => ({
+      operator: "Lufthansa",
+      typeName: "Airbus A320-214",
+      route: null,
+      sources: [],
+    });
+    const at = { lat: 0.1, lon: 0 };
+    const meta = { model: "A320" };
+    expect(
+      find([plane("a", { ...at, meta })], 25, { details })[0],
+    ).toMatchObject({
+      operator: "Lufthansa",
+      typeCode: "A320",
+      typeName: "Airbus A320-214",
+    });
+    // Without a code in the feed either, only the model is known.
+    expect(find([plane("a", at)], 25, { details })[0]).toMatchObject({
+      operator: "Lufthansa",
+      typeCode: undefined,
+      typeName: "Airbus A320-214",
     });
   });
 

@@ -397,13 +397,17 @@ export class LiveSource implements FlightSource {
 
   drawn(): DrawnState {
     const f = (this.states ??= new MotionFrame(new Map(), 0));
+    // No time yet: the motion worker has not delivered its first frame.
+    const atS = Number.isNaN(f.time) ? undefined : f.time;
     return {
-      // No time yet: the motion worker has not delivered its first frame.
-      behindS: Number.isNaN(f.time)
-        ? this.renderDelayS()
-        : // Not from the clock: each reading of it moves its correction on.
-          this.now() + this.clockOffsetS - f.time,
-      held: this.heldFrame,
+      atS,
+      behindS:
+        atS === undefined
+          ? this.renderDelayS()
+          : // Not from the clock: each reading of it moves its correction on.
+            this.now() + this.clockOffsetS - atS,
+      // Without aircraft no frame is drawn, and nothing is held.
+      held: !!this.hold || (this.heldFrame && this.store.rows.size > 0),
       position: (id) => this.positionIn(f, id),
       telemetry: (id) => this.telemetryIn(f, id),
     };

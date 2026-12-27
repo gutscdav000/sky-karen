@@ -1,4 +1,3 @@
-import { globeHeight } from "../height.ts";
 import { geoEquirectangular } from "d3-geo";
 import {
   CanvasTexture,
@@ -109,6 +108,7 @@ export function annotate(
   flights: readonly Flight[],
   t: number,
   regionBlend: number,
+  heightScale: number,
   /** The route of a flight without one of its own (live data). */
   extraRoute?: Route,
 ) {
@@ -116,7 +116,7 @@ export function annotate(
   const amber = style === "altitude";
   const accent = amber ? "#ffc16a" : "#56e4ff";
   if (style === "blue-hour" && f) {
-    const plane = project(positionPoint(f.position(t), globeHeight), camera);
+    const plane = project(positionPoint(f.position(t), heightScale), camera);
     if (plane) {
       ctx.save();
       ctx.strokeStyle = "#56e4ff88";
@@ -182,14 +182,14 @@ export function annotate(
     }
     ctx.restore();
   }
-  drawEmergencies(ctx, camera, f, flights, t, labels);
+  drawEmergencies(ctx, camera, f, flights, t, labels, heightScale);
   if (!amber) return;
   ctx.font = '11px "IBM Plex Mono"';
   const ordered = f ? [f, ...flights.filter((other) => other !== f)] : flights;
   for (const flight of ordered) {
     const position = flight.position(t);
     if (position.opacity === 0) continue;
-    const point = positionPoint(position, globeHeight);
+    const point = positionPoint(position, heightScale);
     const plane = project(point, camera);
     if (!plane) continue;
     const base = project(point.normalize(), camera);
@@ -232,6 +232,7 @@ function drawEmergencies(
   flights: readonly Flight[],
   t: number,
   labels: { x: number; y: number }[],
+  heightScale: number,
 ) {
   ctx.save();
   ctx.font = 'bold 12px "IBM Plex Mono",monospace';
@@ -240,7 +241,7 @@ function drawEmergencies(
   const draw = (flight: Flight) => {
     const position = flight.position(t);
     if (position.opacity === 0) return;
-    const at = project(positionPoint(position, globeHeight), camera);
+    const at = project(positionPoint(position, heightScale), camera);
     if (!at) return;
     const { x } = at;
     const radius = flight === selected ? 24 : 16;

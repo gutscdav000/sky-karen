@@ -28,6 +28,7 @@ import {
   type ScrubPhase,
   type ScrubRange,
 } from "../features/playback/scrub.ts";
+import { globeHeight } from "../rendering/height.ts";
 import type { Style } from "../rendering/themes/styles.ts";
 import {
   RouteSelection,
@@ -45,8 +46,12 @@ import {
   type Filters,
 } from "../features/flight-filter/filter.ts";
 import type { SharedView } from "../features/share/link.ts";
+import { airportByCode } from "../features/flight-search/airports.ts";
 /** Seconds between trace refreshes while flight mode stays open (the server caches 5 min). */
 export const TRACE_REFRESH_S = 300;
+
+/** Whether the camera may fly to a new view, or must jump. */
+const animates = () => !matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** Flight mode with a found trace: what the playback bar shows, each frame. */
 export interface ScrubView {
@@ -92,6 +97,8 @@ export class Explorer {
   /** The source's render delay, read again after each source update. */
   private renderDelay = $state<number | undefined>();
   style = $state<Style>("blue-hour");
+  /** Shade the night side of the globe (F-26). */
+  night = $state(false);
   playing = $state(!matchMedia("(prefers-reduced-motion: reduce)").matches);
   mode = $state.raw<Mode>({ kind: "live" });
   /** Flight mode only: the trace request of the tracked aircraft. */
@@ -350,6 +357,8 @@ export class Explorer {
    */
   restore(view: SharedView) {
     if (view.filters) this.setFilters(view.filters);
+    const board = view.board && airportByCode(view.board);
+    if (board) this.openBoard(board);
     if (view.cam && !view.chase) this.scene?.orbit.setView(view.cam);
     this.pending = view.sel ? view : undefined;
     this.applyPending();
@@ -361,7 +370,7 @@ export class Explorer {
     this.pending = undefined;
     if (this.hides(f.icao24)) return;
     this.select(f, true);
-    if (view.flight && this.canTrack) {
+    if (view.flight && this.canTrack && !this.board) {
       // A found trace would frame itself: the link's camera wins.
       this.holdCamera = !!view.cam;
       this.track(f.icao24);
@@ -379,6 +388,7 @@ export class Explorer {
       flight: mode.kind === "flight" || undefined,
       at: mode.kind === "flight" ? (mode.at ?? undefined) : undefined,
       filters: this.filters === NO_FILTERS ? undefined : this.filters,
+      board: this.board?.airport?.code,
     };
   }
   /** Clear the selection, for example when the aircraft left the feed. */
@@ -408,7 +418,9 @@ export class Explorer {
   /**
    * Tell a live source what is in view. Called every frame; cheap. A filter
    * causes no request: after it ended a chase, the box stays the one of the
-   * chase until the camera moves or another aircraft is chosen.
+   * chase until the camera moves or another aircraft is chosen. The airport
+   * board needs the whole world, which is also the cheapest request: without
+   * a box, the server follows no small area.
    */
   syncFocus() {
     const { chosen, scene, hiddenChase: held } = this;
@@ -419,9 +431,11 @@ export class Explorer {
       this.hiddenChase = undefined;
     this.source.focus?.({
       bbox:
-        (this.hiddenChase && chosen
-          ? chaseBox(chosen.position(this.time))
-          : scene?.viewBox(this.selected, this.time)) ?? null,
+        (this.board
+          ? null
+          : this.hiddenChase && chosen
+            ? chaseBox(chosen.position(this.time))
+            : scene?.viewBox(this.selected, this.time)) ?? null,
       // A linked aircraft that is not in the feed yet: ask for it. One that a
       // filter hides stays in the request, so a filter never causes a poll.
       sel: this.chosen?.icao24 ?? this.pending?.sel ?? null,
@@ -430,6 +444,16 @@ export class Explorer {
   /** The playback time, in seconds of the source's clock. */
   get now() {
     return this.time;
+  }
+  /**
+   * The time of the day/night shading, Unix seconds: the scrubbed time in the
+   * simulator (on today's UTC date) and in flight history, else the current
+   * time, not the delayed one of the live aircraft.
+   */
+  get solarTime(): number {
+    const now = Date.now() / 1000;
+    if (this.mode.kind === "sim") return now - (now % 86400) + this.time;
+    return (this.mode.kind === "flight" ? this.mode.at : null) ?? now;
   }
   /** The simulator or flight playback speed; live data always runs at real time. */
   get speed() {
@@ -521,9 +545,7 @@ export class Explorer {
     if (!trace || !this.scene) return;
     if (this.chasing) this.chase(false);
     this.scene.setTrace(trace);
-    this.scene.frameTrace(
-      !matchMedia("(prefers-reduced-motion: reduce)").matches,
-    );
+    this.scene.frameTrace(animates());
   }
   /** Data sources to credit for the trace on screen; empty without one. */
   get traceAttribution(): readonly string[] {
@@ -695,6 +717,8 @@ export class Explorer {
     this.second = this.time = t;
   }
   local = $state(false);
+  /** How much the globe exaggerates aircraft height now. */
+  heightScale = $state(globeHeight);
   previewTampa() {
     // The simulated arrival crosses the airport in seconds. Start on both aircraft.
     this.playing = false;
@@ -712,6 +736,15 @@ export class Explorer {
     this.open = false;
   }
   activeAirport = $state.raw<Airport>();
+  /** The airport board (F-18) while it is open; no airport until one is picked. */
+  board = $state.raw<{ readonly airport?: Airport } | undefined>();
+  /** Opens the board, or switches its airport. Live mode only; the camera stays. */
+  openBoard(airport = this.activeAirport) {
+    if (this.mode.kind === "live") this.board = { airport };
+  }
+  closeBoard() {
+    this.board = undefined;
+  }
   airport(port: Airport) {
     this.activeAirport = port;
     if (this.chasing) this.chase(false);
@@ -761,9 +794,14 @@ export class Explorer {
   frameRoute() {
     if (this.chasing) this.chase(false);
     if (!this.selected) return;
-    this.scene?.orbit.frame(
-      flightTrack(this.selected, this.time),
-      !matchMedia("(prefers-reduced-motion: reduce)").matches,
-    );
+    this.scene?.orbit.frame(flightTrack(this.selected, this.time), animates());
+  }
+  /**
+   * Fly to a drawn position, at regional zoom, once: the camera does not
+   * follow. A position that is not valid or not drawn leaves the camera.
+   */
+  center({ lon, lat, opacity = 1 }: Position) {
+    if (!(Math.abs(lon) <= 180 && Math.abs(lat) <= 90 && opacity > 0)) return;
+    this.scene?.orbit.regional([lon, lat], animates());
   }
 }

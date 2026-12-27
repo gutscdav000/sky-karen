@@ -95,6 +95,16 @@ m = \tfrac12 v_z + \tfrac12 s,\qquad m \leftarrow \begin{cases}0 & \text{if } \m
 
 The jump $\Delta$ decays: $\mathbf p_\text{drawn}=\text{normalize}\big(\mathbf p+\Delta\,e^{-(\tau-\tau_0)/1.5\,\text{s}}\big)$. Over 20 km, the old and new positions cross-fade in 0.4 s.
 
+### Airport board: when will it land?
+
+The ETA of an inbound aircraft, at great-circle distance $d$ from the airport and ground speed $g$, is the direct flight plus a delay for slowing down and for the approach path:
+
+```math
+t = \frac{d}{g} + 12\,\text{min}\cdot\frac{\min(d,\ 120\,\text{km})}{120\,\text{km}}
+```
+
+Farther out than 300 km, a climbing aircraft counts as flying at 200 m/s or more. The two constants are a fit to 72 landings at Atlanta, Frankfurt, Heathrow and Los Angeles. When we fitted them without the airport under test, the median error was 2.2 min in the last 30 min before landing and 5.6 min from 1 to 3 h before. Heathrow is worse: 9.9 min from 1 to 3 h. Before the page was built, we measured route coverage, ETA error and API usage, and decided to go ahead: [docs/airport-board-feasibility.md](docs/airport-board-feasibility.md).
+
 ## On the globe
 
 ![Placing a jet, and which map you see at each camera distance](assets/readme/globe.svg)
@@ -116,6 +126,12 @@ d_R=\text{clamp}\Big(\frac{2\pi f}{8192},\ 0.42,\ 0.95\Big),\qquad z=\log_2\frac
 ```
 
 Globe textures are equirectangular: $u = (\lambda + 180°)/360°$, $v = (90° - \varphi)/180°$.
+
+The Sun is overhead at $(\varphi_s, \lambda_s)$, with $n$ the days since 2000-01-01 12:00 UTC:
+
+```math
+\begin{aligned}g&=357.528°+0.9856003°\,n,\qquad \varepsilon=23.439°-0.0000004°\,n\\ \ell&=280.46°+0.9856474°\,n+1.915°\sin g+0.02°\sin 2g\\ \varphi_s&=\arcsin(\sin\varepsilon\sin\ell),\qquad \lambda_s=\text{atan2}(\cos\varepsilon\sin\ell,\ \cos\ell)-(280.46062°+360.98564737°\,n)\end{aligned}
+```
 
 Controls and live behaviour: [client/README.md](client/README.md).
 
