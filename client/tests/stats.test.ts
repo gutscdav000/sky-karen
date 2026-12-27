@@ -94,10 +94,41 @@ describe("StatsTally", () => {
     expect(s.speed).toMatchObject({ known: 2, unknown: 2 });
     expect(s.operators).toEqual({ known: 0, unknown: 3, top: [] });
     expect(s.types).toEqual({ known: 0, unknown: 4, top: [], military: [] });
-    // Not in the client's data: absent, not zero.
+    // No squawk is known, or not in the client's data: absent, not zero.
     expect(s.emergencies).toBeUndefined();
     expect(s.countries).toBeUndefined();
     expect(s.aircraft.withoutPosition).toBeUndefined();
+  });
+
+  test("the region lists the reported emergency squawks, as the server does", () => {
+    const tally = new StatsTally();
+    const sky: [string, string | undefined, Telemetry?][] = [
+      ["000003", "7700"],
+      ["000001", "7500", { onGround: true }],
+      ["000002", "7600"],
+      ["000004", "1000"],
+      ["000005", undefined],
+      // Too old to count, also with a code.
+      ["000006", "7700", { stale: true }],
+    ];
+    for (const [icao24, squawk, telemetry] of sky)
+      tally.add({ ...flight(icao24), squawk }, at(1, 2, telemetry));
+    const e = tally.finish().emergencies!;
+    expect(e).toMatchObject({ known: 4, unknown: 1, count: 3 });
+    expect(e.aircraft.map((a) => [a.icao24, a.squawk])).toEqual([
+      ["000001", "7500"],
+      ["000002", "7600"],
+      ["000003", "7700"],
+    ]);
+  });
+
+  test("a long list of emergencies is cut at 20, and counts them all", () => {
+    const tally = new StatsTally();
+    for (let i = 0; i < 25; i++)
+      tally.add({ ...flight(`0000${i + 10}`), squawk: "7700" }, at(0, 0));
+    const e = tally.finish().emergencies!;
+    expect(e.count).toBe(25);
+    expect(e.aircraft).toHaveLength(20);
   });
 
   test("a band holds its lower end, as the filter does", () => {

@@ -76,11 +76,13 @@ async function desktop(browser, url) {
   await drawn(page, 3);
   assert.equal(await page.locator("article h2").textContent(), "DLH4AB");
 
-  // The region: what the map has, without squawks.
+  // The region: what the map has, with the squawks of the live feed (F-22).
   await show(page);
   await dialog.getByRole("button", { name: "Map region" }).click();
   await dialog.getByText(/Map region ·\s+[^·]+·\s+Update/).waitFor();
-  assert.match(await dialog.innerText(), /the map's data has no squawks/);
+  const region = await dialog.innerText();
+  assert.match(region, /None reported: no aircraft with a known squawk/);
+  assert.match(region, /Squawk known for \d of \d aircraft/);
   await dialog.getByRole("button", { name: "Close statistics" }).click();
   await dialog.waitFor({ state: "hidden" });
   await done();
