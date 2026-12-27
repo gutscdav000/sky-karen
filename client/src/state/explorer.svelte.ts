@@ -745,6 +745,13 @@ export class Explorer {
     if (this.chasing) this.scene?.orbit.frame(flightTrack(f, this.time), false);
     else if (!keepView) this.frameRoute();
   }
+  /** Selects a loaded aircraft. If a filter hides it, the filters reset. */
+  reveal(icao24: string) {
+    const f = this.flights.find((f) => f.icao24 === icao24);
+    if (!f) return;
+    if (this.hides(icao24)) this.resetFilters();
+    this.select(f);
+  }
   chase(active: boolean) {
     if (active && !this.selected) return;
     this.chasing = active;

@@ -44,9 +44,11 @@ import { AircraftDetailsCache } from "./aircraft.ts";
 import { loadTrace } from "./trace.ts";
 import { nextRequestBox } from "./coverage.ts";
 import { FEET_PER_METRE } from "../../domain/earth.ts";
+import { emergencyOf, type EmergencyCode } from "../../domain/emergency.ts";
 import type { TraceResult } from "../../domain/trace.ts";
 
 const KNOTS_PER_MPS = 3600 / 1852;
+const STALE = MOTION_PHASES.indexOf("stale");
 const FPM_PER_MPS = 60 * FEET_PER_METRE;
 /** OpenSky `position_source` codes (contract column `src`). */
 const POSITION_SOURCES: readonly PositionSource[] = [
@@ -124,19 +126,23 @@ export interface LivePorts {
 }
 
 /**
- * One live aircraft. A new object replaces it when its callsign or metadata
- * changes; only its cached `slot` changes in place.
+ * One live aircraft. A new object replaces it when its callsign, metadata or
+ * squawk changes; only its cached `slot` changes in place.
  */
 class LiveFlight implements Flight {
   readonly route = null;
   /** Its last known MotionFrame slot, or -1; see `LiveFleetFrame.slotOf`. */
   slot = -1;
+  readonly emergency: EmergencyCode | undefined;
   constructor(
     readonly icao24: string,
     readonly callsign: string,
     readonly meta: FlightMeta | undefined,
+    readonly squawk: string | undefined,
     readonly source: LiveSource,
-  ) {}
+  ) {
+    this.emergency = emergencyOf(squawk);
+  }
   position(t: number): Position {
     return this.source.positionOf(this.icao24, t);
   }
@@ -251,6 +257,8 @@ export class LiveSource implements FlightSource {
   private readonly aircraft: AircraftDetailsCache;
   private readonly poller: LivePoller;
   private readonly byId = new Map<string, LiveFlight>();
+  /** The rows with an emergency code, stale or not: few. See `frame`. */
+  private emergencies: LiveRow[] = [];
   private list: readonly Flight[] = [];
   private readonly listeners = new Set<() => void>();
   private state: FeedState = {
@@ -629,15 +637,18 @@ export class LiveSource implements FlightSource {
     this.heldFrame = !!this.hold || !engine.current;
     this.inFrame = true;
     try {
-      // The model drops an aircraft once its stale fade ends.
-      let dropped = false;
+      // The model drops an aircraft once its stale fade ends, and an
+      // emergency code goes out of date with its last report.
+      let changed = this.emergencies.some(
+        (row) => this.byId.get(row.id)?.squawk !== this.squawkOf(row),
+      );
       for (const id of this.byId.keys())
         if (!this.model.has(id)) {
           this.store.rows.delete(id);
           this.store.meta.delete(id);
-          dropped = true;
+          changed = true;
         }
-      if (dropped) this.rebuild();
+      if (changed) this.rebuild();
       this.updateReady();
     } finally {
       this.inFrame = false;
@@ -653,9 +664,8 @@ export class LiveSource implements FlightSource {
   private updateReady(): void {
     let fresh = false;
     const f = this.states;
-    const stale = MOTION_PHASES.indexOf("stale");
     for (let i = 0; f && i < f.count; i++)
-      if (f.drawn[i] && f.opacity[i] > 0 && f.phase[i] !== stale) {
+      if (f.drawn[i] && f.opacity[i] > 0 && f.phase[i] !== STALE) {
         fresh = true;
         break;
       }
@@ -670,9 +680,11 @@ export class LiveSource implements FlightSource {
   /** Rebuild the flight list from the store; keeps unchanged Flight objects. */
   private rebuild(): void {
     const next = new Map<string, LiveFlight>();
+    this.emergencies = [];
     for (const row of this.store.rows.values()) {
       if (!this.model.has(row.id)) continue;
       next.set(row.id, this.flightFor(row));
+      if (emergencyOf(row.sq)) this.emergencies.push(row);
     }
     const changed =
       next.size !== this.byId.size ||
@@ -683,13 +695,32 @@ export class LiveSource implements FlightSource {
     this.emit();
   }
 
+  /**
+   * The squawk of a row while its data is current. An emergency code also ends
+   * when the aircraft is drawn as stale: the feed itself can have stopped.
+   */
+  private squawkOf(row: LiveRow): string | undefined {
+    if (row.stale || row.sq === null) return undefined;
+    if (emergencyOf(row.sq) && this.states) {
+      const i = this.states.indexOf(row.id);
+      if (i >= 0 && this.states.phase[i] === STALE) return undefined;
+    }
+    return row.sq;
+  }
+
   private flightFor(row: LiveRow): LiveFlight {
     const callsign = row.cs?.trim() || row.id.toUpperCase();
     const meta = flightMeta(this.store.meta.get(row.id));
+    const squawk = this.squawkOf(row);
     const old = this.byId.get(row.id);
-    if (old && old.callsign === callsign && sameMeta(old.meta, meta))
+    if (
+      old &&
+      old.callsign === callsign &&
+      old.squawk === squawk &&
+      sameMeta(old.meta, meta)
+    )
       return old;
-    return new LiveFlight(row.id, callsign, meta, this);
+    return new LiveFlight(row.id, callsign, meta, squawk, this);
   }
 
   /**

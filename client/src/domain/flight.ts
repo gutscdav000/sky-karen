@@ -1,4 +1,5 @@
 import type { Category } from "./category.ts";
+import type { EmergencyCode } from "./emergency.ts";
 
 /** Longitude and latitude in degrees. */
 export type Point = [number, number];
@@ -139,6 +140,13 @@ export interface Flight {
   meta?: FlightMeta;
   route?: Route | null;
   plan?: FlightPlan;
+  /**
+   * Live sources only: the transponder code (squawk) of the last report, four
+   * octal digits. Missing if none was reported or the data is stale.
+   */
+  squawk?: string;
+  /** `squawk`, if it is an emergency code: the renderers mark the aircraft. */
+  emergency?: EmergencyCode;
   position(t: number): Position;
   /**
    * Flight mode only: true when `position` is the recorded position at the

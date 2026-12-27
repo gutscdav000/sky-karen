@@ -530,7 +530,7 @@ describe("in the app", () => {
       }
       expect(html).toMatch(/not (a )?confirmed/i);
     }
-    expect(alerts.body).toContain('role="alert"');
+    expect(alerts.body).toContain('aria-live="assertive"');
     const card = (id: string) => {
       app.select(app.flights.find((f) => f.icao24 === id));
       return render(FlightCard, { props: { app } }).body;

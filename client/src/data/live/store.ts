@@ -20,6 +20,8 @@ export interface LiveRow {
   vr: number | null;
   gnd: boolean;
   src: number;
+  /** Transponder code, four octal digits, or null if none was reported. */
+  sq: string | null;
   /** No position fresher than 60 s: fade it out, do not dead-reckon it. */
   stale: boolean;
 }
@@ -38,6 +40,7 @@ export function readRows(c: LiveColumns): LiveRow[] {
     vr: c.vr[i] ?? null,
     gnd: c.gnd[i] === 1,
     src: c.src[i],
+    sq: c.sq?.[i] ?? null,
     stale: c.stale[i] === 1,
   }));
 }

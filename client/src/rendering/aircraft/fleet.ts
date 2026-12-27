@@ -1,6 +1,13 @@
 import * as T from "three";
 
+import { EMERGENCY_COLOR } from "../../domain/emergency.ts";
 import { jetGeometry } from "./jet.ts";
+
+/** The emergency colour as GLSL numbers. */
+const ALERT_RGB = new T.Color(EMERGENCY_COLOR)
+  .toArray()
+  .map((c) => c.toFixed(4))
+  .join(",");
 
 /**
  * Write a column-major matrix that lays a unit quad on the tangent plane at
@@ -90,27 +97,32 @@ export function createFleet(capacity: number, detailed = false) {
   const alphas = new Float32Array(capacity).fill(1);
   const alpha = new T.InstancedBufferAttribute(alphas, 1);
   mesh.geometry.setAttribute("instanceOpacity", alpha);
+  // 1 for an aircraft with an emergency code, else 0.
+  const alerts = new Float32Array(capacity);
+  const alert = new T.InstancedBufferAttribute(alerts, 1);
+  mesh.geometry.setAttribute("instanceAlert", alert);
   material.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace(
         "#include <common>",
-        "#include <common>\nattribute float instanceOpacity;\nvarying float vInstanceOpacity;",
+        "#include <common>\nattribute float instanceOpacity;\nvarying float vInstanceOpacity;\nattribute float instanceAlert;\nvarying float vInstanceAlert;",
       )
       .replace(
         "#include <begin_vertex>",
-        "#include <begin_vertex>\nvInstanceOpacity = instanceOpacity;",
+        "#include <begin_vertex>\nvInstanceOpacity = instanceOpacity;\nvInstanceAlert = instanceAlert;",
       );
     shader.fragmentShader = shader.fragmentShader
       .replace(
         "#include <common>",
-        "#include <common>\nvarying float vInstanceOpacity;",
+        "#include <common>\nvarying float vInstanceOpacity;\nvarying float vInstanceAlert;",
       )
       .replace(
         "#include <color_fragment>",
-        "#include <color_fragment>\ndiffuseColor.a *= vInstanceOpacity;",
+        `#include <color_fragment>\ndiffuseColor.a *= vInstanceOpacity;\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(${ALERT_RGB}), vInstanceAlert * 0.8);`,
       );
   };
-  let faded = false;
+  let faded = false,
+    alerted = false;
   return {
     capacity,
     mesh,
@@ -131,6 +143,13 @@ export function createFleet(capacity: number, detailed = false) {
       alphas[i] = opacity;
       faded = true;
     },
+    /** Paint instance i in the emergency colour, or its own. */
+    alert(i: number, on: boolean) {
+      const value = on ? 1 : 0;
+      if (alerts[i] === value) return;
+      alerts[i] = value;
+      alerted = true;
+    },
     /** Upload the first `mesh.count` instances: only those are drawn. */
     commit() {
       const n = mesh.count;
@@ -138,7 +157,8 @@ export function createFleet(capacity: number, detailed = false) {
       if (n === 0) return;
       upload(mesh.instanceMatrix, n * 16);
       if (faded) upload(alpha, n);
-      faded = false;
+      if (alerted) upload(alert, n);
+      faded = alerted = false;
     },
     dispose() {
       mesh.geometry.dispose();

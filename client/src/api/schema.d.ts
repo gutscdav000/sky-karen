@@ -315,6 +315,16 @@ export interface components {
              */
             src: (0 | 1 | 2 | 3)[];
             /**
+             * @description Transponder code (squawk) of the last report, four octal digits,
+             *     for example `1000`. Null if the aircraft reported none. 7500
+             *     means unlawful interference, 7600 a radio communication failure
+             *     and 7700 a general emergency: reported by the transponder, not
+             *     confirmed. A code can change without a new position, so `t` can
+             *     be the same as before. Optional: a server older than this column
+             *     does not send it.
+             */
+            sq?: (string | null)[];
+            /**
              * @description Stale flag. 1 if the aircraft has no position fresher than 60
              *     seconds (server_time - t > 60), else 0. The client shows a stale
              *     aircraft as fading and does not dead-reckon it.

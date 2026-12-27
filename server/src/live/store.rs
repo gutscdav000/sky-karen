@@ -22,6 +22,8 @@
 //!   rejected and counted. After
 //!   [`StoreConfig::max_consecutive_rejections`] rejections in a row, the store
 //!   assumes its old sample was the bad one and restarts the track.
+//! - A new transponder code counts even when the row's position does not: the
+//!   aircraft keeps its samples and is in the change set.
 //! - An aircraft is removed when its newest sample is older than
 //!   [`StoreConfig::retention`] at snapshot time.
 
@@ -175,11 +177,24 @@ impl TrackedAircraft {
         self.stale
     }
 
-    /// The last row that changed this aircraft's samples: callsign, squawk,
-    /// category and the like.
+    /// The last row that changed this aircraft's samples: callsign, category
+    /// and the like. Its squawk and contact time can be from a newer row.
     #[must_use]
     pub const fn latest_report(&self) -> &AircraftState {
         &self.latest
+    }
+
+    /// Takes a new squawk from a row heard after the last one, whether or not
+    /// the row has a usable position. Returns whether the squawk changed.
+    fn hear_squawk(&mut self, state: &AircraftState) -> bool {
+        if state.squawk == self.latest.squawk
+            || state.last_contact_at <= self.latest.last_contact_at
+        {
+            return false;
+        }
+        self.latest.squawk = state.squawk;
+        self.latest.last_contact_at = state.last_contact_at;
+        true
     }
 
     fn update(&self) -> Update {
@@ -428,6 +443,11 @@ impl AircraftStore {
         counts: &mut Counts,
     ) {
         let icao24 = state.icao24;
+        if let Some(tracked) = self.aircraft.get_mut(&icao24)
+            && tracked.hear_squawk(state)
+        {
+            changes.upsert(icao24, tracked.update());
+        }
         let (Some(time), Some(position)) = (state.last_position_at, state.position) else {
             counts.without_position += 1;
             return;
