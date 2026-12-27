@@ -94,6 +94,16 @@ test("inbound are the airborne aircraft whose route ends here, soonest first", (
   expect(rows[0].eta!.atS).toBeGreaterThan(NOW);
 });
 
+test("the order is by arrival time, not by distance", () => {
+  const to = { from: "EGLL", to: "EDDF" };
+  const rows = inbound([
+    { id: "000001", ...to, km: 100, t: { speed: 100 } },
+    { id: "000002", ...to, km: 150, t: { speed: 450 } },
+  ]);
+  expect(rows.map((r) => r.icao24)).toEqual(["000002", "000001"]);
+  expect(rows[0].distanceM).toBeGreaterThan(rows[1].distanceM);
+});
+
 test("a flight number that goes out and back is inbound only on its way back", () => {
   const loop = { from: "EDDF", to: "EDDF" };
   const board = airportBoard(
@@ -277,11 +287,48 @@ test("departures stay listed while tracked, the latest first; another callsign o
   expect(ids([first], [second])).toEqual(["000002"]); // left the feed
   expect(ids([first], [{ ...away, cs: "DLH2" }])).toEqual([]);
   expect(ids([first], [{ ...away, t: { onGround: true } }])).toEqual([]);
-  // Out and back under one callsign, with its landing elsewhere not seen.
-  const loop = { ...first, to: "EDDF" };
-  const back = departures([loop], [{ ...loop, km: 300, t: { track: 180 } }]);
-  expect(back.departures).toEqual([]);
-  expect(back.inbound).toHaveLength(1);
+});
+
+/** Out of Frankfurt and back under one callsign. */
+const loop = { id: "000001", from: "EDDF", to: "EDDF" };
+const out = { ...loop, km: 12, t: climbing };
+
+test("an aircraft on its way back stays inbound until it lands", () => {
+  // Its landing elsewhere was not seen.
+  const states: Plane[][] = [
+    [out],
+    [{ ...loop, km: 300 }],
+    [{ ...loop, km: 100 }],
+    [{ ...loop, km: 40, t: { altitude: 9000, verticalRate: -1500 } }],
+    // On the downwind leg of the approach.
+    [{ ...loop, km: 20, t: { track: 0, altitude: 5000 } }],
+  ];
+  for (let n = 2; n <= states.length; n++) {
+    const board = departures(...states.slice(0, n));
+    expect(board.departures).toEqual([]);
+    expect(board.inbound).toHaveLength(1);
+  }
+});
+
+test("a way back that nobody watched ends the departure when the aircraft descends", () => {
+  const log = new DepartureLog();
+  log.observe(input([out]));
+  log.observe(input([{ ...loop, km: 300 }], { airport: LHR }));
+  const near = input([{ ...loop, km: 100, t: { verticalRate: -1500 } }]);
+  log.observe(near);
+  const board = airportBoard(near, log.at(FRA));
+  expect(board.departures).toEqual([]);
+  expect(board.inbound).toHaveLength(1);
+});
+
+test("a departure that turns back over the airport while it climbs is still a departure", () => {
+  const board = departures(
+    [out],
+    [{ ...out, km: 30, t: { ...climbing, track: 180 } }],
+    [{ ...loop, km: 200, t: { track: 0 } }],
+  );
+  expect(board.departures).toHaveLength(1);
+  expect(board.inbound).toEqual([]);
 });
 
 test("the log keeps airports apart", () => {
