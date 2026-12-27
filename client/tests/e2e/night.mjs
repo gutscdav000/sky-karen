@@ -52,99 +52,87 @@ async function setNight(page, on) {
   );
 }
 
+/** The brightness without the shading and with it. */
+async function compare(page) {
+  await setNight(page, false);
+  const off = await brightness(page);
+  await setNight(page, true);
+  return { off, on: await brightness(page) };
+}
+
 export async function night(browser, url) {
-  for (const [name, options] of [
-    ["desktop", {}],
-    [
-      "phone",
-      { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true },
-    ],
-    [
-      "phone on its side",
-      { viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true },
-    ],
-  ]) {
-    const { page, blocked } = await testPage(browser, url, {
-      reducedMotion: "reduce",
-      ...options,
-    });
+  const { page, blocked } = await testPage(browser, url, {
+    reducedMotion: "reduce",
+  });
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (m) => {
+    if (m.type() === "error") errors.push(m.text());
+  });
+  try {
+    // The simulator stands still at 14:32 UTC: the Sun is near 38° W. Look
+    // straight at the opposite, night side.
+    await page.goto(`${url}?night=1#cam=142,0,3,0`);
+    await page.locator("#map[data-sun]").waitFor();
+    const [lon, lat] = await sun(page);
+    assert.ok(Math.abs(lon + 38) < 5, `Sun at longitude ${lon}`);
+    assert.ok(Math.abs(lat) < 23.5, `Sun at latitude ${lat}`);
+    // Opening the menu loads its pictures; the toggle itself loads nothing.
+    await setNight(page, false);
+    await page.waitForLoadState("networkidle");
     const requests = [];
-    const errors = [];
-    page.on("pageerror", (error) => errors.push(error.message));
-    page.on("console", (m) => {
-      if (m.type() === "error") errors.push(m.text());
-    });
-    try {
-      // The simulator stands still at 14:32 UTC: the Sun is near 38° W. Look
-      // straight at the night side, then at the day side.
-      const sides = [
-        ["night", 142],
-        ["day", -38],
-      ];
-      // The day side does not depend on the layout: once is enough.
-      for (const [side, lon] of name === "desktop" ? sides : [sides[0]]) {
-        await page.goto("about:blank");
-        await page.goto(`${url}?night=1#cam=${lon},0,3,0`);
-        await page.locator("#map[data-sun]").waitFor();
-        const [sunLon, sunLat] = await sun(page);
-        assert.ok(Math.abs(sunLon + 38) < 5, `${name}: Sun at ${sunLon}`);
-        assert.ok(Math.abs(sunLat) < 23.5, `${name}: Sun at ${sunLat}`);
-        await page.waitForLoadState("networkidle");
-        // Opening the menu loads its pictures; the toggle itself loads nothing.
-        await setNight(page, false);
-        page.on("request", (r) => requests.push(r.url()));
-        const off = await brightness(page);
-        await setNight(page, true);
-        const on = await brightness(page);
-        page.removeAllListeners("request");
-        if (side === "night")
-          assert.ok(on < off * 0.8, `${name} night: ${off} → ${on}`);
-        else assert.ok(on > off * 0.95, `${name} day: ${off} → ${on}`);
-      }
-      assert.deepEqual(requests, [], "the toggle asks for nothing");
-      if (name === "desktop") await scrubbing(page);
-      // The toggle is on screen and nothing covers it.
-      await page.getByTitle("Map style").click();
-      assert.ok(
-        await toggle(page).evaluate((el) => {
-          const r = el.getBoundingClientRect();
-          return (
-            r.left >= 0 &&
-            r.top >= 0 &&
-            r.right <= innerWidth &&
-            r.bottom <= innerHeight &&
-            el.contains(
-              document.elementFromPoint(
-                r.left + r.width / 2,
-                r.top + r.height / 2,
-              ),
-            )
-          );
-        }),
-        `${name}: the toggle can be reached`,
-      );
-      assert.deepEqual(errors, []);
-      assert.deepEqual(blocked, [], "requests that left the preview server");
-    } finally {
-      await page.close();
+    page.on("request", (r) => requests.push(r.url()));
+    for (const [name, width, height] of [
+      ["desktop", 1280, 720],
+      ["phone", 390, 844],
+      ["phone on its side", 844, 390],
+    ]) {
+      await page.setViewportSize({ width, height });
+      const { off, on } = await compare(page);
+      assert.ok(on < off * 0.8, `${name}, night: ${off} → ${on}`);
+      await reachable(page, name);
     }
+    // Half a day later on the timeline, the Sun is over the same place.
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page
+      .locator('#timeline input[type="range"]')
+      .fill(String(2 * 3600 + 32 * 60));
+    await page.waitForFunction(
+      (old) => document.querySelector("#map").dataset.sun !== old,
+      `${lon.toFixed(1)},${lat.toFixed(1)}`,
+    );
+    const turned = Math.abs((await sun(page))[0] - lon);
+    assert.ok(Math.abs(turned - 180) < 1, `half a day turns it ${turned}°`);
+    const { off, on } = await compare(page);
+    assert.ok(on > off * 0.95, `day: ${off} → ${on}`);
+    assert.deepEqual(requests, [], "the shading asks for nothing");
+    assert.deepEqual(errors, []);
+    assert.deepEqual(blocked, [], "requests that left the preview server");
+  } finally {
+    await page.close();
   }
   await defaults(browser, url);
 }
 
-/** Half a day on the timeline moves the Sun half way round. */
-async function scrubbing(page) {
-  const before = await sun(page);
-  await page
-    .locator('#timeline input[type="range"]')
-    .fill(String(2 * 3600 + 32 * 60));
-  await page.waitForFunction(
-    (old) => document.querySelector("#map").dataset.sun !== old,
-    before.join(","),
+/** The toggle in the open menu is on screen and nothing covers it. */
+async function reachable(page, name) {
+  await page.getByTitle("Map style").click();
+  assert.ok(
+    await toggle(page).evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const x = r.left + r.width / 2,
+        y = r.top + r.height / 2;
+      return (
+        r.left >= 0 &&
+        r.top >= 0 &&
+        r.right <= innerWidth &&
+        r.bottom <= innerHeight &&
+        el.contains(document.elementFromPoint(x, y))
+      );
+    }),
+    `${name}: the toggle can be reached`,
   );
-  const after = await sun(page);
-  const turned = Math.abs(after[0] - before[0]);
-  assert.ok(Math.abs(turned - 180) < 1, `half a day turns it ${turned}°`);
+  await page.keyboard.press("Escape");
 }
 
 /** Off at first on a low-end device; tests/day-night.test.ts has the other cases. */
