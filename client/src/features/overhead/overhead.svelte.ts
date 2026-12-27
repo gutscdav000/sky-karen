@@ -1,4 +1,5 @@
 import type { Explorer } from "../../state/explorer.svelte.ts";
+import { NO_FILTERS } from "../flight-filter/filter.ts";
 import {
   RADII_MI,
   circleCoverage,
@@ -66,7 +67,7 @@ export class Overhead {
     const drawn = app.source.drawn?.();
     const behindS = drawn?.behindS ?? app.delayS ?? 0;
     const held = drawn?.held;
-    const { candidates, pending } = nearbyAircraft(app.flights, {
+    const { candidates, pending } = nearbyAircraft(app.filteredFlights, {
       fix,
       radiusMi,
       position: (f) => drawn?.position(f.icao24) ?? f.position(app.now),
@@ -93,6 +94,7 @@ export class Overhead {
         accuracyM,
         held,
         pending,
+        filtered: app.filters !== NO_FILTERS,
       }),
     };
   });

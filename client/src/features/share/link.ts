@@ -3,6 +3,11 @@
 // the back and forward buttons never get an entry per camera move.
 
 import type { CameraView } from "../../rendering/camera/orbit.ts";
+import {
+  readFilters,
+  writeFilters,
+  type Filters,
+} from "../flight-filter/filter.ts";
 export type { CameraView };
 
 /** What a link restores. Every field is optional. */
@@ -16,6 +21,8 @@ export interface SharedView {
   flight?: boolean;
   /** Flight mode: the scrubbed time, Unix seconds; absent at the live end. */
   at?: number;
+  /** The flight filters (F-23); absent when nothing is filtered. */
+  filters?: Filters;
 }
 
 const ICAO = /^[0-9a-f]{6}$/;
@@ -52,6 +59,7 @@ export function writeView(view: SharedView): string {
   if (view.chase) q.set("chase", "1");
   if (view.flight) q.set("flight", "1");
   if (view.at !== undefined) q.set("at", fixed(view.at, 0));
+  if (view.filters) writeFilters(q, view.filters);
   const s = q.toString().replaceAll("%2C", ",");
   return s ? "#" + s : "";
 }
@@ -76,6 +84,8 @@ export function readView(hash: string): SharedView {
   if (q.get("flight") === "1") view.flight = true;
   const at = Number(q.get("at") ?? NaN);
   if (q.has("at") && Number.isFinite(at) && at > 0) view.at = at;
+  const filters = readFilters(q);
+  if (filters) view.filters = filters;
   return view;
 }
 

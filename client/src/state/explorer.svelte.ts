@@ -5,6 +5,7 @@ import {
   modeFor,
   reduceMode,
   scrubs,
+  type AircraftDetails,
   type Mode,
   type ModeAction,
   type Airport,
@@ -33,7 +34,16 @@ import {
   type RouteSelectionState,
 } from "../features/route-line/selection.ts";
 import { routePlan, type RoutePlan } from "../features/route-line/route.ts";
+import { chaseBox } from "../rendering/camera/view-box.ts";
 import type { Scene } from "../rendering/scene.ts";
+import {
+  NO_FILTERS,
+  compileFilters,
+  countActive,
+  followsMotion,
+  followsTime,
+  type Filters,
+} from "../features/flight-filter/filter.ts";
 import type { SharedView } from "../features/share/link.ts";
 /** Seconds between trace refreshes while flight mode stays open (the server caches 5 min). */
 export const TRACE_REFRESH_S = 300;
@@ -63,16 +73,22 @@ export interface TraceJoin {
 export class Explorer {
   readonly source: FlightSource;
   flights = $state.raw<readonly Flight[]>([]);
-  /** The selected aircraft. A live feed can start empty, and aircraft leave. */
-  selected = $state.raw<Flight | undefined>();
+  /**
+   * The chosen aircraft, even while a filter hides it: only for what must not
+   * change then, such as requests. Everything else reads `selected`. A live
+   * feed can start empty, and aircraft leave.
+   */
+  chosen = $state.raw<Flight | undefined>();
+  /** The flight filters (F-23); set them with `setFilters`. */
+  filters = $state.raw<Filters>(NO_FILTERS);
   /** Live sources only: status and attribution of the feed. */
   feed = $state.raw<FeedState | undefined>();
   /**
-   * Counts the aircraft whose details have loaded. Search reads it to index
-   * their registrations.
+   * Counts the details that have loaded, also again for one aircraft. The
+   * search and the filters read it: details hold registrations and routes.
    */
   detailsLoaded = $state(0);
-  private withDetails = new Set<string>();
+  private counted = new WeakSet<AircraftDetails>();
   /** The source's render delay, read again after each source update. */
   private renderDelay = $state<number | undefined>();
   style = $state<Style>("blue-hour");
@@ -90,8 +106,31 @@ export class Explorer {
   join: TraceJoin | undefined;
   /** The tracked aircraft at its trace position, while it is not drawn live. */
   private scrubbed: Flight | undefined;
+  /**
+   * Flight mode: the tracked aircraft after it left the feed, for the filters:
+   * its last callsign and metadata, at its place in the trace.
+   */
+  private departed = $state.raw<Flight | undefined>();
+  /**
+   * A filter ended the chase of this aircraft; `moves` is `orbit.moves` at
+   * that time. See `syncFocus`.
+   */
+  private hiddenChase: { icao24: string; moves?: number } | undefined;
   private drawn:
     { from: readonly Flight[]; with: Flight; list: Flight[] } | undefined;
+  /** The last filter result, and everything it was made from. */
+  private filtered:
+    | {
+        from: readonly Flight[];
+        filters: Filters;
+        trackedId: string | undefined;
+        trackedPasses: boolean | undefined;
+        details: number;
+        second: number;
+        list: readonly Flight[];
+        hidden: ReadonlySet<string>;
+      }
+    | undefined;
   private visible:
     | { from: readonly Flight[]; mode: Mode; list: readonly Flight[] }
     | undefined;
@@ -112,6 +151,30 @@ export class Explorer {
   private pending: SharedView | undefined;
   /** The next found trace keeps the camera: a link placed it. */
   private holdCamera = false;
+  /** The test of `filters`; undefined when nothing is filtered. */
+  private readonly passes = $derived(
+    compileFilters(this.filters, (id) => this.loadedDetails(id)),
+  );
+  private readonly trackedId = $derived(
+    this.mode.kind === "flight" ? this.mode.icao24 : undefined,
+  );
+  /**
+   * Flight mode: true if the tracked aircraft passes the filters where its
+   * history draws it. Undefined while its live flight decides instead. Its
+   * own `$derived`: playback moves it every frame, the fleet does not follow.
+   */
+  private readonly trackedPasses: boolean | undefined = $derived.by(() => {
+    const { trackedId, passes, departed } = this;
+    if (!trackedId || !passes) return undefined;
+    // Details load, and their route expires.
+    void this.detailsLoaded;
+    void this.second;
+    if (departed) return passes(departed, this.time);
+    if (!followsMotion(this.filters)) return undefined;
+    if (!this.scrub || this.scrub.phase === "live") return undefined;
+    const live = this.flights.find((f) => f.icao24 === trackedId);
+    return live && passes(this.inHistory(live), this.time);
+  });
   /** The selected address: the same through feed updates that replace the Flight. */
   private readonly selectedId = $derived(this.selected?.icao24);
   /**
@@ -146,21 +209,139 @@ export class Explorer {
     this.renderDelay = source.renderDelayS?.();
     this.selected = this.flights[0];
   }
+  /**
+   * The selected aircraft, unless a filter hides it. It stays chosen then:
+   * it returns when it passes again, and the requests to the server do not
+   * change (`syncFocus`).
+   */
+  get selected(): Flight | undefined {
+    const f = this.chosen;
+    return f && this.hides(f.icao24) ? undefined : f;
+  }
+  set selected(f: Flight | undefined) {
+    this.chosen = f;
+  }
+  /**
+   * Runs the filters over the flights, or returns the last result while
+   * nothing it depends on changed. Undefined when nothing is filtered. No
+   * request: a filter reads only what is loaded. Some filters run again each
+   * second; see `followsTime`.
+   */
+  private applyFilters() {
+    const { filters, flights: from, passes, detailsLoaded: details } = this;
+    if (!passes) return undefined;
+    const { trackedId, trackedPasses } = this;
+    const second = followsTime(filters) ? this.second : 0;
+    const old = this.filtered;
+    if (
+      old?.from === from &&
+      old.filters === filters &&
+      old.trackedId === trackedId &&
+      old.trackedPasses === trackedPasses &&
+      old.details === details &&
+      old.second === second
+    )
+      return old;
+    const hidden = new Set<string>();
+    let list: readonly Flight[] = from.filter((f) => {
+      const pass =
+        f.icao24 === trackedId && trackedPasses !== undefined
+          ? trackedPasses
+          : passes(f, this.time);
+      if (!pass) hidden.add(f.icao24);
+      return pass;
+    });
+    // Also one that left the feed, so that is not in the list.
+    if (trackedId && trackedPasses === false) hidden.add(trackedId);
+    // The same aircraft: keep the list, so nothing that reads it runs again.
+    if (
+      old?.list.length === list.length &&
+      list.every((f, i) => f === old.list[i])
+    )
+      list = old.list;
+    return (this.filtered = {
+      from,
+      filters,
+      trackedId,
+      trackedPasses,
+      details,
+      second,
+      list,
+      hidden,
+    });
+  }
+  /** The flights that pass the filters: `flights` itself without filters. */
+  get filteredFlights(): readonly Flight[] {
+    return this.applyFilters()?.list ?? this.flights;
+  }
+  /** True if a filter hides this aircraft. */
+  private hides(icao24: string): boolean {
+    return this.applyFilters()?.hidden.has(icao24) ?? false;
+  }
+  setFilters(filters: Filters) {
+    this.filters = countActive(filters) ? filters : NO_FILTERS;
+    this.leaveHidden();
+  }
+  resetFilters() {
+    this.setFilters(NO_FILTERS);
+  }
+  /** Chase and flight mode follow one aircraft: end them when a filter hides it. */
+  private leaveHidden() {
+    if (this.mode.kind === "flight" && this.hides(this.mode.icao24))
+      this.untrack();
+    if (this.chasing && !this.selected) {
+      this.chase(false);
+      if (this.chosen)
+        this.hiddenChase = {
+          icao24: this.chosen.icao24,
+          moves: this.scene?.orbit.moves,
+        };
+    }
+  }
   /** Follow source updates until the returned function is called. */
   connect() {
     return this.source.subscribe(() => this.update());
   }
   /** Read the source again. The selection follows its aircraft, or clears when it is gone. */
   update() {
+    const before = this.flights;
     this.flights = this.source.flights();
+    this.followDeparted(before);
     this.feed = this.source.feed?.();
     this.renderDelay = this.source.renderDelayS?.();
     if (this.pending) this.applyPending();
-    const old = this.selected;
-    if (!old || this.flights.includes(old)) return;
-    const same = this.flights.find((f) => f.icao24 === old.icao24);
-    if (same) this.selected = same;
-    else this.deselect();
+    const old = this.chosen;
+    if (old && !this.flights.includes(old)) {
+      const same = this.flights.find((f) => f.icao24 === old.icao24);
+      if (same) this.selected = same;
+      else this.deselect();
+    }
+    this.leaveHidden();
+  }
+  /** Keeps `departed` in step with a new flight list; `before` is the old one. */
+  private followDeparted(before: readonly Flight[]) {
+    const { mode } = this;
+    if (mode.kind !== "flight") return;
+    const { icao24 } = mode;
+    const is = (f: Flight) => f.icao24 === icao24;
+    const last = before.find(is);
+    if (this.flights.some(is)) this.departed = undefined;
+    else if (last) this.departed = this.inHistory(last);
+  }
+  /** Flight mode, for the filters: aircraft f where its history draws it. */
+  private inHistory(f: Flight): Flight {
+    return {
+      icao24: f.icao24,
+      callsign: f.callsign,
+      meta: f.meta,
+      route: f.route,
+      position: (t) => this.scrub?.position ?? f.position(t),
+      telemetry: () => ({
+        altitude: this.scrub?.position.altitude,
+        speed: this.scrub?.position.speed,
+        onGround: this.scrub?.ground,
+      }),
+    };
   }
   /**
    * Open the view of a shared link. The camera moves at once (once the scene
@@ -168,6 +349,7 @@ export class Explorer {
    * the user picks another one first.
    */
   restore(view: SharedView) {
+    if (view.filters) this.setFilters(view.filters);
     if (view.cam && !view.chase) this.scene?.orbit.setView(view.cam);
     this.pending = view.sel ? view : undefined;
     this.applyPending();
@@ -177,6 +359,7 @@ export class Explorer {
     const f = view && this.flights.find((f) => f.icao24 === view.sel);
     if (!view || !f) return;
     this.pending = undefined;
+    if (this.hides(f.icao24)) return;
     this.select(f, true);
     if (view.flight && this.canTrack) {
       // A found trace would frame itself: the link's camera wins.
@@ -195,6 +378,7 @@ export class Explorer {
       chase: this.chasing || undefined,
       flight: mode.kind === "flight" || undefined,
       at: mode.kind === "flight" ? (mode.at ?? undefined) : undefined,
+      filters: this.filters === NO_FILTERS ? undefined : this.filters,
     };
   }
   /** Clear the selection, for example when the aircraft left the feed. */
@@ -212,18 +396,35 @@ export class Explorer {
   loadDetails(icao24: string): Promise<DetailsResult> | undefined {
     const result = this.source.details?.(icao24);
     result?.then((r) => {
-      if (r.kind !== "found" || this.withDetails.has(icao24)) return;
-      this.withDetails.add(icao24);
+      if (r.kind !== "found" || this.counted.has(r.details)) return;
+      this.counted.add(r.details);
       this.detailsLoaded++;
     });
     return result;
   }
-  /** Tell a live source what is in view. Called every frame; cheap. */
+  /** Details that are already loaded, without a request. */
+  readonly loadedDetails = (icao24: string): AircraftDetails | undefined =>
+    this.source.loadedDetails?.(icao24);
+  /**
+   * Tell a live source what is in view. Called every frame; cheap. A filter
+   * causes no request: after it ended a chase, the box stays the one of the
+   * chase until the camera moves or another aircraft is chosen.
+   */
   syncFocus() {
+    const { chosen, scene, hiddenChase: held } = this;
+    if (
+      held &&
+      (held.icao24 !== chosen?.icao24 || held.moves !== scene?.orbit.moves)
+    )
+      this.hiddenChase = undefined;
     this.source.focus?.({
-      bbox: this.scene?.viewBox(this.selected, this.time) ?? null,
-      // A linked aircraft that is not in the feed yet: ask for it.
-      sel: this.selected?.icao24 ?? this.pending?.sel ?? null,
+      bbox:
+        (this.hiddenChase && chosen
+          ? chaseBox(chosen.position(this.time))
+          : scene?.viewBox(this.selected, this.time)) ?? null,
+      // A linked aircraft that is not in the feed yet: ask for it. One that a
+      // filter hides stays in the request, so a filter never causes a poll.
+      sel: this.chosen?.icao24 ?? this.pending?.sel ?? null,
     });
   }
   /** The playback time, in seconds of the source's clock. */
@@ -244,6 +445,7 @@ export class Explorer {
       this.trace = undefined;
       this.scrub = undefined;
       this.join = undefined;
+      this.departed = undefined;
       clearTimeout(this.refreshTimer);
       this.refreshTimer = undefined;
     }
@@ -337,10 +539,14 @@ export class Explorer {
     if (this.mode.kind !== "sim") this.time = this.liveTime();
     else if (this.playing)
       this.time = advance(this.time, elapsed, this.mode.speed);
-    this.second = Math.floor(this.time);
+    const second = Math.floor(this.time);
+    const newSecond = second !== this.second;
+    if (newSecond) this.second = second;
     if (this.mode.kind === "live")
       this.held = this.source.drawn?.().held ?? false;
     this.updateScrub(elapsed);
+    // Playback can leave a band within one second.
+    if (newSecond || this.trackedPasses === false) this.leaveHidden();
     return this.time;
   }
   /** Flight mode: play the scrub position, and place the tracked aircraft. */
@@ -417,15 +623,16 @@ export class Explorer {
       ? s
       : this.selected;
   }
-  /** The aircraft the scene draws: the live ones, with the tracked one at its trace position. */
+  /** The aircraft the scene draws: those that pass the filters, with the tracked one at its trace position. */
   get drawnFlights(): readonly Flight[] {
     const s = this.scrubbedFlight;
-    if (!s) return this.flights;
+    const from = this.filteredFlights;
+    if (!s) return from;
     const d = this.drawn;
-    if (d?.from === this.flights && d.with === s) return d.list;
-    const list = this.flights.filter((f) => f.icao24 !== s.icao24);
+    if (d?.from === from && d.with === s) return d.list;
+    const list = from.filter((f) => f.icao24 !== s.icao24);
     list.push(s);
-    this.drawn = { from: this.flights, with: s, list };
+    this.drawn = { from, with: s, list };
     return list;
   }
   /**
@@ -448,6 +655,16 @@ export class Explorer {
     const list = visibleFlights(from, this.mode);
     this.visible = { from, mode: this.mode, list };
     return list;
+  }
+  /**
+   * The aircraft on the map, of all that are loaded: those in the feed, and a
+   * tracked one that only its history still shows.
+   */
+  get aircraftCount(): { shown: number; total: number } {
+    return {
+      shown: this.shownFlights.length,
+      total: this.flights.length + (this.departed ? 1 : 0),
+    };
   }
   /** True while the flight playback moves: at the live end, or playing. */
   get flightPlaying() {
@@ -501,7 +718,9 @@ export class Explorer {
     this.collapsed = this.compact;
     const route = this.selected?.route;
     if (route?.from.code !== port.code && route?.to.code !== port.code) {
-      const arrival = this.flights.find((f) => f.route?.to.code === port.code);
+      const arrival = this.filteredFlights.find(
+        (f) => f.route?.to.code === port.code,
+      );
       if (arrival) this.select(arrival, true);
     }
     this.scene?.orbit.focus(port.point);
@@ -512,7 +731,8 @@ export class Explorer {
     if (f && f === this.scrubbed)
       f = this.flights.find((live) => live.icao24 === f!.icao24);
     // A pick that hit no aircraft changes nothing: a closed card stays closed.
-    if (!f) return;
+    // Nor does a pick from a frame drawn just before a filter hid the aircraft.
+    if (!f || this.hides(f.icao24)) return;
     this.pending = undefined;
     this.open = true;
     // Another aircraft (from search) leaves flight mode, so all aircraft show again.
@@ -528,6 +748,7 @@ export class Explorer {
   chase(active: boolean) {
     if (active && !this.selected) return;
     this.chasing = active;
+    this.hiddenChase = undefined;
     this.scene?.reset(active, this.selected, this.time);
   }
   frameRoute() {

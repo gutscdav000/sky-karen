@@ -25,6 +25,12 @@ export function airportByCode(query: string) {
     : undefined;
 }
 
+/** Every code of the airport with this IATA or ICAO code; empty if unknown. */
+export function airportCodes(code: string): string[] {
+  const a = code && airports.find((a) => a.iata === code || a.icao === code);
+  return a ? [a.iata, a.icao].filter(Boolean) : [];
+}
+
 export function findAirports(query: string) {
   const q = normalize(query);
   if (q.length < 2) return [];
