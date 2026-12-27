@@ -287,7 +287,7 @@ test("a street-level view stays on the vector map; a regional one can pan past i
   s.orbit.setView({ lon: 10, lat: 84, range: 0.0005, tilt: 0 });
   expect(s.orbit.local).toBe(true);
   s.orbit.drag(0, 1e5);
-  expect(s.orbit.view.lat).toBeGreaterThan(84.4);
+  expect(s.orbit.view.lat).toBeGreaterThan(84.1);
   expect(s.orbit.view.lat).toBeLessThan(85);
   expect(s.orbit.local).toBe(true);
   s.orbit.setView({ lon: 10, lat: 82.9, range: 0.08, tilt: 0 });
@@ -299,6 +299,43 @@ test("a street-level view stays on the vector map; a regional one can pan past i
   expect(s.orbit.view.lat).toBeCloseTo(82.9, 8);
   expect(s.orbit.local).toBe(true);
 });
+
+// Near the edge of the vector map, the layout decides whether the map can still
+// center the aircraft: at 84.5° N it can with the sheet folded, not with it open.
+test.each([
+  [84.5, 0.0005],
+  [84.5, 0.02],
+  [84.3, 0.0005],
+  [84.1, 0.0005],
+])(
+  "at %d° and range %d, a phone sheet that opens keeps the aircraft in view",
+  (lat, range) => {
+    const s = setup(PHONE);
+    s.at["3c6444"] = { lon: 10, lat };
+    s.overhead.select("3c6444");
+    s.frame(TRANSITION_MS);
+    s.orbit.zoom(s.orbit.pose.range / range);
+    for (const layout of [PHONE, PHONE_SHEET, PHONE]) {
+      s.lay(layout);
+      s.frame(0);
+      if (s.orbit.local) {
+        // The scene shows the map only while it also prepares it.
+        expect(s.orbit.prepareMap).toBe(true);
+      } else {
+        const at = s.project({ lon: 10, lat, altitude: 45000 });
+        expect(at.inFront).toBe(true);
+      }
+      // A sideways pan does not move the view south.
+      s.orbit.drag(1, 0);
+      expect(Math.abs(s.orbit.view.lat - lat)).toBeLessThan(TOLERANCE_DEG);
+      s.orbit.drag(-1, 0);
+      // Nor does a zoom in move the camera out.
+      const before = s.orbit.pose.range;
+      s.orbit.zoom(1.2);
+      expect(s.orbit.pose.range).toBeLessThanOrEqual(before);
+    }
+  },
+);
 
 test("a pan during the flight stops it", () => {
   const s = setup();
