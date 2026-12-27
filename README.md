@@ -103,7 +103,7 @@ The ETA of an inbound aircraft, at great-circle distance $d$ from the airport an
 t = \frac{d}{g} + 12\,\text{min}\cdot\frac{\min(d,\ 120\,\text{km})}{120\,\text{km}}
 ```
 
-Farther out than 300 km, a climbing aircraft counts as flying at 200 m/s or more. The two constants are a fit to 72 landings at Atlanta, Frankfurt, Heathrow and Los Angeles. When we fitted them without the airport under test, the median error was 2.2 min in the last 30 min before landing and 5.6 min from 1 to 3 h before. Holding makes Heathrow worse: 9.9 min from 1 to 3 h.
+Farther out than 300 km, a climbing aircraft counts as flying at 200 m/s or more. The two constants are a fit to 72 landings at Atlanta, Frankfurt, Heathrow and Los Angeles. When we fitted them without the airport under test, the median error was 2.2 min in the last 30 min before landing and 5.6 min from 1 to 3 h before. Heathrow is worse: 9.9 min from 1 to 3 h. Before the page was built, we measured route coverage, ETA error and API usage, and decided to go ahead: [docs/airport-board-feasibility.md](docs/airport-board-feasibility.md).
 
 ## On the globe
 

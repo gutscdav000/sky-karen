@@ -186,6 +186,13 @@ function sighting(f: Flight, input: BoardInput) {
 }
 type Sighting = ReturnType<typeof sighting>;
 
+/**
+ * On its way back from the trip that began with an observed departure. Near
+ * the airport, a departure can turn toward it, but does not descend.
+ */
+const isBack = (leg: ReturnType<typeof legOf>, s: Sighting) =>
+  leg === "inbound" && (s.distanceM > EN_ROUTE_M || s.climbFpm! < -CLIMB_FPM);
+
 function etaOf(s: Sighting, atS: number): BoardTime | undefined {
   if (s.stale || !(s.speedKt! >= MIN_SPEED_KT)) return;
   // Written so that an unknown track does not count as flying away.
@@ -249,9 +256,7 @@ export function airportBoard(
     // The other end; unknown for out and back.
     const other = [route?.from, route?.to].find((c) => c && !codes.has(c));
     const seen = departed.get(f.icao24);
-    // Far away and on its way here: it is back from the trip that was seen.
-    const back = leg === "inbound" && s.distanceM > EN_ROUTE_M;
-    if (seen?.callsign === f.callsign && !back) {
+    if (seen?.callsign === f.callsign) {
       const { atS, basis } = seen;
       board.departures.push({
         ...rowOf(f, s, leg === "outbound" ? other : undefined, details),
@@ -284,7 +289,8 @@ interface AirportLog {
 
 /**
  * Observes departures while a board is open: a route from the airport alone
- * is no evidence that the aircraft took off there.
+ * is no evidence that the aircraft took off there. A departure ends when the
+ * aircraft lands, leaves the feed, changes its callsign or is on its way back.
  */
 export class DepartureLog {
   private readonly airports = new Map<string, AirportLog>();
@@ -308,7 +314,12 @@ export class DepartureLog {
       const { icao24, callsign } = f;
       present.add(icao24);
       const s = sighting(f, input);
-      if (log.departed.get(icao24)?.callsign !== callsign)
+      const route = routeEnds(f, input.details?.(icao24));
+      // For good: on the approach it looks like a departure again.
+      if (
+        log.departed.get(icao24)?.callsign !== callsign ||
+        isBack(legOf(route, codes, s), s)
+      )
         log.departed.delete(icao24);
       if (s.stale) continue;
       if (s.onGround) {
@@ -319,7 +330,6 @@ export class DepartureLog {
       }
       const parked = log.parked.delete(icao24);
       if (s.distanceM > CLIMB_OUT_M || log.departed.has(icao24)) continue;
-      const route = routeEnds(f, input.details?.(icao24));
       const climbOut =
         !!route &&
         codes.has(route.from) &&
