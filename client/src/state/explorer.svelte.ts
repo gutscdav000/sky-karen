@@ -28,6 +28,7 @@ import {
   type ScrubPhase,
   type ScrubRange,
 } from "../features/playback/scrub.ts";
+import { globeHeight } from "../rendering/height.ts";
 import type { Style } from "../rendering/themes/styles.ts";
 import {
   RouteSelection,
@@ -696,6 +697,8 @@ export class Explorer {
     this.second = this.time = t;
   }
   local = $state(false);
+  /** How much the globe exaggerates aircraft height now. */
+  heightScale = $state(globeHeight);
   previewTampa() {
     // The simulated arrival crosses the airport in seconds. Start on both aircraft.
     this.playing = false;

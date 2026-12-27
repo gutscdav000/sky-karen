@@ -3,7 +3,6 @@
 // the back and forward buttons never get an entry per camera move.
 
 import type { CameraView } from "../../rendering/camera/orbit.ts";
-import { MAX_CAMERA_LAT } from "../../domain/earth.ts";
 import {
   readFilters,
   writeFilters,
@@ -50,7 +49,7 @@ export function writeView(view: SharedView): string {
       [
         // About 10 m on the ground.
         fixed(wrapLon(lon), 4),
-        fixed(clamp(lat, -MAX_CAMERA_LAT, MAX_CAMERA_LAT), 4),
+        fixed(clamp(lat, -90, 90), 4),
         sig(clamp(range, MIN_RANGE, MAX_RANGE), 3),
         fixed(clamp(tilt, 0, MAX_TILT), 0),
       ].join(","),
@@ -75,7 +74,7 @@ export function readView(hash: string): SharedView {
     const [lon, lat, range, tilt] = cam;
     view.cam = {
       lon: wrapLon(lon),
-      lat: clamp(lat, -MAX_CAMERA_LAT, MAX_CAMERA_LAT),
+      lat: clamp(lat, -90, 90),
       range: clamp(range, MIN_RANGE, MAX_RANGE),
       tilt: clamp(tilt, 0, MAX_TILT),
     };

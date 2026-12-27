@@ -4,7 +4,7 @@ import type { AirPoint, Point, Position } from "../../domain/flight.ts";
 import {
   EARTH_RADIUS_FT,
   EARTH_RADIUS_KM,
-  MAX_CAMERA_LAT,
+  MAX_MAP_LAT,
 } from "../../domain/earth.ts";
 import type { Vec3 } from "../../motion/geo.ts";
 
@@ -14,8 +14,12 @@ const AIRPORT_KM = 6;
 /** The same for `regional`: about 150 miles. */
 const REGION_KM = 240;
 const globe = new Sphere(new Vector3(), 1);
-const clampLat = (lat: number) =>
-  MathUtils.clamp(lat, -MAX_CAMERA_LAT * rad, MAX_CAMERA_LAT * rad);
+/**
+ * The closest range, in globe radii, where the globe stands in for the map:
+ * about 130 km. The globe has no more detail, and a tilted camera stays above
+ * the aircraft.
+ */
+const MIN_GLOBE_RANGE = 0.02;
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 export function earthPoint([a, b]: Point, out = new Vector3()) {
   const x = a * rad,
@@ -97,6 +101,8 @@ export class OrbitCamera {
   private focal = 0;
   private halfWidth = 0;
   private halfHeight = 0;
+  /** CSS pixels from the target to the farther of the top and bottom edges. */
+  private reach = 0;
   private framed?: readonly AirPoint[];
   private framedCenter?: AirPoint;
   private wholeGlobe = false;
@@ -117,6 +123,7 @@ export class OrbitCamera {
       bounds?.bottom ?? h - (mobile ? (h <= 550 ? 150 : 312) : 164);
     this.x = (left + right) / 2;
     this.y = (top + bottom) / 2;
+    this.reach = Math.max(this.y, h - this.y);
     this.halfWidth = (right - left) * 0.43;
     this.halfHeight = Math.max(55, (bottom - top) * 0.42);
     this.focal = h / (2 * Math.tan((camera.fov * rad) / 2));
@@ -156,7 +163,7 @@ export class OrbitCamera {
     const { lon, lat } = center ?? track[(track.length - 1) >> 1];
     const to = {
       lon: lon * rad,
-      lat: clampLat(lat * rad),
+      lat: lat * rad,
       // Leave a framed 3D route one zoom step outside the map.
       range: Math.max(0.48, this.detailRange * 1.08),
       tilt: 0,
@@ -209,9 +216,10 @@ export class OrbitCamera {
     const { up, north } = basis(this.pose);
     const { tilt } = this.pose;
     // Keep the requested zoom in pose while the first map tiles load.
-    const range = waitingForMap
-      ? Math.max(this.detailRange, this.pose.range)
-      : this.pose.range;
+    const range =
+      waitingForMap && !this.pastMap
+        ? Math.max(this.detailRange, this.pose.range)
+        : this.pose.range;
     camera.position
       .copy(up)
       .multiplyScalar(1 + range * Math.cos(tilt))
@@ -261,18 +269,53 @@ export class OrbitCamera {
   /** Move the camera at once to a view from a link. */
   setView({ lon, lat, range, tilt }: CameraView) {
     this.manual();
+    const y = lat * rad;
     this.pose = {
       lon: lon * rad,
-      lat: clampLat(lat * rad),
-      range: MathUtils.clamp(range, 1e-7, 6),
+      lat: y,
+      range: MathUtils.clamp(range, this.offMap(y) ? MIN_GLOBE_RANGE : 1e-7, 6),
       tilt: MathUtils.clamp(tilt, 0, 70) * rad,
     };
   }
   get prepareMap() {
-    return this.pose.range <= this.detailRange * 1.6;
+    return (
+      this.pose.range <= this.detailRange * 1.6 && !this.offMap(this.pose.lat)
+    );
   }
-  get local() {
+  /** The latitude (radians) up to which the map fills the screen at a range. */
+  private mapLat(range: number) {
+    return MAX_MAP_LAT * rad - (range * this.reach) / this.focal;
+  }
+  /** This view reaches past the edge of the map, which cannot center it. */
+  private get pastMap() {
+    return Math.abs(this.pose.lat) > this.mapLat(this.pose.range);
+  }
+  /** The map cannot center this latitude at any range the globe can show. */
+  private offMap(lat: number) {
+    return Math.abs(lat) > this.mapLat(MIN_GLOBE_RANGE);
+  }
+  /** Keep a view too close for the globe on the map. */
+  private clampLat(lat: number) {
+    const max =
+      this.pose.range < MIN_GLOBE_RANGE
+        ? this.mapLat(MIN_GLOBE_RANGE)
+        : Math.PI / 2;
+    return MathUtils.clamp(lat, -max, max);
+  }
+  /** Close enough for the vector map, also where that has no coverage. */
+  private get close() {
     return this.pose.range <= this.detailRange;
+  }
+  /** The vector map shows this view. */
+  get local() {
+    return this.close && !this.pastMap;
+  }
+  /**
+   * How much the globe exaggerates aircraft height. Where it stands in for the
+   * map, the camera can be below an exaggerated aircraft: true scale there.
+   */
+  get heightScale() {
+    return this.close && this.pastMap ? 1 : globeHeight;
   }
   focus([lon, lat]: Point) {
     this.manual();
@@ -289,7 +332,7 @@ export class OrbitCamera {
     this.atRegion = true;
     const to = {
       lon: lon * rad,
-      lat: clampLat(lat * rad),
+      lat: lat * rad,
       range: this.rangeAcross(REGION_KM),
       tilt: 0,
     };
@@ -356,7 +399,7 @@ export class OrbitCamera {
     const offset = Math.atan2(after.y, after.z);
     const a = wrap(angle - offset),
       b = wrap(Math.PI - angle - offset);
-    const lat = clampLat(
+    const lat = this.clampLat(
       Math.abs(a - this.pose.lat) < Math.abs(b - this.pose.lat) ? a : b,
     );
     const lon =
@@ -369,9 +412,11 @@ export class OrbitCamera {
     this.manual();
     // Rotate each axis independently, including swipes outside the globe.
     const step = Math.min(this.pose.range / this.focal, 0.007);
-    this.pose.lon -= (dx * step) / (this.local ? Math.cos(this.pose.lat) : 1);
-    this.pose.lat = clampLat(
-      this.pose.lat + (dy * step) / (this.local ? Math.cos(this.pose.tilt) : 1),
+    // Close up, the ground follows the pointer; at a pole it turns, not spins.
+    this.pose.lon -=
+      (dx * step) / (this.close ? Math.max(0.02, Math.cos(this.pose.lat)) : 1);
+    this.pose.lat = this.clampLat(
+      this.pose.lat + (dy * step) / (this.close ? Math.cos(this.pose.tilt) : 1),
     );
   }
   zoom(factor: number, x = this.x, y = this.y) {
@@ -379,7 +424,10 @@ export class OrbitCamera {
     const before = this.surface(x, y);
     this.pose.range = MathUtils.clamp(
       this.pose.range / factor,
-      (2 * Math.PI * Math.cos(this.pose.lat) * this.focal) / (512 * 2 ** 19),
+      this.offMap(this.pose.lat)
+        ? MIN_GLOBE_RANGE
+        : (2 * Math.PI * Math.cos(this.pose.lat) * this.focal) /
+            (512 * 2 ** 19),
       Math.max(6, this.pose.range),
     );
     const after = this.surface(x, y);

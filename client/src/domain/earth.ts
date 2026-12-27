@@ -10,7 +10,7 @@ export const FEET_PER_METRE = 1 / METRES_PER_FOOT;
 export const EARTH_RADIUS_FT = EARTH_RADIUS_M / METRES_PER_FOOT;
 export const EARTH_RADIUS_KM = EARTH_RADIUS_M / 1000;
 /**
- * The camera target's limit in degrees north and south, also in a link: the
- * vector map (Web Mercator) ends at 85.05°.
+ * The vector map (Web Mercator) ends at 85.05° north and south, and does not
+ * scroll past its edge. A view that reaches past it shows the globe.
  */
-export const MAX_CAMERA_LAT = 85;
+export const MAX_MAP_LAT = 85;
