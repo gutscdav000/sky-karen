@@ -9,3 +9,8 @@ export const FEET_PER_METRE = 1 / METRES_PER_FOOT;
 /** The Earth radius in feet, to scale an altitude onto the unit globe. */
 export const EARTH_RADIUS_FT = EARTH_RADIUS_M / METRES_PER_FOOT;
 export const EARTH_RADIUS_KM = EARTH_RADIUS_M / 1000;
+/**
+ * The vector map (Web Mercator) ends at 85.05° north and south, and does not
+ * scroll past its edge. A view that reaches past it shows the globe.
+ */
+export const MAX_MAP_LAT = 85;

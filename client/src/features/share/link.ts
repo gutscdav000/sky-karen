@@ -26,7 +26,6 @@ export interface SharedView {
 }
 
 const ICAO = /^[0-9a-f]{6}$/;
-const MAX_LAT = 82;
 const MAX_TILT = 70;
 const MIN_RANGE = 1e-7;
 const MAX_RANGE = 6;
@@ -50,7 +49,7 @@ export function writeView(view: SharedView): string {
       [
         // About 10 m on the ground.
         fixed(wrapLon(lon), 4),
-        fixed(clamp(lat, -MAX_LAT, MAX_LAT), 4),
+        fixed(clamp(lat, -90, 90), 4),
         sig(clamp(range, MIN_RANGE, MAX_RANGE), 3),
         fixed(clamp(tilt, 0, MAX_TILT), 0),
       ].join(","),
@@ -75,7 +74,7 @@ export function readView(hash: string): SharedView {
     const [lon, lat, range, tilt] = cam;
     view.cam = {
       lon: wrapLon(lon),
-      lat: clamp(lat, -MAX_LAT, MAX_LAT),
+      lat: clamp(lat, -90, 90),
       range: clamp(range, MIN_RANGE, MAX_RANGE),
       tilt: clamp(tilt, 0, MAX_TILT),
     };

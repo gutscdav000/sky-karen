@@ -144,6 +144,7 @@
             );
             app.syncFocus();
             app.local = !app.chasing && scene.orbit.local;
+            app.heightScale = scene.orbit.heightScale;
             last = now;
             if (!app.chasing) app.tilt = Math.round(angle);
           });
