@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Layers, ChevronDown } from "@lucide/svelte";
+  import { Layers, ChevronDown, Moon } from "@lucide/svelte";
   import { styles, type Style } from "../../rendering/themes/styles.ts";
   import type { Explorer } from "../../state/explorer.svelte";
   let { app }: { app: Explorer } = $props();
@@ -48,6 +48,15 @@
         <span></span>{name}
       </button>
     {/each}
+    <button
+      id="night-toggle"
+      title="Shade the night side of the globe"
+      aria-pressed={app.night}
+      onkeydown={escape}
+      onclick={() => (app.night = !app.night)}
+    >
+      <Moon size={18} aria-hidden="true" />Day / night
+    </button>
   </div>
 </div>
 
@@ -74,6 +83,13 @@
     background-color: #50738c;
     background-image: url("/terrain.png");
     background-blend-mode: screen;
+  }
+  #night-toggle {
+    border-top: 1px solid var(--line);
+    border-radius: 0;
+  }
+  #night-toggle :global(svg) {
+    width: 24px;
   }
   #style-choices button[aria-pressed="true"] {
     background: #90cfff14;

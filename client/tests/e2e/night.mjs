@@ -76,11 +76,13 @@ export async function night(browser, url) {
     });
     try {
       // The simulator stands still at 14:32 UTC: the Sun is near 38° W. Look
-      // at the empty Pacific or Atlantic sides, 6 globe radii away.
-      for (const [side, lon] of [
+      // straight at the night side, then at the day side.
+      const sides = [
         ["night", 142],
         ["day", -38],
-      ]) {
+      ];
+      // The day side does not depend on the layout: once is enough.
+      for (const [side, lon] of name === "desktop" ? sides : [sides[0]]) {
         await page.goto("about:blank");
         await page.goto(`${url}?night=1#cam=${lon},0,3,0`);
         await page.locator("#map[data-sun]").waitFor();
@@ -88,8 +90,9 @@ export async function night(browser, url) {
         assert.ok(Math.abs(sunLon + 38) < 5, `${name}: Sun at ${sunLon}`);
         assert.ok(Math.abs(sunLat) < 23.5, `${name}: Sun at ${sunLat}`);
         await page.waitForLoadState("networkidle");
-        page.on("request", (r) => requests.push(r.url()));
+        // Opening the menu loads its pictures; the toggle itself loads nothing.
         await setNight(page, false);
+        page.on("request", (r) => requests.push(r.url()));
         const off = await brightness(page);
         await setNight(page, true);
         const on = await brightness(page);
@@ -144,31 +147,19 @@ async function scrubbing(page) {
   assert.ok(Math.abs(turned - 180) < 1, `half a day turns it ${turned}°`);
 }
 
-/** Off at first on a low-end device, on elsewhere. */
+/** Off at first on a low-end device; tests/day-night.test.ts has the other cases. */
 async function defaults(browser, url) {
-  for (const [cores, on] of [
-    [2, false],
-    [8, true],
-  ]) {
-    const { page } = await testPage(browser, url, { reducedMotion: "reduce" });
-    try {
-      await page.addInitScript((n) => {
-        Object.defineProperty(navigator, "hardwareConcurrency", {
-          get: () => n,
-        });
-        Object.defineProperty(navigator, "deviceMemory", { get: () => 8 });
-      }, cores);
-      await page.goto(url);
-      await page.locator("canvas[data-engine]").waitFor();
-      await page.getByTitle("Map style").click();
-      assert.equal(
-        await toggle(page).getAttribute("aria-pressed"),
-        String(on),
-        `${cores} cores`,
-      );
-      assert.equal(await page.locator("#map[data-sun]").count(), on ? 1 : 0);
-    } finally {
-      await page.close();
-    }
+  const { page } = await testPage(browser, url, { reducedMotion: "reduce" });
+  try {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "hardwareConcurrency", {
+        get: () => 2,
+      });
+    });
+    await page.goto(url);
+    await page.getByTitle("Map style").click();
+    assert.equal(await toggle(page).getAttribute("aria-pressed"), "false");
+  } finally {
+    await page.close();
   }
 }
