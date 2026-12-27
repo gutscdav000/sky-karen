@@ -53,7 +53,8 @@ export class AirportBoard {
       telemetry: drawn
         ? (f: { icao24: string }) => drawn.telemetry(f.icao24)
         : (f: Explorer["flights"][number]) => f.telemetry?.(app.now),
-      atS: app.now,
+      // Not `app.now`: that is the client's clock, which can be wrong.
+      atS: drawn?.atS ?? app.now,
       held,
       details: app.loadedDetails,
     };

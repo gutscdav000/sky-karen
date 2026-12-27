@@ -43,6 +43,12 @@ const AT_AIRPORT_M = 6_000;
 const CLIMB_OUT_M = 40_000;
 const CLIMB_OUT_FT = 15_000;
 const CLIMB_FPM = 300;
+/**
+ * A sighting on the ground is evidence of a takeoff for this long. In a longer
+ * gap (another airport on the board, a hidden page, no reports) the aircraft
+ * can fly away and come back.
+ */
+const GROUND_EVIDENCE_S = 5 * 60;
 /** `coverage` counts the aircraft in this circle. */
 export const NEAR_M = 100_000;
 
@@ -282,8 +288,8 @@ export function airportBoard(
 
 /** What the log knows about one airport. */
 interface AirportLog {
-  /** The aircraft last seen on the ground there. */
-  parked: Set<string>;
+  /** The aircraft last seen on the ground there, and when, Unix seconds. */
+  parked: Map<string, number>;
   departed: Map<string, Movement>;
 }
 
@@ -306,7 +312,7 @@ export class DepartureLog {
     if (!log)
       this.airports.set(
         code,
-        (log = { parked: new Set(), departed: new Map() }),
+        (log = { parked: new Map(), departed: new Map() }),
       );
     const codes = new Set([code, ...airportCodes(code)]);
     const present = new Set<string>();
@@ -324,11 +330,14 @@ export class DepartureLog {
       if (s.stale) continue;
       if (s.onGround) {
         log.departed.delete(icao24);
-        if (s.distanceM <= AT_AIRPORT_M) log.parked.add(icao24);
+        if (s.distanceM <= AT_AIRPORT_M) log.parked.set(icao24, input.atS);
         else log.parked.delete(icao24);
         continue;
       }
-      const parked = log.parked.delete(icao24);
+      const parkedS = log.parked.get(icao24);
+      log.parked.delete(icao24);
+      const parked =
+        parkedS !== undefined && input.atS - parkedS <= GROUND_EVIDENCE_S;
       if (s.distanceM > CLIMB_OUT_M || log.departed.has(icao24)) continue;
       const climbOut =
         !!route &&

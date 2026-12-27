@@ -165,8 +165,8 @@ test("the board's times are real UTC times, whatever the client's clock says", a
     app.openBoard(FRA);
     board.refresh();
     const { atS, behindS, inbound } = board.view!;
-    // The time of the positions, in server time.
-    expect(atS).toBeCloseTo(serverNow() - behindS, 3);
+    // Server time, within the error of the clock estimate (half a frame).
+    expect(Math.abs(atS - (serverNow() - behindS))).toBeLessThan(0.5);
     off();
     vi.restoreAllMocks();
     expect(inbound).toHaveLength(1);

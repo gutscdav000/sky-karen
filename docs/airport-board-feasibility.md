@@ -2,10 +2,13 @@
 
 **Decision: GO**, measured on 2026-12-27 before the page was built.
 
-This report was first recorded in the message of commit `5a334ea`. The page
-came after it, in commit `8690721`. This file came later: it holds the same
-measurements, computed again from the saved data, with the sample sizes and
-the usage tests added.
+**Order of the records.** Before the page, only two records existed, both in
+commit `5a334ea`: the ADSB.lol limits and the empty `routeset` answers, in
+[adsblol.md](../server/docs/providers/adsblol.md), and the results below, in the
+commit message only. The page is commit `8690721`. This file came after the
+page, in `7f82b94`: it holds the same measurements, computed again from the
+saved data, with the sample sizes and the usage tests added. So no file in the
+history shows the coverage, the ETA errors or the decision before the page.
 
 ## Gates
 
