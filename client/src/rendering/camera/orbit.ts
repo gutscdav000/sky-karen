@@ -77,6 +77,11 @@ function basis({ lon, lat }: Pose) {
 }
 export class OrbitCamera {
   pose: Pose = { lon: 0, lat: 0, range: 2, tilt: 0 };
+  /**
+   * Counts the camera moves that were asked for. A new layout, which fits the
+   * same view into the space left, is not one.
+   */
+  moves = 0;
   private transition?: { from: Pose; to: Pose; start: number };
   private x = 0;
   private y = 0;
@@ -106,10 +111,12 @@ export class OrbitCamera {
     this.focal = h / (2 * Math.tan((camera.fov * rad) / 2));
     camera.setViewOffset(w, h, w / 2 - this.x, h / 2 - this.y, w, h);
     if (this.framed) {
+      const { moves } = this;
       const tilt = this.pose.tilt;
       if (this.wholeGlobe) this.overview(this.framed);
       else this.frame(this.framed, false, undefined, this.framedCenter);
       this.pose.tilt = tilt;
+      this.moves = moves;
     }
   }
   /** Show the whole globe, centered on a track. */
@@ -133,6 +140,7 @@ export class OrbitCamera {
     now = performance.now(),
     center?: AirPoint,
   ) {
+    this.moves++;
     const { lon, lat } = center ?? track[(track.length - 1) >> 1];
     const to = {
       lon: lon * rad,
@@ -282,12 +290,14 @@ export class OrbitCamera {
     };
   }
   private manual() {
+    this.moves++;
     this.transition = undefined;
     this.framed = undefined;
     this.framedCenter = undefined;
   }
   tilt(degrees: number) {
     if (this.transition) this.manual();
+    else this.moves++;
     this.pose.tilt = MathUtils.clamp(degrees, 0, 70) * rad;
   }
   // Ray in the target's local east, north, up coordinates.

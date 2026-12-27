@@ -34,7 +34,7 @@ export async function live(browser, url) {
       (t) => document.querySelector("time").textContent !== t,
       first,
     );
-    const search = page.getByRole("textbox");
+    const search = page.getByRole("combobox");
     const picker = page.locator("header #airport-picker");
     assert.equal((await picker.innerText()).trim(), "Airports");
     assert.ok(await picker.evaluate((el) => el.scrollWidth <= el.clientWidth));
@@ -42,7 +42,7 @@ export async function live(browser, url) {
     assert.equal(await search.getAttribute("aria-label"), "Search airports");
     await search.fill("TPA");
     await page
-      .getByRole("button", { name: /TPA Tampa International Airport/ })
+      .getByRole("option", { name: /TPA Tampa International Airport/ })
       .click();
     await page.locator('#detail-map[data-mode="map"]').waitFor();
     assert.ok(await badge.isVisible());

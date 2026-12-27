@@ -251,11 +251,11 @@
       max-height: calc(100dvh - 138px - 172px);
     }
   }
-  /* Phones: an icon under the search field; the list opens below it, between
-     the zoom buttons and the camera toolbar. */
+  /* Phones: an icon under the search field and the filter bar; the list opens
+     below it, between the zoom buttons and the camera toolbar. */
   @media (max-width: 759px), (max-height: 550px) {
     #overhead-toggle {
-      top: 106px;
+      top: 156px;
       left: 10px;
       right: auto;
       width: 44px;
@@ -266,15 +266,15 @@
       display: none;
     }
     #overhead {
-      top: 156px;
+      top: 206px;
       left: 10px;
       right: 64px;
       width: auto;
-      max-height: calc(100dvh - 156px - var(--dock) - var(--sheet, 0px) - 62px);
+      max-height: calc(100dvh - 206px - var(--dock) - var(--sheet, 0px) - 62px);
       z-index: 3;
     }
     :global(body:has(article[hidden])) #overhead {
-      max-height: calc(100dvh - 156px - var(--dock) - 62px);
+      max-height: calc(100dvh - 206px - var(--dock) - 62px);
     }
     .radius button,
     .head button {
@@ -285,7 +285,7 @@
       margin: -8px -8px -8px 0;
     }
     :global(body:has(#overhead-toggle) #chase-hud) {
-      top: 156px;
+      top: 206px;
     }
   }
   /* Portrait phones: the list covers an open sheet and the toolbar on top of
@@ -298,7 +298,7 @@
       visibility: hidden;
     }
     :global(body:has(article:not(.collapsed):not([hidden]))) #overhead {
-      max-height: calc(100dvh - 156px - var(--dock) - 12px);
+      max-height: calc(100dvh - 206px - var(--dock) - 12px);
     }
   }
   /* Landscape phones: the left column holds the card, so both sit left of

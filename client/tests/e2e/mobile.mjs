@@ -35,7 +35,7 @@ export async function mobile(browser, url) {
           button.height >= 44,
         "Chase must fit next to Frame route at " + width,
       );
-      const search = await page.getByRole("textbox").boundingBox();
+      const search = await page.getByRole("combobox").boundingBox();
 
       assert.ok(
         frame.y - search.y - search.height > height * 0.39,

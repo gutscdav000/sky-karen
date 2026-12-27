@@ -7,6 +7,7 @@ import { mockLive, mockLiveChase } from "./mock-live.mjs";
 import { flightPanels } from "./flight-panels.mjs";
 import { overhead } from "./overhead.mjs";
 import { share } from "./share.mjs";
+import { filters } from "./filters.mjs";
 import { launchBrowser, testPage } from "./harness.mjs";
 import assert from "node:assert/strict";
 import { preview } from "vite";
@@ -23,6 +24,7 @@ try {
   await flightPanels(browser, server.resolvedUrls.local[0]);
   await overhead(browser, server.resolvedUrls.local[0]);
   await share(browser, server.resolvedUrls.local[0]);
+  await filters(browser, server.resolvedUrls.local[0]);
   const { page: p, blocked } = await testPage(
     browser,
     server.resolvedUrls.local[0],
@@ -57,7 +59,7 @@ try {
     await chooseStyle(style);
     await tilt.press("End");
     await p.waitForFunction(
-      () => document.querySelector("output").value === "70°",
+      () => document.querySelector("#orbit-controls output").value === "70°",
     );
     const time = await p.locator("time").textContent();
     await chase.click();
@@ -72,13 +74,13 @@ try {
   }
   await chase.click();
   await chooseStyle("Altitude");
-  await p.getByRole("textbox").fill("QF12");
-  await p.getByRole("textbox").press("Enter");
+  await p.getByRole("combobox").fill("QF12");
+  await p.getByRole("combobox").press("Enter");
   assert.equal(await p.getByRole("heading").textContent(), "QF12");
   assert.ok(await exit.isVisible());
   await p.getByTitle("Frame route").click();
   await p.waitForFunction(
-    () => document.querySelector("output").value === "0°",
+    () => document.querySelector("#orbit-controls output").value === "0°",
   );
   assert.ok(await chase.isVisible());
   assert.equal(await p.getByTitle("Map style").textContent(), "Altitude");
@@ -97,7 +99,7 @@ try {
   assert.deepEqual(errors, []);
   assert.deepEqual(blocked, [], "requests that left the preview server");
   console.log(
-    "Fusion, Chase, styles, mobile layout, pinch, picking, selection, playback, live mode, mock-live, mock-live chase, the phone flight panels and the overhead list passed",
+    "Fusion, Chase, styles, mobile layout, pinch, picking, selection, playback, live mode, mock-live, mock-live chase, the phone flight panels, the overhead list and filters passed",
   );
 } finally {
   await browser?.close();

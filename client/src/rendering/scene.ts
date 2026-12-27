@@ -8,11 +8,7 @@ import {
 } from "../data.ts";
 import { airPoint, headingVector, OrbitCamera } from "./camera/orbit.ts";
 import { ChasePoser } from "./camera/chase-pose.ts";
-import {
-  boxAround,
-  CHASE_BOX_HALF_DEG,
-  visibleHalfAngle,
-} from "./camera/view-box.ts";
+import { boxAround, chaseBox, visibleHalfAngle } from "./camera/view-box.ts";
 import type { BBox, ChaseDamping } from "../domain/source.ts";
 import type { FleetFrame, Position } from "../domain/flight.ts";
 import { METRES_PER_FOOT } from "../domain/earth.ts";
@@ -514,10 +510,7 @@ export function createScene(
   }
   /** The area in view for a live feed's bbox, or null for the whole world. */
   function viewBox(f: Flight | undefined, t: number): BBox | null {
-    if (chase && f) {
-      const p = f.position(t);
-      return boxAround(p.lon, p.lat, CHASE_BOX_HALF_DEG);
-    }
+    if (chase && f) return chaseBox(f.position(t));
     const { lon, lat, range, tilt } = orbit.pose;
     const half = Math.atan(
       Math.tan(T.MathUtils.degToRad(camera.fov / 2)) *

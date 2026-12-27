@@ -59,6 +59,8 @@ export function overheadStatus(s: {
   held?: boolean;
   /** Aircraft near here are loaded but not drawn yet. */
   pending?: boolean;
+  /** Filters are on: the list has only the aircraft that pass them. */
+  filtered?: boolean;
 }): OverheadStatus {
   const notes: string[] = [];
   const { feed, coverage, radiusMi } = s;
@@ -78,6 +80,7 @@ export function overheadStatus(s: {
       `Your location is only accurate to about ${Math.round(accuracyMi)} mi.`,
     );
   if (s.count > 0) return { notes };
+  const aircraft = s.filtered ? "aircraft that pass your filters" : "aircraft";
   const old =
     s.held ||
     feed?.status === "stale" ||
@@ -92,7 +95,9 @@ export function overheadStatus(s: {
         : s.pending
           ? "Loading aircraft…"
           : coverage === "partial"
-            ? `No aircraft found in the loaded part of the ${radiusMi}-mile circle.`
-            : `No aircraft in the live data within ${radiusMi} miles of you right now.`;
+            ? `No ${aircraft} found in the loaded part of the ${radiusMi}-mile circle.`
+            : s.filtered
+              ? `No ${aircraft} within ${radiusMi} miles of you right now.`
+              : `No aircraft in the live data within ${radiusMi} miles of you right now.`;
   return { empty, notes };
 }

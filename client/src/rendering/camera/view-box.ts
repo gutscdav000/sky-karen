@@ -4,7 +4,7 @@ import type { BBox } from "../../domain/source.ts";
 
 /** Above this half-width in degrees, the view counts as the whole world. */
 export const MAX_BOX_HALF_DEG = 25;
-/** Half-width in degrees of the box around a chased aircraft. */
+/** Half-width in degrees of the box around a chased aircraft; see `chaseBox`. */
 export const CHASE_BOX_HALF_DEG = 1.5;
 
 /**
@@ -42,3 +42,7 @@ export function boxAround(
   if (w < -180 || e > 180) return null;
   return [w, s, e, n];
 }
+
+/** The box to ask for while an aircraft at `p` is chased. */
+export const chaseBox = (p: { lon: number; lat: number }): BBox | null =>
+  boxAround(p.lon, p.lat, CHASE_BOX_HALF_DEG);

@@ -3,7 +3,7 @@
 // Scans the view with synthetic mouse moves until the cursor reports a hit.
 import assert from "node:assert/strict";
 /** The first scanned point where the cursor is `cursor`: "pointer" on an aircraft, "grab" off one. */
-function scan(p, cursor) {
+export function scan(p, cursor) {
   return p.evaluate((cursor) => {
     const map = document.querySelector("#map");
     for (let y = 120; y < innerHeight - 120; y += 6)

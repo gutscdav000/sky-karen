@@ -12,6 +12,7 @@
     searchPanel,
     tracing,
     segment,
+    ondraw,
   }: {
     app: Explorer;
     controls?: HTMLDivElement;
@@ -20,8 +21,27 @@
     tracing?: Tracing;
     /** With `?bench=1`: the fleet × phase being measured. */
     segment?: () => FrameSegment | undefined;
+    /** With `?probe`: gets the aircraft of each frame, as the scene drew them. */
+    ondraw?: (list: readonly Flight[]) => void;
   } = $props();
   import type { Status } from "./basemap/local.ts";
+  import type { Flight } from "../data.ts";
+  import type { SceneSteps } from "./scene.ts";
+  /** The scene's steps, reporting to `ondraw` after each globe frame. */
+  function reporting(steps: SceneSteps): SceneSteps {
+    let list: readonly Flight[] = [];
+    return {
+      ...steps,
+      convert(...args) {
+        list = args[0];
+        steps.convert(...args);
+      },
+      render() {
+        steps.render();
+        ondraw?.(list);
+      },
+    };
+  }
   let status = $state<Status>("loading");
   let container: HTMLDivElement;
   let host: HTMLElement, overlay: HTMLCanvasElement;
@@ -64,7 +84,10 @@
           () => app.shownFlights,
           () => app.source.chaseDamping?.(),
           (t) => app.source.fleetFrame?.(t),
-          tracing && ((steps) => tracing.scene(steps)),
+          (steps) => {
+            const timed = tracing?.scene(steps) ?? steps;
+            return ondraw ? reporting(timed) : timed;
+          },
         );
         const params = new URLSearchParams(location.search);
         const pacer = new FramePacer(rateMode(params));

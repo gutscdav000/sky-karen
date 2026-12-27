@@ -194,13 +194,13 @@ async function checkAirportRegion(page) {
     return w <= lon && lon <= e && s <= lat && lat <= n;
   };
   await page.locator("header #airport-picker").click();
-  await page.getByRole("textbox").fill("FRA");
+  await page.getByRole("combobox").fill("FRA");
   // Pick just after a poll, so the next scheduled one is POLL_S away.
   await page.waitForResponse((r) => r.url().includes("/api/v1/live"));
   const asked = page.waitForRequest(covers, { timeout: 15_000 });
   const pickedAt = Date.now();
   await page
-    .getByRole("button", { name: /FRA Frankfurt Main Airport/ })
+    .getByRole("option", { name: /FRA Frankfurt Main Airport/ })
     .click();
   await asked;
   const afterS = (Date.now() - pickedAt) / 1000;
