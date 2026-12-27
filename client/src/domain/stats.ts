@@ -64,7 +64,7 @@ export interface Stats {
   highest: readonly ListedAircraft[];
   /** Airborne aircraft with a known ground speed, the fastest first. */
   fastest: readonly ListedAircraft[];
-  /** Emergency squawks. Absent where the feed sends no squawks. */
+  /** Emergency squawks. Absent on the map if no squawk is known there. */
   emergencies?: Known & {
     count: number;
     aircraft: readonly ListedAircraft[];

@@ -8,6 +8,7 @@ import {
   sentCallsign,
   type Category,
 } from "../../domain/category.ts";
+import { emergencyOf } from "../../domain/emergency.ts";
 import type { Flight } from "../../domain/flight.ts";
 import { OPERATORS } from "../../domain/operators.ts";
 import type {
@@ -30,6 +31,8 @@ import type { CountryAt } from "./countries.ts";
 const TOP = 10;
 /** Most military types, and most aircraft in `highest` and `fastest`. */
 const SHORT_TOP = 5;
+/** Most aircraft listed with an emergency squawk. */
+const MAX_EMERGENCIES = 20;
 
 /** What is known about one aircraft now. */
 export interface Observation {
@@ -115,19 +118,22 @@ class Largest {
   }
 
   finish(): ListedAircraft[] {
-    return this.best.map(({ flight, at }) => {
-      const { lat, lon, altitude, speed } = at;
-      return {
-        icao24: flight.icao24,
-        callsign: sentCallsign(flight),
-        type: flight.meta?.model,
-        lat,
-        lon,
-        altitude,
-        speed,
-      };
-    });
+    return this.best.map(({ flight, at }) => listed(flight, at));
   }
+}
+
+function listed(flight: Flight, at: Observation): ListedAircraft {
+  const { lat, lon, altitude, speed } = at;
+  return {
+    icao24: flight.icao24,
+    callsign: sentCallsign(flight),
+    type: flight.meta?.model,
+    lat,
+    lon,
+    altitude,
+    speed,
+    squawk: flight.squawk,
+  };
 }
 
 const codeCount = (code: string, count: number): CodeCount => ({ code, count });
@@ -151,6 +157,8 @@ export class StatsTally {
   private readonly speed = new Histogram(SPEED_BANDS);
   private readonly highest = new Largest();
   private readonly fastest = new Largest();
+  private squawks = 0;
+  private readonly emergencies: ListedAircraft[] = [];
 
   constructor(private readonly countryAt?: CountryAt) {}
 
@@ -166,6 +174,8 @@ export class StatsTally {
     if (category === "military") this.military.add(type);
     if (this.countryAt) this.countries.add(this.countryAt(at.lat, at.lon));
     this.speed.add(at.speed);
+    if (f.squawk) this.squawks++;
+    if (emergencyOf(f.squawk)) this.emergencies.push(listed(f, at));
     if (at.onGround) {
       this.onGround++;
       this.altitude.count("ground");
@@ -184,10 +194,11 @@ export class StatsTally {
   }
 
   finish(): Stats {
-    const { airborne, onGround, groundUnknown, stale } = this;
+    const { airborne, onGround, groundUnknown, stale, squawks } = this;
+    const total = airborne + onGround + groundUnknown;
     return {
       aircraft: {
-        total: airborne + onGround + groundUnknown,
+        total,
         airborne,
         onGround,
         groundUnknown,
@@ -212,6 +223,16 @@ export class StatsTally {
       }),
       highest: this.highest.finish(),
       fastest: this.fastest.finish(),
+      ...(squawks && {
+        emergencies: {
+          known: squawks,
+          unknown: total - squawks,
+          count: this.emergencies.length,
+          aircraft: this.emergencies
+            .sort((a, b) => (a.icao24 < b.icao24 ? -1 : 1))
+            .slice(0, MAX_EMERGENCIES),
+        },
+      }),
     };
   }
 }

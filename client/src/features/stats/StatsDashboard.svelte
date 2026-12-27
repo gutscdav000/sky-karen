@@ -257,7 +257,7 @@
               </p>
             {:else}
               <p>
-                Not available here: the map's data has no squawks.
+                Not available here: no aircraft on the map has a known squawk.
                 {#if live}See Global.{/if}
               </p>
             {/if}

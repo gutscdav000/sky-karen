@@ -44,10 +44,10 @@ The chart button beside **Filters** opens the statistics (`src/features/stats/`)
 
 They count **observed** aircraft, never all air traffic. The dashboard shows the area, the snapshot time and its age, and for each group how many aircraft have the value. An aircraft without a value is in no band and no extreme; one with an old position is counted only as such. The filters of the map do not change the numbers.
 
-| Area           | Source                                                                                       | Limits                                                                              |
-| -------------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| **Global**     | `GET /api/v1/stats`: the server's last global snapshot                                       | live mode only                                                                      |
-| **Map region** | the loaded aircraft in the map's view, as drawn; a very wide view counts all that are loaded | no squawks and no count of aircraft without a position: the live feed sends neither |
+| Area           | Source                                                                                       | Limits                                                                    |
+| -------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| **Global**     | `GET /api/v1/stats`: the server's last global snapshot                                       | live mode only                                                            |
+| **Map region** | the loaded aircraft in the map's view, as drawn; a very wide view counts all that are loaded | no count of aircraft without a position: the live feed does not send them |
 
 While it is open, the dashboard follows the feed updates that the app gets anyway. Each one, also one that only brings another area or feed status, causes one small `/stats` request (Global) or one count in short slices (Map region); it changes no `/live` request (`tests/stats-usage.test.ts`). Closed, it does nothing.
 
