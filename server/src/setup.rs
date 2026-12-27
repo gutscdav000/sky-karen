@@ -28,6 +28,7 @@ use sky_karen::enrichment::{
 use sky_karen::live::governor::{InvalidConfig, Poll};
 use sky_karen::live::{LiveConfig, LiveService, StatesSource};
 use sky_karen::opensky::{self, Client};
+use sky_karen::stats::{LatestStats, StatsData};
 use sky_karen::telemetry::{
     self, ExportError, PollSpans, Relay, Telemetry, TracedLiveData, TracedLiveFeed,
     TracedLiveLookup, TracedLiveTrail, TracedRouteSource, TracedStatesSource, TracedTraceSource,
@@ -103,9 +104,13 @@ pub(crate) fn setup(config: Config) -> Result<App, SetupError> {
     let adsblol = adsblol::Client::new(config.adsblol)?;
     let data = Arc::new(load_static_data(&config.enrichment_data_dir));
     let caches = (config.routeset_cache, config.trace_cache);
+    let stats = Arc::new(LatestStats::default());
+    let with_stats = |inner| StatsData::new(inner, data.clone(), stats.clone());
     let (live, router) = match &config.tracing {
         None => {
-            let live = Arc::new(build_live(Source::Plain(opensky.clone()), config.live)?);
+            let live = Arc::new(
+                build_live(Source::Plain(opensky.clone()), config.live)?.map_data(with_stats),
+            );
             let ports = Ports {
                 feed: live.clone(),
                 lookup: live.clone(),
@@ -115,7 +120,7 @@ pub(crate) fn setup(config: Config) -> Result<App, SetupError> {
             };
             (
                 live.clone(),
-                api::router(app_state(&live, ports, data, caches)),
+                api::router(app_state(&live, ports, data, caches).with_stats(stats)),
             )
         }
         Some(settings) => {
@@ -123,6 +128,7 @@ pub(crate) fn setup(config: Config) -> Result<App, SetupError> {
             let source = TracedStatesSource::new(opensky.clone(), spans.clone());
             let live = Arc::new(
                 build_live(Source::Traced(source), config.live)?
+                    .map_data(with_stats)
                     .map_data(|inner| TracedLiveData::new(inner, spans.clone())),
             );
             let ports = Ports {
@@ -133,7 +139,8 @@ pub(crate) fn setup(config: Config) -> Result<App, SetupError> {
                 traces: TracedTraceSource::new(adsblol.clone()),
             };
             let relay = Arc::new(Relay::new(settings).map_err(SetupError::Relay)?);
-            let routes = api::routes(app_state(&live, ports, data, caches)).merge(relay.routes());
+            let routes = api::routes(app_state(&live, ports, data, caches).with_stats(stats))
+                .merge(relay.routes());
             (live, telemetry::traced_router(routes))
         }
     };

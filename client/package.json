@@ -14,7 +14,8 @@
     "bench:ab": "node tests/e2e/bench-ab.mjs",
     "bench:compare": "node tests/e2e/bench-compare.mjs",
     "check": "svelte-check --tsconfig ./tsconfig.json",
-    "gen:api": "openapi-typescript ../contracts/api-v1.openapi.yaml -o src/api/schema.d.ts"
+    "gen:api": "openapi-typescript ../contracts/api-v1.openapi.yaml -o src/api/schema.d.ts",
+    "gen:stats": "node scripts/stats-tables.mjs"
   },
   "dependencies": {
     "@fontsource-variable/manrope": "^5.3.2",

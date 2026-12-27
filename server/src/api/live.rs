@@ -826,7 +826,7 @@ fn etag(epoch: u64, query: &LiveQuery, status: &LiveStatus) -> String {
 
 /// Whether `If-None-Match` names `etag` (weak comparison, as RFC 9110 asks
 /// for this header).
-fn matches(headers: &HeaderMap, etag: &str) -> bool {
+pub(super) fn matches(headers: &HeaderMap, etag: &str) -> bool {
     headers
         .get_all(header::IF_NONE_MATCH)
         .iter()
@@ -958,7 +958,7 @@ fn tail(
     body
 }
 
-fn insert(response: &mut Response, name: header::HeaderName, value: &str) {
+pub(super) fn insert(response: &mut Response, name: header::HeaderName, value: &str) {
     if let Ok(value) = HeaderValue::from_str(value) {
         response.headers_mut().insert(name, value);
     }

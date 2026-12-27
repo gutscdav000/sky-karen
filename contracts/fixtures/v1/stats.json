@@ -1,0 +1,307 @@
+{
+  "v": 1,
+  "epoch": 810,
+  "server_time": 1797432608.4,
+  "snapshot_time": 1797432605,
+  "status": "ok",
+  "attribution": [
+    "OpenSky Network"
+  ],
+  "aircraft": {
+    "total": 6,
+    "airborne": 5,
+    "on_ground": 1,
+    "ground_unknown": 0,
+    "stale": 1,
+    "without_position": 1
+  },
+  "categories": [
+    {
+      "id": "passenger",
+      "count": 3
+    },
+    {
+      "id": "cargo",
+      "count": 0
+    },
+    {
+      "id": "military",
+      "count": 1
+    },
+    {
+      "id": "business",
+      "count": 0
+    },
+    {
+      "id": "general",
+      "count": 1
+    },
+    {
+      "id": "helicopter",
+      "count": 0
+    },
+    {
+      "id": "glider",
+      "count": 0
+    },
+    {
+      "id": "lighter-than-air",
+      "count": 0
+    },
+    {
+      "id": "drone",
+      "count": 0
+    },
+    {
+      "id": "ground",
+      "count": 0
+    },
+    {
+      "id": "other",
+      "count": 0
+    },
+    {
+      "id": "unknown",
+      "count": 1
+    }
+  ],
+  "operators": {
+    "known": 4,
+    "unknown": 1,
+    "top": [
+      {
+        "code": "AAL",
+        "name": "American Airlines",
+        "count": 1
+      },
+      {
+        "code": "DLH",
+        "name": "Lufthansa",
+        "count": 1
+      },
+      {
+        "code": "RCH",
+        "name": "US Air Mobility Command",
+        "count": 1
+      },
+      {
+        "code": "RYR",
+        "name": "Ryanair",
+        "count": 1
+      }
+    ]
+  },
+  "types": {
+    "known": 5,
+    "unknown": 1,
+    "top": [
+      {
+        "code": "A320",
+        "count": 1
+      },
+      {
+        "code": "A321",
+        "count": 1
+      },
+      {
+        "code": "B738",
+        "count": 1
+      },
+      {
+        "code": "C17",
+        "count": 1
+      },
+      {
+        "code": "C172",
+        "count": 1
+      }
+    ],
+    "military": [
+      {
+        "code": "C17",
+        "count": 1
+      }
+    ]
+  },
+  "altitude": {
+    "known": 5,
+    "unknown": 1,
+    "bands": [
+      {
+        "id": "ground",
+        "count": 1
+      },
+      {
+        "id": "0-10000",
+        "count": 0
+      },
+      {
+        "id": "10000-20000",
+        "count": 1
+      },
+      {
+        "id": "20000-30000",
+        "count": 0
+      },
+      {
+        "id": "30000-40000",
+        "count": 3
+      },
+      {
+        "id": "40000-",
+        "count": 0
+      }
+    ]
+  },
+  "speed": {
+    "known": 6,
+    "unknown": 0,
+    "bands": [
+      {
+        "id": "0-100",
+        "count": 2
+      },
+      {
+        "id": "100-250",
+        "count": 0
+      },
+      {
+        "id": "250-400",
+        "count": 1
+      },
+      {
+        "id": "400-500",
+        "count": 3
+      },
+      {
+        "id": "500-",
+        "count": 0
+      }
+    ]
+  },
+  "countries": {
+    "known": 5,
+    "unknown": 1,
+    "top": [
+      {
+        "name": "Germany",
+        "count": 3
+      },
+      {
+        "name": "United States of America",
+        "count": 2
+      }
+    ]
+  },
+  "highest": [
+    {
+      "icao24": "a4d849",
+      "callsign": "AAL100",
+      "type": "A321",
+      "lat": 52.2,
+      "lon": -41.3,
+      "alt": 11277.6,
+      "gs": 257.2,
+      "squawk": "1000"
+    },
+    {
+      "icao24": "3c6444",
+      "callsign": "DLH4AB",
+      "type": "A320",
+      "lat": 50.03412,
+      "lon": 8.56021,
+      "alt": 10668,
+      "gs": 231.5,
+      "squawk": "1000"
+    },
+    {
+      "icao24": "ae1234",
+      "callsign": "RCH204",
+      "type": "C17",
+      "lat": 39.1,
+      "lon": -98.5,
+      "alt": 9448.8,
+      "gs": 220,
+      "squawk": "7700"
+    },
+    {
+      "icao24": "4ca1b2",
+      "callsign": "RYR12KP",
+      "type": "B738",
+      "lat": 50.11236,
+      "lon": 8.68221,
+      "alt": 3352.8,
+      "gs": 154.3,
+      "squawk": "2215"
+    }
+  ],
+  "fastest": [
+    {
+      "icao24": "a4d849",
+      "callsign": "AAL100",
+      "type": "A321",
+      "lat": 52.2,
+      "lon": -41.3,
+      "alt": 11277.6,
+      "gs": 257.2,
+      "squawk": "1000"
+    },
+    {
+      "icao24": "3c6444",
+      "callsign": "DLH4AB",
+      "type": "A320",
+      "lat": 50.03412,
+      "lon": 8.56021,
+      "alt": 10668,
+      "gs": 231.5,
+      "squawk": "1000"
+    },
+    {
+      "icao24": "ae1234",
+      "callsign": "RCH204",
+      "type": "C17",
+      "lat": 39.1,
+      "lon": -98.5,
+      "alt": 9448.8,
+      "gs": 220,
+      "squawk": "7700"
+    },
+    {
+      "icao24": "4ca1b2",
+      "callsign": "RYR12KP",
+      "type": "B738",
+      "lat": 50.11236,
+      "lon": 8.68221,
+      "alt": 3352.8,
+      "gs": 154.3,
+      "squawk": "2215"
+    },
+    {
+      "icao24": "a00001",
+      "callsign": "N1",
+      "type": "C172",
+      "lat": 40.2,
+      "lon": -100.4,
+      "alt": null,
+      "gs": 51.4,
+      "squawk": "1200"
+    }
+  ],
+  "emergencies": {
+    "known": 5,
+    "unknown": 1,
+    "count": 1,
+    "aircraft": [
+      {
+        "icao24": "ae1234",
+        "callsign": "RCH204",
+        "type": "C17",
+        "lat": 39.1,
+        "lon": -98.5,
+        "alt": 9448.8,
+        "gs": 220,
+        "squawk": "7700"
+      }
+    ]
+  }
+}

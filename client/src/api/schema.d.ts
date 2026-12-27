@@ -51,6 +51,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Statistics of every aircraft in the server's global snapshot.
+         * @description Returns counts and distributions over the aircraft that the server
+         *     observed in its last global OpenSky fetch. They are observations of
+         *     one receiver network, not all air traffic.
+         *
+         *     **No upstream cost.** The server computes the statistics once, when
+         *     a global fetch that it makes for `/api/v1/live` arrives. This
+         *     endpoint reads that result from memory. It never calls an upstream
+         *     provider, never starts a fetch and does not count as a viewer.
+         *     While nobody watches `/api/v1/live`, the result gets old:
+         *     `snapshot_time` and `status` tell.
+         *
+         *     **What counts.** An aircraft counts when its last position is at most
+         *     60 seconds older than the snapshot. `aircraft.stale` and
+         *     `aircraft.without_position` count the ones left out. A missing value
+         *     is never guessed: each group reports how many aircraft are `known`
+         *     and `unknown`, and only known ones are in its lists and bands.
+         *
+         *     This endpoint takes no query parameters. The server rejects every
+         *     query parameter with `400 bad_request`.
+         */
+        get: operations["getStats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/aircraft/{icao24}": {
         parameters: {
             query?: never;
@@ -329,6 +367,169 @@ export interface components {
             from: components["schemas"]["IcaoAirport"] | null;
             /** @description ICAO code of the arrival airport. Null if unknown. */
             to: components["schemas"]["IcaoAirport"] | null;
+        };
+        /** @description A number of aircraft. */
+        StatsCount: number;
+        /** @description One aircraft in a list of `StatsResponse`, as last reported. */
+        StatsAircraft: {
+            icao24: components["schemas"]["Icao24"];
+            callsign: string | null;
+            /** @description ICAO aircraft type designator. Null if unknown. */
+            type: string | null;
+            lat: number;
+            lon: number;
+            /** @description Altitude in metres, as in `/api/v1/live`. Null if unknown. */
+            alt: number | null;
+            /** @description Ground speed in metres per second. Null if unknown. */
+            gs: number | null;
+            /** @description Transponder code, 4 octal digits. Null if unknown. */
+            squawk: string | null;
+        };
+        StatsOperator: {
+            /** @description ICAO designator from the callsign, for example `DLH`. */
+            code: string;
+            /** @description Null if the server does not know the operator. */
+            name: string | null;
+            count: components["schemas"]["StatsCount"];
+        };
+        StatsType: {
+            /** @description ICAO aircraft type designator. */
+            code: string;
+            count: components["schemas"]["StatsCount"];
+        };
+        StatsCountry: {
+            name: string;
+            count: components["schemas"]["StatsCount"];
+        };
+        /**
+         * @description Operators of the airborne aircraft. Unknown: no airline-style
+         *     callsign.
+         */
+        StatsOperators: {
+            known: components["schemas"]["StatsCount"];
+            unknown: components["schemas"]["StatsCount"];
+            /** @description The most frequent first; ties in alphabetical order. */
+            top: components["schemas"]["StatsOperator"][];
+        };
+        /** @description Aircraft types. Unknown: the server's database has no type. */
+        StatsTypes: {
+            known: components["schemas"]["StatsCount"];
+            unknown: components["schemas"]["StatsCount"];
+            /** @description The most frequent first; ties in alphabetical order. */
+            top: components["schemas"]["StatsType"][];
+            /**
+             * @description The most frequent types of the aircraft in category `military`.
+             *     Only aircraft that the taxonomy can identify are in it.
+             */
+            military: components["schemas"]["StatsType"][];
+        };
+        /**
+         * @description Countries below the observed positions, not of registration. From
+         *     Natural Earth outlines on a grid of 0.25 degrees: aircraft near a
+         *     border or a coast can be in the wrong one, and very small states are
+         *     missing. Unknown: over sea or outside the outlines.
+         */
+        StatsCountries: {
+            known: components["schemas"]["StatsCount"];
+            unknown: components["schemas"]["StatsCount"];
+            /** @description The most frequent first; ties in alphabetical order. */
+            top: components["schemas"]["StatsCountry"][];
+        };
+        /**
+         * @description Altitude bands in feet, lower end included. `ground` holds the
+         *     aircraft on the ground. Unknown: airborne without an altitude.
+         */
+        StatsAltitude: {
+            known: components["schemas"]["StatsCount"];
+            unknown: components["schemas"]["StatsCount"];
+            /** @description Every band, from low to high. They add up to `known`. */
+            bands: {
+                /** @enum {string} */
+                id: "ground" | "0-10000" | "10000-20000" | "20000-30000" | "30000-40000" | "40000-";
+                count: components["schemas"]["StatsCount"];
+            }[];
+        };
+        /** @description Ground speed bands in knots, lower end included, on the ground too. */
+        StatsSpeed: {
+            known: components["schemas"]["StatsCount"];
+            unknown: components["schemas"]["StatsCount"];
+            /** @description Every band, from low to high. They add up to `known`. */
+            bands: {
+                /** @enum {string} */
+                id: "0-100" | "100-250" | "250-400" | "400-500" | "500-";
+                count: components["schemas"]["StatsCount"];
+            }[];
+        };
+        /**
+         * @description Aircraft that report squawk 7500 (unlawful interference), 7600 (radio
+         *     failure) or 7700 (emergency). A code can be set by mistake.
+         */
+        StatsEmergencies: {
+            /** @description Aircraft with a reported squawk. */
+            known: components["schemas"]["StatsCount"];
+            /** @description Aircraft without one. */
+            unknown: components["schemas"]["StatsCount"];
+            /** @description Aircraft with one of the three codes. */
+            count: components["schemas"]["StatsCount"];
+            /** @description The first of them, in address order. */
+            aircraft: components["schemas"]["StatsAircraft"][];
+        };
+        /**
+         * @description Statistics of the aircraft in the server's last global snapshot. The
+         *     size does not grow with the number of aircraft.
+         */
+        StatsResponse: {
+            /**
+             * @description Contract major version. Always 1 for `/api/v1`.
+             * @constant
+             */
+            v: 1;
+            /** @description The `/api/v1/live` epoch that the global fetch made. */
+            epoch: number;
+            /** @description Server clock when it made this response, UTC seconds. */
+            server_time: components["schemas"]["UnixTime"];
+            /** @description The time that the snapshot describes, UTC seconds. */
+            snapshot_time: components["schemas"]["UnixTime"];
+            status: components["schemas"]["LiveStatus"];
+            /** @description Names of the data sources that the client must show. */
+            attribution: string[];
+            aircraft: {
+                /**
+                 * @description Aircraft in the statistics: `airborne + on_ground +
+                 *     ground_unknown`.
+                 */
+                total: components["schemas"]["StatsCount"];
+                airborne: components["schemas"]["StatsCount"];
+                on_ground: components["schemas"]["StatsCount"];
+                /**
+                 * @description Aircraft without an on-ground flag. OpenSky always sends the
+                 *     flag, so this is 0 today.
+                 */
+                ground_unknown: components["schemas"]["StatsCount"];
+                /** @description Left out, the last position is too old. */
+                stale: components["schemas"]["StatsCount"];
+                /** @description Left out, the fetch had no position for them. */
+                without_position: components["schemas"]["StatsCount"];
+            };
+            /**
+             * @description Every category of the client's taxonomy (`client/src/domain/category.ts`),
+             *     in its order. They add up to `aircraft.total`.
+             */
+            categories: {
+                /** @enum {string} */
+                id: "passenger" | "cargo" | "military" | "business" | "general" | "helicopter" | "glider" | "lighter-than-air" | "drone" | "ground" | "other" | "unknown";
+                count: components["schemas"]["StatsCount"];
+            }[];
+            operators: components["schemas"]["StatsOperators"];
+            types: components["schemas"]["StatsTypes"];
+            altitude: components["schemas"]["StatsAltitude"];
+            speed: components["schemas"]["StatsSpeed"];
+            countries: components["schemas"]["StatsCountries"];
+            /** @description Airborne aircraft with a known altitude, the highest first. */
+            highest: components["schemas"]["StatsAircraft"][];
+            /** @description Airborne aircraft with a known ground speed, the fastest first. */
+            fastest: components["schemas"]["StatsAircraft"][];
+            emergencies: components["schemas"]["StatsEmergencies"];
         };
         /** @description An airport at one end of a route. */
         Airport: {
@@ -699,6 +900,42 @@ export interface operations {
              *     response. The body is empty. The client keeps its state and polls
              *     again after the `next_poll_s` of its last 200 response.
              */
+            304: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getStats: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` value of the last 200 response. */
+                "If-None-Match"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The statistics of the last global snapshot. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    /** @description Always `no-cache`. */
+                    "Cache-Control"?: "no-cache";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatsResponse"];
+                };
+            };
+            /** @description Not Modified. Same snapshot and status. The body is empty. */
             304: {
                 headers: {
                     ETag: components["headers"]["ETag"];
