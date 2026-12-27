@@ -468,6 +468,55 @@ async fn a_delta_holds_changes_removals_and_new_metadata_only() {
     assert_eq!(ids(&body), Vec::<&str>::new());
 }
 
+/// `state` with the transponder code `code`.
+fn squawking(mut state: AircraftState, code: &str) -> AircraftState {
+    state.squawk = Some(code.parse().unwrap());
+    state
+}
+
+#[tokio::test]
+async fn the_squawk_is_reported_or_null() {
+    let feed = TestFeed::new();
+    feed.ingest(&snapshot(
+        0,
+        vec![
+            squawking(state("3c6444", Some("DLH4AB"), -5, 50.0, 8.5), "7700"),
+            squawking(state("3c66b1", Some("DLH9KM"), -5, 50.1, 8.4), "7600"),
+            squawking(state("400f01", Some("BAW27X"), -5, 50.3, 8.9), "7500"),
+            squawking(state("4ca1b2", Some("RYR12KP"), -5, 50.1, 8.6), "0021"),
+            state("a1b2c3", None, -5, 50.0, 8.5),
+        ],
+    ));
+
+    let body = get(&app(&feed), "/api/v1/live").await.json();
+
+    assert_live_body(&body, "live-emergency.json");
+    assert_eq!(
+        body["upd"]["sq"],
+        json!(["7700", "7600", "7500", "0021", null]),
+        "four digits, leading zeros kept"
+    );
+}
+
+#[tokio::test]
+async fn a_code_change_without_a_new_position_is_in_the_next_delta() {
+    let feed = TestFeed::new();
+    let aircraft = || state("3c6444", Some("DLH4AB"), -5, 50.0, 8.5);
+    feed.ingest(&snapshot(0, vec![squawking(aircraft(), "1000")]));
+    let app = app(&feed);
+
+    // Later contact, same position report: only the code is new.
+    let mut later = squawking(aircraft(), "7700");
+    later.last_contact_at = at(9);
+    feed.ingest(&snapshot(10, vec![later]));
+
+    let body = get(&app, "/api/v1/live?since=1").await.json();
+    assert_eq!(body["full"], false);
+    assert_eq!(ids(&body), ["3c6444"]);
+    assert_eq!(body["upd"]["sq"], json!(["7700"]));
+    assert_eq!(body["upd"]["t"], json!([T0 - 5]));
+}
+
 #[tokio::test]
 async fn since_outside_the_kept_window_gets_a_full_snapshot() {
     let feed = TestFeed::new();

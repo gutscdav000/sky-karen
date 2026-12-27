@@ -659,6 +659,62 @@ mod tests {
         assert!(store.changes_since(1).unwrap().is_empty());
     }
 
+    /// `row`, heard at `contact` with transponder code `code`.
+    fn squawking(mut row: AircraftState, contact: i64, code: Option<&str>) -> AircraftState {
+        row.last_contact_at = t(contact);
+        row.squawk = code.map(|code| code.parse().unwrap());
+        row
+    }
+
+    fn squawk(store: &AircraftStore, address: u32) -> Option<String> {
+        let latest = store.get(icao(address)).unwrap().latest_report();
+        latest.squawk.map(|squawk| squawk.to_string())
+    }
+
+    #[test]
+    fn a_new_code_counts_without_a_new_position() {
+        let mut store = AircraftStore::default();
+        store.ingest(&snapshot(5, vec![squawking(row(1, 0, 0.0), 0, None)]));
+        // The same position report, but a later contact with another code.
+        let steps = [(10, Some("7600")), (20, Some("7700")), (30, None)];
+        for (at, code) in steps {
+            let since = store.epoch();
+            store.ingest(&snapshot(at, vec![squawking(row(1, 0, 0.0), at, code)]));
+            assert_eq!(squawk(&store, 1).as_deref(), code);
+            let changes = store.changes_since(since).unwrap();
+            assert!(changes.upserted.contains_key(&icao(1)), "{code:?}");
+        }
+        assert_eq!(times(&store, 1), vec![t(0)], "no new sample");
+
+        // Without any position at all, and after the position got too old.
+        let mut blind = squawking(row(1, 0, 0.0), 40, Some("7700"));
+        blind.position = None;
+        store.ingest(&snapshot(40, vec![blind]));
+        assert_eq!(squawk(&store, 1).as_deref(), Some("7700"));
+        let old = squawking(row(1, 0, 0.0), 100, Some("1000"));
+        store.ingest(&snapshot(100, vec![old]));
+        assert_eq!(squawk(&store, 1).as_deref(), Some("1000"));
+    }
+
+    #[test]
+    fn an_older_contact_or_the_same_code_changes_nothing() {
+        let mut store = AircraftStore::default();
+        store.ingest(&snapshot(
+            20,
+            vec![squawking(row(1, 0, 0.0), 20, Some("7700"))],
+        ));
+        store.ingest(&snapshot(
+            30,
+            vec![squawking(row(1, 0, 0.0), 10, Some("1000"))],
+        ));
+        assert_eq!(squawk(&store, 1).as_deref(), Some("7700"));
+        store.ingest(&snapshot(
+            40,
+            vec![squawking(row(1, 0, 0.0), 40, Some("7700"))],
+        ));
+        assert!(store.changes_since(1).unwrap().is_empty());
+    }
+
     #[test]
     fn drops_a_row_older_than_the_newest_sample() {
         let mut store = AircraftStore::default();
