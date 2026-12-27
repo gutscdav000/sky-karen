@@ -1,6 +1,12 @@
 <script lang="ts">
   import { Radar, X } from "@lucide/svelte";
-  import { altitudeText, bearingText, closestText, milesText } from "./text.ts";
+  import {
+    altitudeText,
+    bearingText,
+    closestText,
+    milesText,
+    typeText,
+  } from "./text.ts";
   import { RADII_MI } from "./nearby.ts";
   import type { Overhead } from "./overhead.svelte.ts";
   import type { Explorer } from "../../state/explorer.svelte";
@@ -97,11 +103,8 @@
                   <span>{c.route ?? "Route unknown"}</span>
                   <span>{altitudeText(c)}</span>
                 </span>
-                {#if c.operator || c.type}
-                  <span>
-                    {[c.operator, c.type].filter(Boolean).join(" · ")}
-                  </span>
-                {/if}
+                {#if c.operator}<span>{c.operator}</span>{/if}
+                <span class="type">{typeText(c)}</span>
                 {#if c.closest}<span>{closestText(c.closest)}</span>{/if}
                 {#if c.motion === "stale"}
                   <span class="old">Stale position</span>
@@ -233,6 +236,10 @@
   li b {
     color: #f6faff;
     font-size: 14px;
+  }
+  /* A long model name wraps, also one without spaces. */
+  .type {
+    overflow-wrap: anywhere;
   }
   .where {
     color: var(--accent);

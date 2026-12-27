@@ -32,6 +32,19 @@ export function altitudeText(
   return known || "Altitude unknown";
 }
 
+/** `B738 · Boeing 737-800`: what is known of the two, a repeated value once. */
+export function typeText({
+  typeCode,
+  typeName,
+}: Pick<Candidate, "typeCode" | "typeName">): string {
+  const code = typeCode?.trim();
+  const name = typeName?.trim();
+  const same = code?.toLowerCase() === name?.toLowerCase();
+  return (
+    [code, !same && name].filter(Boolean).join(" · ") || "Aircraft type unknown"
+  );
+}
+
 /** Worded as a projection: nobody saw the aircraft there. */
 export function closestText({ distanceMi, agoS }: ClosestApproach): string {
   const ago =
