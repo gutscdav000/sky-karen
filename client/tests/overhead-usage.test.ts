@@ -80,7 +80,10 @@ async function session(feature: boolean) {
   });
   const app = new Explorer(source);
   let box: BBox = [5, 47, 12, 53];
-  app.scene = { viewBox: () => box } as unknown as Scene;
+  app.scene = {
+    viewBox: () => box,
+    orbit: new OrbitCamera(),
+  } as unknown as Scene;
   const off = app.connect();
   const overhead = new Overhead(app);
   const listed: string[][] = [];
@@ -713,6 +716,84 @@ test("on a phone, the list changes neither the sheet, the camera nor a request",
   expect(await phoneSession(true)).toEqual(without);
   // The session is a real one: folding the sheet asked for another area.
   expect(without.sent.some((r) => r.url.includes("bbox="))).toBe(true);
+});
+
+test("selecting a row far away polls for the selection and then once for the new area", async () => {
+  let nowS = full.server_time;
+  const sent: string[] = [];
+  const pending = new Map<number, { at: number; fn: () => void }>();
+  let next = 0;
+  vi.spyOn(Date, "now").mockImplementation(() => nowS * 1000);
+  vi.spyOn(performance, "now").mockImplementation(() => nowS * 1000);
+  const source = new LiveSource({
+    label: "test",
+    client: new ApiClient("/api/v1", async (url) => {
+      if (String(url).includes("/aircraft/")) return json(aircraftJson);
+      if (String(url).endsWith("/trace")) return json(traceJson);
+      sent.push(String(url));
+      return json({ ...full, epoch: sent.length, server_time: nowS });
+    }),
+    now: () => nowS,
+    timer: {
+      set: (fn, ms) => {
+        pending.set(++next, { at: nowS + ms / 1000, fn });
+        return next;
+      },
+      clear: (h) => void pending.delete(h as number),
+    },
+  });
+  const app = new Explorer(source);
+  const camera = new PerspectiveCamera(42, 1440 / 900, 0.001, 100);
+  const orbit = new OrbitCamera();
+  orbit.resize(camera, 1440, 900);
+  orbit.setView({ lon: 151, lat: -34, range: 2, tilt: 0 });
+  const viewBox = () => {
+    const half = Math.atan(
+      Math.tan((21 * Math.PI) / 180) * Math.hypot(1, camera.aspect),
+    );
+    const { lon, lat, range } = orbit.pose;
+    const deg = 180 / Math.PI;
+    return boxAround(lon * deg, lat * deg, visibleHalfAngle(range, half) * deg);
+  };
+  app.scene = { orbit, viewBox } as unknown as Scene;
+  const off = app.connect();
+  const overhead = new Overhead(app);
+  overhead.locate(FRANKFURT);
+  async function frames(seconds: number) {
+    for (let i = 0; i < seconds * 60; i++) {
+      nowS += 1 / 60;
+      const t = app.tick(1 / 60);
+      for (const f of app.flights) f.position(t);
+      orbit.apply(camera);
+      app.syncFocus();
+      await settle();
+      for (const [k, p] of [...pending])
+        if (p.at <= nowS) {
+          pending.delete(k);
+          p.fn();
+          await settle();
+        }
+    }
+  }
+  await frames(3);
+  const before = sent.length;
+  overhead.select("3c6444");
+  await frames(5);
+  // The usual poll for a selection, then one for the area where the camera
+  // ended: none for the areas on the way.
+  const asked = sent
+    .slice(before)
+    .map((url) => new URL(url, "http://x").searchParams);
+  expect(asked.map((q) => q.get("sel"))).toEqual(["3c6444", "3c6444"]);
+  expect(asked[0].get("bbox")).toBeNull();
+  const query = asked[1];
+  const [w, s, e, n] = query.get("bbox")!.split(",").map(Number);
+  const { lon, lat } = orbit.view;
+  expect(w < lon && lon < e && s < lat && lat < n).toBe(true);
+  // The padded final view is 9.5° high. A box asked for just before the end
+  // still serves until its area is twice that (`SHRINK_RATIO`).
+  expect(n - s).toBeLessThan(9.6 * Math.SQRT2);
+  off();
 });
 
 test("between frames, the list asks the motion worker for nothing", () => {

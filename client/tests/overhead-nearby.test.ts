@@ -212,20 +212,47 @@ describe("what a candidate shows", () => {
     });
     expect(find([f])[0]).toMatchObject({
       callsign: "3C6444",
-      type: "A320",
+      typeCode: "A320",
+      typeName: undefined,
       operator: undefined,
       route: "EDDF → LEMD",
       altitudeFt: 35000,
     });
     const details = {
       operator: "Lufthansa",
-      typeName: "Airbus A320-214",
+      typeCode: "A20N",
+      typeName: "Airbus A320-251N",
       route: null,
       sources: [],
     };
     expect(find([f], 25, { details: () => details })[0]).toMatchObject({
       operator: "Lufthansa",
-      type: "Airbus A320-214",
+      typeCode: "A20N",
+      typeName: "Airbus A320-251N",
+    });
+  });
+
+  test("loaded details with a model but no type code keep the feed's code", () => {
+    const details = () => ({
+      operator: "Lufthansa",
+      typeName: "Airbus A320-214",
+      route: null,
+      sources: [],
+    });
+    const at = { lat: 0.1, lon: 0 };
+    const meta = { model: "A320" };
+    expect(
+      find([plane("a", { ...at, meta })], 25, { details })[0],
+    ).toMatchObject({
+      operator: "Lufthansa",
+      typeCode: "A320",
+      typeName: "Airbus A320-214",
+    });
+    // Without a code in the feed either, only the model is known.
+    expect(find([plane("a", at)], 25, { details })[0]).toMatchObject({
+      operator: "Lufthansa",
+      typeCode: undefined,
+      typeName: "Airbus A320-214",
     });
   });
 

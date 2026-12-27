@@ -43,10 +43,16 @@ describe("readView and writeView", () => {
     expect(readView("#sel=<script>&cam=a,b,c,d&at=x&chase=2")).toEqual({});
   });
 
+  test("the airport board keeps its airport code (F-18)", () => {
+    expect(writeView({ board: "FRA" })).toBe("#board=FRA");
+    expect(readView("#board=fra")).toEqual({ board: "FRA" });
+    expect(readView("#board=%3Cb%3E")).toEqual({});
+  });
+
   test("the camera wraps longitude and clamps latitude, range and tilt", () => {
-    const { cam } = readView("#cam=370,89,-1,95");
+    const { cam } = readView("#cam=370,95,-1,95");
     expect(cam!.lon).toBeCloseTo(10);
-    expect(cam!.lat).toBe(82);
+    expect(cam!.lat).toBe(90);
     expect(cam!.range).toBeGreaterThan(0);
     expect(cam!.tilt).toBe(70);
   });

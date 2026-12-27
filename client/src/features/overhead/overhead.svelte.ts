@@ -103,14 +103,18 @@ export class Overhead {
   );
 
   /**
-   * Selects the aircraft like a pick on the map. The camera stays: a move
-   * would ask the server for another area.
+   * Selects the aircraft like a pick on the map, and flies once to where it
+   * is drawn now. In chase, the chase moves to it instead.
    */
   select(icao24: string) {
-    const f = this.app.flights.find((f) => f.icao24 === icao24);
+    const { app } = this;
+    const f = app.flights.find((f) => f.icao24 === icao24);
     if (!f) return;
-    this.app.select(f, true);
+    app.select(f, true);
+    // A filter can hide the aircraft of a row just before the click.
+    if (app.selected?.icao24 === icao24 && !app.chasing)
+      app.center(app.source.drawn?.().position(icao24) ?? f.position(app.now));
     // Compact screens: the details card takes the list's place.
-    if (this.app.compact) this.close();
+    if (app.compact) this.close();
   }
 }

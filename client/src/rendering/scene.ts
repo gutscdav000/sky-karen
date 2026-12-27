@@ -29,7 +29,6 @@ import type { Style } from "./themes/styles.ts";
 
 import { aircraft } from "./aircraft/model.ts";
 import { localJets } from "./aircraft/local-jets.ts";
-import { globeHeight } from "./height.ts";
 import { sceneFleet } from "./aircraft/fleet.ts";
 import { GlobeJets } from "./aircraft/globe-jets.ts";
 import type { Trace } from "../domain/trace.ts";
@@ -199,15 +198,14 @@ export function createScene(
     paths: PathPoint[][] = [],
     // The legs split at the antimeridian, for the flat local map.
     flatPaths: PathPoint[][] = [],
-    lines: ReturnType<typeof traceLines> | undefined,
-    linesForChase = false;
+    lines: ReturnType<typeof traceLines> | undefined;
   // The dashed join from the trace's end to the live aircraft.
   const join = joinLine();
   scene.add(join.line);
   /** Show the join (only with a trace on screen); mark it on the host for tests. */
   function syncJoin(ends: JoinEnds | undefined) {
     const shown = paths.length ? ends : undefined;
-    join.update(shown, chase ? 1 : globeHeight, chase ? 0.0000015 : 0.0002);
+    join.update(shown, heightScale, lineLift());
     if (shown) host.dataset.traceJoin = "1";
     else if (host.dataset.traceJoin) delete host.dataset.traceJoin;
     return shown;
@@ -217,8 +215,7 @@ export function createScene(
   let plan: RoutePlan | undefined,
     flownPaths: PathPoint[][] = [],
     flownFlat: PathPoint[][] = [],
-    flown: ReturnType<typeof traceLines> | undefined,
-    flownForChase = false;
+    flown: ReturnType<typeof traceLines> | undefined;
   const behindArc = arcLine({
     name: "route-behind",
     color: 0x56e4ff,
@@ -262,17 +259,14 @@ export function createScene(
     const at = plan && f?.icao24 === plan.icao24 ? f.position(t) : undefined;
     const segments =
       plan && at && (at.opacity ?? 1) > 0 ? routeSegments(plan, at) : undefined;
-    const scale = chase ? 1 : globeHeight,
-      lift = chase ? 0.0000015 : 0.0002;
-    if (flownPaths.length && segments && (!flown || flownForChase !== chase)) {
-      flown?.dispose();
-      flownForChase = chase;
-      flown = traceLines(flownPaths, scale, lift);
+    const lift = lineLift();
+    if (flownPaths.length && segments && !flown) {
+      flown = traceLines(flownPaths, heightScale, lift);
       scene.add(flown.group);
     }
     if (flown) flown.group.visible = !!segments;
-    behindArc.update(segments?.behind, scale, lift);
-    aheadArc.update(segments?.ahead, scale, lift);
+    behindArc.update(segments?.behind, heightScale, lift);
+    aheadArc.update(segments?.ahead, heightScale, lift);
     if (segments && plan) {
       host.dataset.routeLine = plan.kind;
       host.dataset.routeAirports = `${plan.route.from.code} ${plan.route.to.code}`;
@@ -293,17 +287,10 @@ export function createScene(
     if (paths.length) host.dataset.traceLegs = String(paths.length);
     else delete host.dataset.traceLegs;
   }
-  /** Build the trace lines for the current camera (chase draws true height). */
+  /** Build the trace lines for the current camera; see `syncHeights`. */
   function syncTrace() {
-    if (!paths.length || (lines && linesForChase === chase)) return;
-    lines?.dispose();
-    linesForChase = chase;
-    // Lift surface points over the globe's facets; in chase, by about 10 m.
-    lines = traceLines(
-      paths,
-      chase ? 1 : globeHeight,
-      chase ? 0.0000015 : 0.0002,
-    );
+    if (!paths.length || lines) return;
+    lines = traceLines(paths, heightScale, lineLift());
     scene.add(lines.group);
   }
   /** Fit every leg of the shown trace on screen. */
@@ -316,9 +303,25 @@ export function createScene(
   }
   let current: Flight | undefined,
     chase = false,
+    // Altitudes on screen are this many times true height: chase has true scale.
+    heightScale = orbit.heightScale,
+    heightsForChase = false,
     azimuth = 0,
     pitch = 0,
     zoomScale = 1;
+  /** Lift lines on the surface over the globe's facets; in chase, by about 10 m. */
+  const lineLift = () => (chase ? 0.0000015 : 0.0002);
+  /** Drop the lines built for another height scale or lift. */
+  function syncHeights() {
+    const next = chase ? 1 : orbit.heightScale;
+    if (next === heightScale && heightsForChase === chase) return;
+    heightScale = next;
+    heightsForChase = chase;
+    lines?.dispose();
+    flown?.dispose();
+    lines = flown = undefined;
+    rebuild(current);
+  }
   function setStyle(next: Style) {
     style = next;
     // Drop the previous map overlay before the first frame of the new style.
@@ -436,7 +439,7 @@ export function createScene(
     zoomScale = T.MathUtils.clamp(zoomScale / factor, 0.45, 8);
   }
   function location(point: AirPoint) {
-    return airPoint(point, chase ? 1 : globeHeight);
+    return airPoint(point, heightScale);
   }
   function rebuild(f: Flight | undefined) {
     for (const m of route.children) (m as T.Mesh).geometry.dispose();
@@ -551,14 +554,15 @@ export function createScene(
     solar?: number,
   ) {
     const list = flights();
+    const tilt = chase
+      ? 0
+      : orbit.apply(camera, performance.now(), !local?.loaded);
+    syncHeights();
     syncNight(solar);
     syncTrace();
     const joined = syncJoin(ends);
     const segments = syncRoute(routeLine, f, t);
     const routeEnds = segments ? plan?.route : undefined;
-    const tilt = chase
-      ? 0
-      : orbit.apply(camera, performance.now(), !local?.loaded);
     if (!chase) blendExit();
     mapVisible = false;
     if (!chase && orbit.prepareMap) {
@@ -627,6 +631,7 @@ export function createScene(
         list,
         t,
         orbit.regionBlend,
+        heightScale,
       );
       steps.render();
       return tilt;
@@ -638,11 +643,7 @@ export function createScene(
     );
     if (smoothed) lastChased = now;
     // The tail ends where the aircraft is drawn: in chase, its smoothed pose.
-    tailLine.update(
-      syncTail(f, t, now),
-      chase ? 1 : globeHeight,
-      chase ? 0.0000015 : 0.0002,
-    );
+    tailLine.update(syncTail(f, t, now), heightScale, lineLift());
     // An aircraft that just left the feed has no drawable position.
     model.visible = (now.opacity ?? 1) > 0;
     const point: [number, number] = [now.lon, now.lat],
@@ -751,6 +752,7 @@ export function createScene(
         list,
         t,
         orbit.regionBlend,
+        heightScale,
         routeEnds,
       );
     steps.render();
@@ -789,7 +791,7 @@ export function createScene(
   /** Pass 1: see `SceneSteps.convert`. */
   function convert(list: readonly Flight[], f: Flight | undefined, t: number) {
     if (chase) return jets.clear();
-    jets.convert(list, f, t, globeHeight, fleetFrame(t));
+    jets.convert(list, f, t, heightScale, fleetFrame(t));
   }
 
   /** Pass 2: see `SceneSteps.instances`. */

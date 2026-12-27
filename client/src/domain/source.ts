@@ -72,6 +72,11 @@ export interface FeedUpdate {
  */
 export interface DrawnState {
   /**
+   * The time the aircraft are drawn at, Unix seconds by the server's clock:
+   * the client's clock can be wrong. Undefined before the first frame.
+   */
+  atS: number | undefined;
+  /**
    * Seconds from the time the aircraft are drawn at to real time. It differs
    * from `renderDelayS()` while the delay moves to a new poll interval, and
    * while positions are held.

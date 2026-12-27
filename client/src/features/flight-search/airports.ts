@@ -18,16 +18,19 @@ const airports = data
     return { port, name, iata, icao, key: normalize(name + " " + city) };
   });
 
+/** By IATA and ICAO code; the first airport in the list with a code has it. */
+const byCode = new Map<string, (typeof airports)[number]>();
+for (const a of airports)
+  for (const code of [a.iata, a.icao])
+    if (code && !byCode.has(code)) byCode.set(code, a);
+
 export function airportByCode(query: string) {
-  const code = query.trim().toUpperCase();
-  return code
-    ? airports.find((a) => a.iata === code || a.icao === code)?.port
-    : undefined;
+  return byCode.get(query.trim().toUpperCase())?.port;
 }
 
 /** Every code of the airport with this IATA or ICAO code; empty if unknown. */
 export function airportCodes(code: string): string[] {
-  const a = code && airports.find((a) => a.iata === code || a.icao === code);
+  const a = byCode.get(code);
   return a ? [a.iata, a.icao].filter(Boolean) : [];
 }
 
