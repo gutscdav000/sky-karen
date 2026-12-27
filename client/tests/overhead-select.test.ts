@@ -231,23 +231,27 @@ test.each([83, -84.9, 85.1, 88, -89.95, 90])(
 );
 
 test.each([
-  ["desktop", DESKTOP],
-  ["phone", PHONE],
+  ["desktop", DESKTOP, 88],
+  ["phone", PHONE, 88],
+  // On the map, but the screen reaches past its edge: the map cannot center it.
+  ["desktop", DESKTOP, 84],
+  ["phone", PHONE, -84],
 ] as const)(
-  "%s: beyond the edge of the vector map, the globe shows the aircraft at the center",
-  (_name, layout) => {
+  "%s: where the vector map ends on screen, the globe shows the aircraft at the center",
+  (_name, layout, lat) => {
     const s = setup(layout);
-    s.at["3c6444"] = { lon: 10, lat: 88 };
+    s.at["3c6444"] = { lon: 10, lat };
     s.overhead.select("3c6444");
     s.frame(TRANSITION_MS);
     expect(s.orbit.local).toBe(false);
-    expect(s.orbit.prepareMap).toBe(false);
+    // Only a target that the map can center at some zoom loads the map.
+    expect(s.orbit.prepareMap).toBe(Math.abs(lat) < 85);
     // No map to wait for: the globe is drawn at the regional zoom.
     s.orbit.apply(s.camera, performance.now(), true);
     expect(s.camera.position.length() - 1).toBeCloseTo(s.orbit.pose.range, 8);
     // Also a high aircraft is in front of the camera, at the free center.
     const { bounds } = layout;
-    const at = s.project({ lon: 10, lat: 88, altitude: 45000 });
+    const at = s.project({ lon: 10, lat, altitude: 45000 });
     expect(at.inFront).toBe(true);
     expect(at.x).toBeCloseTo((bounds.left + bounds.right) / 2, 3);
     expect(at.y).toBeCloseTo((bounds.top + bounds.bottom) / 2, 3);
@@ -280,16 +284,19 @@ test("beyond the edge of the vector map, the ground follows a pan and a zoom kee
 
 test("a street-level view stays on the vector map; a regional one can pan past its edge and back", () => {
   const s = setup();
-  s.orbit.setView({ lon: 10, lat: 84.99, range: 0.0005, tilt: 0 });
-  s.orbit.drag(0, 5000);
-  expect(s.orbit.view.lat).toBeCloseTo(85, 8);
+  s.orbit.setView({ lon: 10, lat: 84, range: 0.0005, tilt: 0 });
   expect(s.orbit.local).toBe(true);
-  s.orbit.setView({ lon: 10, lat: 84.9, range: 0.08, tilt: 0 });
+  s.orbit.drag(0, 1e5);
+  expect(s.orbit.view.lat).toBeGreaterThan(84.4);
+  expect(s.orbit.view.lat).toBeLessThan(85);
+  expect(s.orbit.local).toBe(true);
+  s.orbit.setView({ lon: 10, lat: 82.9, range: 0.08, tilt: 0 });
+  expect(s.orbit.local).toBe(true);
   s.orbit.drag(0, 100);
-  expect(s.orbit.view.lat).toBeGreaterThan(85);
+  expect(s.orbit.view.lat).toBeGreaterThan(83.2);
   expect(s.orbit.local).toBe(false);
   s.orbit.drag(0, -100);
-  expect(s.orbit.view.lat).toBeCloseTo(84.9, 8);
+  expect(s.orbit.view.lat).toBeCloseTo(82.9, 8);
   expect(s.orbit.local).toBe(true);
 });
 
