@@ -28,6 +28,7 @@ import {
   type ScrubPhase,
   type ScrubRange,
 } from "../features/playback/scrub.ts";
+import { globeHeight } from "../rendering/height.ts";
 import type { Style } from "../rendering/themes/styles.ts";
 import {
   RouteSelection,
@@ -48,6 +49,9 @@ import type { SharedView } from "../features/share/link.ts";
 import { airportByCode } from "../features/flight-search/airports.ts";
 /** Seconds between trace refreshes while flight mode stays open (the server caches 5 min). */
 export const TRACE_REFRESH_S = 300;
+
+/** Whether the camera may fly to a new view, or must jump. */
+const animates = () => !matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** Flight mode with a found trace: what the playback bar shows, each frame. */
 export interface ScrubView {
@@ -93,6 +97,8 @@ export class Explorer {
   /** The source's render delay, read again after each source update. */
   private renderDelay = $state<number | undefined>();
   style = $state<Style>("blue-hour");
+  /** Shade the night side of the globe (F-26). */
+  night = $state(false);
   playing = $state(!matchMedia("(prefers-reduced-motion: reduce)").matches);
   mode = $state.raw<Mode>({ kind: "live" });
   /** Flight mode only: the trace request of the tracked aircraft. */
@@ -439,6 +445,16 @@ export class Explorer {
   get now() {
     return this.time;
   }
+  /**
+   * The time of the day/night shading, Unix seconds: the scrubbed time in the
+   * simulator (on today's UTC date) and in flight history, else the current
+   * time, not the delayed one of the live aircraft.
+   */
+  get solarTime(): number {
+    const now = Date.now() / 1000;
+    if (this.mode.kind === "sim") return now - (now % 86400) + this.time;
+    return (this.mode.kind === "flight" ? this.mode.at : null) ?? now;
+  }
   /** The simulator or flight playback speed; live data always runs at real time. */
   get speed() {
     return scrubs(this.mode) ? this.mode.speed : 1;
@@ -529,9 +545,7 @@ export class Explorer {
     if (!trace || !this.scene) return;
     if (this.chasing) this.chase(false);
     this.scene.setTrace(trace);
-    this.scene.frameTrace(
-      !matchMedia("(prefers-reduced-motion: reduce)").matches,
-    );
+    this.scene.frameTrace(animates());
   }
   /** Data sources to credit for the trace on screen; empty without one. */
   get traceAttribution(): readonly string[] {
@@ -703,6 +717,8 @@ export class Explorer {
     this.second = this.time = t;
   }
   local = $state(false);
+  /** How much the globe exaggerates aircraft height now. */
+  heightScale = $state(globeHeight);
   previewTampa() {
     // The simulated arrival crosses the airport in seconds. Start on both aircraft.
     this.playing = false;
@@ -771,9 +787,14 @@ export class Explorer {
   frameRoute() {
     if (this.chasing) this.chase(false);
     if (!this.selected) return;
-    this.scene?.orbit.frame(
-      flightTrack(this.selected, this.time),
-      !matchMedia("(prefers-reduced-motion: reduce)").matches,
-    );
+    this.scene?.orbit.frame(flightTrack(this.selected, this.time), animates());
+  }
+  /**
+   * Fly to a drawn position, at regional zoom, once: the camera does not
+   * follow. A position that is not valid or not drawn leaves the camera.
+   */
+  center({ lon, lat, opacity = 1 }: Position) {
+    if (!(Math.abs(lon) <= 180 && Math.abs(lat) <= 90 && opacity > 0)) return;
+    this.scene?.orbit.regional([lon, lat], animates());
   }
 }

@@ -53,7 +53,10 @@ export interface Candidate {
   icao24: string;
   callsign: string;
   operator?: string;
-  type?: string;
+  /** ICAO type designator, for example `B738`. */
+  typeCode?: string;
+  /** Manufacturer and model, for example `Boeing 737-800`; only from loaded details. */
+  typeName?: string;
   altitudeFt?: number;
   onGround: boolean;
   /** `EDDF → LEMD`; `?` for an unknown end. */
@@ -132,8 +135,8 @@ export interface NearbyOptions {
   details?: (icao24: string) => AircraftDetails | undefined;
 }
 
-/** How far an aircraft flies at most while its positions are drawn late, miles. */
-const LATE_MI = 25;
+/** More than an aircraft flies while its positions are drawn late (about 2 min), miles. */
+const LATE_MI = 50;
 
 export interface Nearby {
   candidates: Candidate[];
@@ -174,7 +177,8 @@ export function nearbyAircraft(
       icao24: f.icao24,
       callsign: f.callsign,
       operator: loaded?.operator ?? f.meta?.airline,
-      type: loaded?.typeName ?? loaded?.typeCode ?? f.meta?.model,
+      typeCode: loaded?.typeCode ?? f.meta?.model,
+      typeName: loaded?.typeName,
       altitudeFt: known ? altitude : undefined,
       onGround,
       route: routeOf(f, loaded),

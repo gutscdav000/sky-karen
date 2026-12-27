@@ -13,6 +13,7 @@ export function fakeWorker(now = () => 0) {
   let onMessage: (m: FromWorker) => void = () => {};
   let onError: (r: string) => void = () => {};
   let terminated = false;
+  let alter = (msg: FromWorker) => msg;
   const host = new MotionWorkerHost(
     (msg, transfer) => toMain.push(structuredClone(msg, { transfer })),
     now,
@@ -38,10 +39,12 @@ export function fakeWorker(now = () => 0) {
       return terminated;
     },
     error: (reason: string) => onError(reason),
+    /** Changes every message from the worker from now on. */
+    alter: (fn: typeof alter) => void (alter = fn),
     /** Delivers every queued message, both ways. */
     pump() {
       while (toWorker.length) host.handle(toWorker.shift()!);
-      while (toMain.length) onMessage(toMain.shift()!);
+      while (toMain.length) onMessage(alter(toMain.shift()!));
     },
   };
 }

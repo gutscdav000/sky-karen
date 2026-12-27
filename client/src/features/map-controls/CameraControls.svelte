@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { globeHeight } from "../../rendering/height.ts";
   import {
     Plus,
     Minus,
@@ -114,8 +113,7 @@
       ? "Displayed height above terrain is compressed to keep high flights in view"
       : "Height exaggeration"}
   >
-    {#if app.local}Scaled height{:else}<span> Height </span>{app.chasing
-        ? "×1"
-        : "×" + globeHeight}{/if}
+    {#if app.local}Scaled height{:else}<span> Height </span>{"×" +
+        (app.chasing ? 1 : app.heightScale)}{/if}
   </small>
 </div>

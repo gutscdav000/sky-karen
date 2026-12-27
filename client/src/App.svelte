@@ -21,6 +21,7 @@
     browserLocation,
     watchLocation,
   } from "./features/overhead/location.ts";
+  import { nightDefault } from "./features/day-night/default.ts";
   import { COMPACT_QUERY } from "./compact.ts";
   import { sourceFor, type Flight } from "./data.ts";
   import { followVisibility } from "./data/live/visibility.ts";
@@ -30,6 +31,7 @@
   const app = new Explorer(
     sourceFor(location.search, { tracing, benchFetch: bench?.fetch }),
   );
+  app.night = nightDefault(navigator, location.search);
   // ?probe: a read-only hook for the end-to-end check (tests/e2e/live-e2e.mjs).
   // It reads each flight's drawn position at the current playback time, and
   // which aircraft the renderer got in its last frame.
