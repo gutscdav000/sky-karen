@@ -6,18 +6,25 @@ import {
   type AirPoint,
   type Flight,
 } from "../data.ts";
-import { airPoint, headingVector, OrbitCamera } from "./camera/orbit.ts";
+import {
+  airPoint,
+  earthPoint,
+  headingVector,
+  OrbitCamera,
+} from "./camera/orbit.ts";
 import { ChasePoser } from "./camera/chase-pose.ts";
 import { boxAround, chaseBox, visibleHalfAngle } from "./camera/view-box.ts";
 import type { BBox, ChaseDamping } from "../domain/source.ts";
 import type { FleetFrame, Position } from "../domain/flight.ts";
 import { METRES_PER_FOOT } from "../domain/earth.ts";
+import { subsolarPoint } from "../domain/sun.ts";
 import {
   disposeSurfaces,
   annotate,
   globeMaterial,
   starfield,
 } from "./globe/globe.ts";
+import { nightLayer } from "./globe/night.ts";
 import type { Style } from "./themes/styles.ts";
 
 import { aircraft } from "./aircraft/model.ts";
@@ -127,6 +134,19 @@ export function createScene(
     new T.SphereGeometry(1, 192, 128),
     night,
   );
+  const shade = nightLayer(earth, night.map);
+  /** Shade the night side at `solar` (Unix seconds), or not; marks the host for tests. */
+  function syncNight(solar: number | undefined) {
+    if (solar === undefined) {
+      shade.update(undefined);
+      delete host.dataset.sun;
+      return;
+    }
+    const { lon, lat } = subsolarPoint(solar);
+    shade.update(earthPoint([lon, lat]));
+    const mark = `${lon.toFixed(1)},${lat.toFixed(1)}`;
+    if (host.dataset.sun !== mark) host.dataset.sun = mark;
+  }
   let region:
     ReturnType<typeof import("./globe/region.ts").regionLayer> | undefined;
   let preparing = false;
@@ -530,12 +550,15 @@ export function createScene(
     f: Flight | undefined,
     ends?: JoinEnds,
     routeLine?: RoutePlan,
+    /** The time of the day/night shading, Unix seconds; none: no shading. */
+    solar?: number,
   ) {
     const list = flights();
     const tilt = chase
       ? 0
       : orbit.apply(camera, performance.now(), !local?.loaded);
     syncHeights();
+    syncNight(solar);
     syncTrace();
     const joined = syncJoin(ends);
     const segments = syncRoute(routeLine, f, t);

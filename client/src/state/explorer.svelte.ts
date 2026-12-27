@@ -96,6 +96,8 @@ export class Explorer {
   /** The source's render delay, read again after each source update. */
   private renderDelay = $state<number | undefined>();
   style = $state<Style>("blue-hour");
+  /** Shade the night side of the globe (F-26). */
+  night = $state(false);
   playing = $state(!matchMedia("(prefers-reduced-motion: reduce)").matches);
   mode = $state.raw<Mode>({ kind: "live" });
   /** Flight mode only: the trace request of the tracked aircraft. */
@@ -434,6 +436,16 @@ export class Explorer {
   /** The playback time, in seconds of the source's clock. */
   get now() {
     return this.time;
+  }
+  /**
+   * The time of the day/night shading, Unix seconds: the scrubbed time in the
+   * simulator (on today's UTC date) and in flight history, else the current
+   * time, not the delayed one of the live aircraft.
+   */
+  get solarTime(): number {
+    const now = Date.now() / 1000;
+    if (this.mode.kind === "sim") return now - (now % 86400) + this.time;
+    return (this.mode.kind === "flight" ? this.mode.at : null) ?? now;
   }
   /** The simulator or flight playback speed; live data always runs at real time. */
   get speed() {

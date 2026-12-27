@@ -45,6 +45,7 @@ export const RUN_OPTIONS = {
   seed: "",
   fps: "",
   motion: "",
+  night: "",
 };
 
 /**
@@ -80,6 +81,7 @@ export function benchQuery(o) {
     "seed",
     "fps",
     "motion",
+    "night",
   ])
     if (o[k] !== "" && o[k] !== undefined) q.set(k, String(o[k]));
   return `?${q}`;

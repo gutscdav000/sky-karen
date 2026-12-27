@@ -117,6 +117,12 @@ d_R=\text{clamp}\Big(\frac{2\pi f}{8192},\ 0.42,\ 0.95\Big),\qquad z=\log_2\frac
 
 Globe textures are equirectangular: $u = (\lambda + 180°)/360°$, $v = (90° - \varphi)/180°$.
 
+The Sun is overhead at $(\varphi_s, \lambda_s)$, with $n$ the days since 2000-01-01 12:00 UTC:
+
+```math
+\begin{aligned}g&=357.528°+0.9856003°\,n,\qquad \varepsilon=23.439°-0.0000004°\,n\\ \ell&=280.46°+0.9856474°\,n+1.915°\sin g+0.02°\sin 2g\\ \varphi_s&=\arcsin(\sin\varepsilon\sin\ell),\qquad \lambda_s=\text{atan2}(\cos\varepsilon\sin\ell,\ \cos\ell)-(280.46062°+360.98564737°\,n)\end{aligned}
+```
+
 Controls and live behaviour: [client/README.md](client/README.md).
 
 ## Deploy
