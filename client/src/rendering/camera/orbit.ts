@@ -103,6 +103,8 @@ export class OrbitCamera {
   private halfHeight = 0;
   /** CSS pixels from the target to the farther of the top and bottom edges. */
   private reach = 0;
+  /** The latitude (radians) up to which the camera can go below MIN_GLOBE_RANGE. */
+  private streetLat = 0;
   private framed?: readonly AirPoint[];
   private framedCenter?: AirPoint;
   private wholeGlobe = false;
@@ -127,6 +129,9 @@ export class OrbitCamera {
     this.halfWidth = (right - left) * 0.43;
     this.halfHeight = Math.max(55, (bottom - top) * 0.42);
     this.focal = h / (2 * Math.tan((camera.fov * rad) / 2));
+    // Allow for a target at the very edge of the screen: then no panel that opens
+    // later can push a street-level view past the map.
+    this.streetLat = MAX_MAP_LAT * rad - (MIN_GLOBE_RANGE * h) / this.focal;
     camera.setViewOffset(w, h, w / 2 - this.x, h / 2 - this.y, w, h);
     if (this.framed) {
       const { moves } = this;
@@ -277,29 +282,28 @@ export class OrbitCamera {
       tilt: MathUtils.clamp(tilt, 0, 70) * rad,
     };
   }
+  /** The vector map shows this view, or can after a zoom in. */
   get prepareMap() {
     return (
-      this.pose.range <= this.detailRange * 1.6 && !this.offMap(this.pose.lat)
+      this.local ||
+      (this.pose.range <= this.detailRange * 1.6 && !this.offMap(this.pose.lat))
     );
-  }
-  /** The latitude (radians) up to which the map fills the screen at a range. */
-  private mapLat(range: number) {
-    return MAX_MAP_LAT * rad - (range * this.reach) / this.focal;
   }
   /** This view reaches past the edge of the map, which cannot center it. */
   private get pastMap() {
-    return Math.abs(this.pose.lat) > this.mapLat(this.pose.range);
+    const { lat, range } = this.pose;
+    return (
+      Math.abs(lat) > MAX_MAP_LAT * rad - (range * this.reach) / this.focal
+    );
   }
-  /** The map cannot center this latitude at any range the globe can show. */
+  /** Too close to the edge of the map for a street-level view. */
   private offMap(lat: number) {
-    return Math.abs(lat) > this.mapLat(MIN_GLOBE_RANGE);
+    return Math.abs(lat) > this.streetLat;
   }
   /** Keep a view too close for the globe on the map. */
   private clampLat(lat: number) {
     const max =
-      this.pose.range < MIN_GLOBE_RANGE
-        ? this.mapLat(MIN_GLOBE_RANGE)
-        : Math.PI / 2;
+      this.pose.range < MIN_GLOBE_RANGE ? this.streetLat : Math.PI / 2;
     return MathUtils.clamp(lat, -max, max);
   }
   /** Close enough for the vector map, also where that has no coverage. */
