@@ -8,6 +8,7 @@ import { flightPanels } from "./flight-panels.mjs";
 import { overhead } from "./overhead.mjs";
 import { share } from "./share.mjs";
 import { filters } from "./filters.mjs";
+import { stats } from "./stats.mjs";
 import { launchBrowser, testPage } from "./harness.mjs";
 import assert from "node:assert/strict";
 import { preview } from "vite";
@@ -25,6 +26,7 @@ try {
   await overhead(browser, server.resolvedUrls.local[0]);
   await share(browser, server.resolvedUrls.local[0]);
   await filters(browser, server.resolvedUrls.local[0]);
+  await stats(browser, server.resolvedUrls.local[0]);
   const { page: p, blocked } = await testPage(
     browser,
     server.resolvedUrls.local[0],
@@ -99,7 +101,7 @@ try {
   assert.deepEqual(errors, []);
   assert.deepEqual(blocked, [], "requests that left the preview server");
   console.log(
-    "Fusion, Chase, styles, mobile layout, pinch, picking, selection, playback, live mode, mock-live, mock-live chase, the phone flight panels, the overhead list and filters passed",
+    "Fusion, Chase, styles, mobile layout, pinch, picking, selection, playback, live mode, mock-live, mock-live chase, the phone flight panels, the overhead list, filters and statistics passed",
   );
 } finally {
   await browser?.close();

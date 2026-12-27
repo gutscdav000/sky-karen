@@ -21,6 +21,8 @@ before adding one.
   - `src/opensky/`: the OpenSky API client. Its JSON shapes stay private.
   - `src/adsblol/`: the ADSB.lol client, for flight history only. Its JSON
     shapes stay private.
+  - `src/stats/`: statistics of the global snapshot. `tables.rs` is generated
+    from the client's taxonomy: run `npm run gen:stats` in `client/`.
   - `src/telemetry/`: OpenTelemetry tracing, off by default.
   - `src/main.rs`, `config.rs`, `setup.rs`: the binary only, not the library.
   - `tests/`: integration tests; fixtures in `tests/fixtures/`.

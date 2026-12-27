@@ -21,6 +21,7 @@ import notFound from "../../../../contracts/fixtures/v1/error-not_found.json";
 import upstream from "../../../../contracts/fixtures/v1/error-upstream_unavailable.json";
 import aircraft from "../../../../contracts/fixtures/v1/aircraft.json";
 import aircraftNoRoute from "../../../../contracts/fixtures/v1/aircraft-no-route.json";
+import stats from "../../../../contracts/fixtures/v1/stats.json";
 import trace from "../../../../contracts/fixtures/v1/trace.json";
 import { readRows, type LiveRow } from "./store.ts";
 
@@ -177,9 +178,9 @@ function traceResponse(icao24: string, down: boolean): Response {
 
 /**
  * A fetch function that answers GET .../live like the server would,
- * GET .../aircraft/{icao24} from the aircraft fixtures and
- * GET .../aircraft/{icao24}/trace from the trace fixture. A new
- * snapshot (epoch) starts every pollS seconds of `now`.
+ * GET .../aircraft/{icao24} from the aircraft fixtures,
+ * GET .../aircraft/{icao24}/trace from the trace fixture and GET .../stats
+ * from the statistics fixture. A new snapshot (epoch) starts every pollS seconds of `now`.
  *
  * By default the script (which aircraft are present, and the feed status)
  * advances one step per snapshot. With `script`, the step comes from that
@@ -209,6 +210,13 @@ export function mockLiveFetch(
     if (history) {
       options.onTrace?.();
       return traceResponse(decodeURIComponent(history[1]), !!options.traceDown);
+    }
+    if (u.pathname.endsWith("/stats")) {
+      // The snapshot of the current tick; its aircraft never change.
+      const snapS = startS + Math.floor((now() - startS) / pollS) * pollS;
+      return json({ ...stats, server_time: now(), snapshot_time: snapS }, 200, {
+        "Cache-Control": "no-cache",
+      });
     }
     const lookup = /\/aircraft\/([^/]+)$/.exec(u.pathname);
     if (lookup) return aircraftResponse(decodeURIComponent(lookup[1]));

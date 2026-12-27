@@ -3,11 +3,12 @@
 // Fix a stale file with `npm run gen:stats`.
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
+// @ts-expect-error: a plain script, without types
 import { statsTables } from "../scripts/stats-tables.mjs";
 import { loadCountryAt } from "../src/features/stats/countries.ts";
 
 test("the generated tables match the taxonomy and the atlas", () => {
-  for (const [path, text] of Object.entries(statsTables()))
+  for (const [path, text] of Object.entries<string>(statsTables()))
     expect(
       readFileSync(new URL(`../../${path}`, import.meta.url), "utf8") === text,
       `${path} is stale: run \`npm run gen:stats\``,

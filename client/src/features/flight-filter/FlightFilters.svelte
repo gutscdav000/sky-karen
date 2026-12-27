@@ -3,7 +3,11 @@
   with the quick categories and the advanced filters.
 -->
 <script lang="ts">
-  import { RotateCcw, SlidersHorizontal } from "@lucide/svelte";
+  import {
+    ChartNoAxesColumn,
+    RotateCcw,
+    SlidersHorizontal,
+  } from "@lucide/svelte";
   import { CATEGORIES } from "../../domain/category.ts";
   import type { Explorer } from "../../state/explorer.svelte";
   import FilterText from "./FilterText.svelte";
@@ -14,7 +18,14 @@
     countActive,
     toggled,
   } from "./filter.ts";
-  let { app }: { app: Explorer } = $props();
+  let {
+    app,
+    onstats,
+  }: {
+    app: Explorer;
+    /** Opens the statistics (F-24); without it, there is no button. */
+    onstats?: () => void;
+  } = $props();
   let open = $state(false);
   /** The advanced filters scan the fleet for values: only while shown. */
   let advanced = $state(false);
@@ -84,6 +95,17 @@
         onclick={reset}
       >
         <RotateCcw size={16} aria-hidden="true" />
+      </button>
+    {/if}
+    {#if onstats}
+      <button
+        id="stats-toggle"
+        title="Statistics"
+        aria-label="Statistics"
+        aria-haspopup="dialog"
+        onclick={onstats}
+      >
+        <ChartNoAxesColumn size={16} aria-hidden="true" />
       </button>
     {/if}
   </div>
@@ -257,7 +279,8 @@
       margin: 6px 0 0;
     }
     #filter-toggle,
-    #filter-reset {
+    #filter-reset,
+    #stats-toggle {
       height: 40px;
       min-width: 40px;
     }

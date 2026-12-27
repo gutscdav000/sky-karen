@@ -25,6 +25,10 @@ browser live.poll  bbox, result, epoch, rows   live.poll       lane, kind, cost
 └ rebuild
 ```
 
+`store.ingest` of a global poll includes computing the statistics that
+`GET /api/v1/stats` serves. The dashboard's own requests are separate
+`GET /api/v1/stats` spans.
+
 The page's first load is one more trace, from the navigation to the first
 up-to-date aircraft drawn. Its first poll is that load's `live.poll`, so the
 server's spans for the first `/live` appear in it too:

@@ -496,6 +496,17 @@ try {
   await checkAirportRegion(page);
   assert.deepEqual(errors, []);
 
+  // The statistics come from the server's last global snapshot (F-24).
+  await page.getByRole("button", { name: "Statistics" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog
+    .getByText(/Global · Snapshot \d\d:\d\d:\d\d UTC\s+· \d+ s old/)
+    .waitFor();
+  assert.match(await dialog.innerText(), /Observed\s+4\s+Airborne\s+3/);
+  await page.keyboard.press("Escape");
+  assert.deepEqual(errors, []);
+  step("statistics: 4 observed, 3 airborne, from /api/v1/stats");
+
   // /status shows the governor running against the stub.
   const status = await (await fetch(`${api}/api/v1/status`)).json();
   assert.equal(status.status, "ok", JSON.stringify(status));
@@ -509,7 +520,11 @@ try {
   const closedAt = Date.now();
   await page.close();
   const quietBy = closedAt + (IDLE_S + POLL_S + 3) * 1000;
-  await sleep(quietBy - Date.now() + POLL_S * 1000 + 1000);
+  // Reading the statistics keeps no poll going: it is not a viewer.
+  while (Date.now() < quietBy + POLL_S * 1000 + 1000) {
+    assert.equal((await fetch(`${api}/api/v1/stats`)).status, 200);
+    await sleep(1000);
+  }
   const late = statesAt().filter((at) => at > quietBy);
   assert.deepEqual(late, [], "the server kept polling without viewers");
   const polls = statesAt().length;

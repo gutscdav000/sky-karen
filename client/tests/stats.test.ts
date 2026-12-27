@@ -7,6 +7,12 @@ import { StatsLoader, toStats } from "../src/data/live/stats.ts";
 import type { Flight, Telemetry } from "../src/domain/flight.ts";
 import { loadCountryAt } from "../src/features/stats/countries.ts";
 import { StatsTally, type Observation } from "../src/features/stats/tally.ts";
+import {
+  ageText,
+  boxText,
+  clockText,
+  coverageText,
+} from "../src/features/stats/text.ts";
 import fixtureJson from "../../contracts/fixtures/v1/stats.json";
 
 const fixture = fixtureJson as StatsResponse;
@@ -219,4 +225,21 @@ describe("global statistics", () => {
     expect(await loader.load()).toMatchObject({ kind: "unavailable" });
     expect(tags).toEqual([undefined, '"a"', '"a"', '"a"']);
   });
+});
+
+test("the texts disclose the age, the area and what is unknown", () => {
+  expect(clockText(fixture.snapshot_time)).toBe("14:50:05");
+  expect([-3, 89, 91, 7200].map(ageText)).toEqual([
+    "0 s old",
+    "89 s old",
+    "2 min old",
+    "2 h old",
+  ]);
+  expect(boxText([-5, -1.25, 12, 53])).toBe("1.3°S to 53.0°N, 5.0°W to 12.0°E");
+  expect(coverageText("Operator", { known: 999, unknown: 1 })).toBe(
+    "Operator known for 999 of 1,000 aircraft (99%); 1 unknown.",
+  );
+  expect(coverageText("Type", { known: 0, unknown: 0 })).toBe(
+    "Type: no aircraft.",
+  );
 });

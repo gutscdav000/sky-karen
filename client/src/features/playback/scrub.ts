@@ -1,7 +1,7 @@
 // Flight mode scrubbing: where the tracked aircraft is at a time along its
 // trace, and how the playback bar maps to time. Pure: no DOM, no rendering.
 import type { Position } from "../../domain/flight.ts";
-import { FEET_PER_METRE } from "../../domain/earth.ts";
+import { FEET_PER_METRE, KNOTS_PER_MPS } from "../../domain/earth.ts";
 import type { Trace, TraceLeg } from "../../domain/trace.ts";
 import { DEFAULT_MOTION_CONFIG } from "../../motion/config.ts";
 import {
@@ -11,8 +11,6 @@ import {
   type Knot,
 } from "../../motion/curve.ts";
 import { norm, toLatLon, track, type Vec3 } from "../../motion/geo.ts";
-
-const KNOTS_PER_MPS = 3600 / 1852;
 
 /**
  * The trace curve: the motion model's Hermite curve between reports, with a

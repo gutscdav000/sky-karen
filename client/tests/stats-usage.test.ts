@@ -220,6 +220,18 @@ describe("region", () => {
     s.off();
   });
 
+  test("before the first data it shows no zeros", async () => {
+    const s = setup();
+    s.dashboard.show();
+    s.dashboard.choose("region");
+    await new Promise((r) => setTimeout(r, 200));
+    // The first answer has arrived by now, but nothing followed it yet.
+    expect(s.dashboard.region).toBeUndefined();
+    s.dashboard.sync();
+    await vi.waitFor(() => expect(s.dashboard.region?.aircraft.total).toBe(3));
+    s.off();
+  });
+
   test("the simulation has no global statistics", async () => {
     const app = new Explorer(new SimSource());
     const dashboard = new Dashboard(app);

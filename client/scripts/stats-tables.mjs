@@ -147,7 +147,9 @@ pub(super) const COUNTRY_RUNS: &str = "${grid.runs}";
 function taxonomyCases() {
   const types = [undefined, "ZZZZ"];
   const seen = new Set();
-  for (const [code, group] of GROUPS)
+  // Node and Vite list a module's exports in a different order: sort them.
+  const groups = [...GROUPS].sort(([, a], [, b]) => (a < b ? -1 : +(a > b)));
+  for (const [code, group] of groups)
     if (!seen.has(group)) types.push(code) && seen.add(group);
   const callsigns = [undefined, "N123AB", "ZZZ12", "DLH", "DL12"];
   const kinds = new Set();
@@ -174,7 +176,10 @@ function taxonomyCases() {
   return { categories: CATEGORIES.map((c) => c.id), cases };
 }
 
-/** Every generated file: its path from the repository root, and its text. */
+/**
+ * Every generated file: its path from the repository root, and its text.
+ * @returns {Record<string, string>}
+ */
 export function statsTables() {
   const grid = countryGrid();
   const cases = taxonomyCases();
