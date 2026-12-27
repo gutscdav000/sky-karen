@@ -2,9 +2,9 @@
 // aircraft: the real camera and state, fixed aircraft and a fake clock.
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { PerspectiveCamera } from "three";
-import type { Flight, Position } from "../src/domain/flight.ts";
+import type { AirPoint, Flight, Position } from "../src/domain/flight.ts";
 import type { FlightSource } from "../src/domain/source.ts";
-import { OrbitCamera } from "../src/rendering/camera/orbit.ts";
+import { airPoint, OrbitCamera } from "../src/rendering/camera/orbit.ts";
 import { readView, writeView } from "../src/features/share/link.ts";
 import type { Scene } from "../src/rendering/scene.ts";
 
@@ -81,7 +81,12 @@ function setup(layout: Layout = DESKTOP) {
   };
   const app = new Explorer(source);
   app.compact = app.collapsed = layout !== DESKTOP;
-  const camera = new PerspectiveCamera(42, 1, 0.001, 100);
+  const camera = new PerspectiveCamera(
+    42,
+    layout.size[0] / layout.size[1],
+    0.001,
+    100,
+  );
   const orbit = new OrbitCamera();
   let shown: Layout = layout;
   const lay = (next: Layout) => {
@@ -97,6 +102,7 @@ function setup(layout: Layout = DESKTOP) {
   overhead.toggle();
   return {
     app,
+    camera,
     orbit,
     overhead,
     at,
@@ -106,6 +112,17 @@ function setup(layout: Layout = DESKTOP) {
       vi.advanceTimersByTime(ms);
       orbit.apply(camera);
       return orbit.pose;
+    },
+    /** Where the globe draws a point, in CSS pixels, after `frame`. */
+    project(point: AirPoint) {
+      camera.updateMatrixWorld();
+      const v = airPoint(point, orbit.heightScale).project(camera);
+      const [w, h] = shown.size;
+      return {
+        x: ((1 + v.x) * w) / 2,
+        y: ((1 - v.y) * h) / 2,
+        inFront: Math.abs(v.z) < 1,
+      };
     },
     /** Miles over the ground across the shorter side of the uncovered map. */
     milesAcross() {
@@ -197,7 +214,7 @@ test("a feed update does not recenter, and the user can pan and zoom", () => {
   expect(s.frame(1000).range).toBe(range);
 });
 
-test.each([83, -84.9])(
+test.each([83, -84.9, 85.1, 88, -89.95, 90])(
   "near a pole (%d°), a shared link and a pan keep the latitude of the aircraft",
   (lat) => {
     const s = setup();
@@ -213,18 +230,67 @@ test.each([83, -84.9])(
   },
 );
 
-test("beyond the edge of the map, the camera stops where a link and a pan do", () => {
+test.each([
+  ["desktop", DESKTOP],
+  ["phone", PHONE],
+] as const)(
+  "%s: beyond the edge of the vector map, the globe shows the aircraft at the center",
+  (_name, layout) => {
+    const s = setup(layout);
+    s.at["3c6444"] = { lon: 10, lat: 88 };
+    s.overhead.select("3c6444");
+    s.frame(TRANSITION_MS);
+    expect(s.orbit.local).toBe(false);
+    expect(s.orbit.prepareMap).toBe(false);
+    // No map to wait for: the globe is drawn at the regional zoom.
+    s.orbit.apply(s.camera, performance.now(), true);
+    expect(s.camera.position.length() - 1).toBeCloseTo(s.orbit.pose.range, 8);
+    // Also a high aircraft is in front of the camera, at the free center.
+    const { bounds } = layout;
+    const at = s.project({ lon: 10, lat: 88, altitude: 45000 });
+    expect(at.inFront).toBe(true);
+    expect(at.x).toBeCloseTo((bounds.left + bounds.right) / 2, 3);
+    expect(at.y).toBeCloseTo((bounds.top + bounds.bottom) / 2, 3);
+  },
+);
+
+test("beyond the edge of the vector map, the ground follows a pan and a zoom keeps the target", () => {
   const s = setup();
   s.at["3c6444"] = { lon: 10, lat: 88 };
   s.overhead.select("3c6444");
   s.frame(TRANSITION_MS);
+  const ground = { lon: 10, lat: 88, altitude: 0 };
+  const before = s.project(ground);
+  s.orbit.drag(30, 20);
+  s.frame(0);
+  const after = s.project(ground);
+  expect(Math.abs(after.x - before.x - 30)).toBeLessThan(3);
+  expect(Math.abs(after.y - before.y - 20)).toBeLessThan(3);
+  s.orbit.drag(-30, -20);
   const { lat } = s.orbit.view;
-  expect(lat).toBeCloseTo(85, 8);
-  expect(readView(writeView(s.app.sharedView())).cam!.lat).toBeCloseTo(lat, 8);
-  s.orbit.drag(1, 0);
-  expect(s.orbit.view.lat).toBeCloseTo(lat, 8);
   s.orbit.zoom(1.2);
-  expect(s.orbit.view.lat).toBeCloseTo(lat, 8);
+  expect(s.orbit.view.lat).toBeCloseTo(lat, 6);
+  // The globe has no street detail: the zoom ends above the aircraft.
+  s.orbit.zoom(1e6);
+  s.frame(0);
+  expect(
+    s.project({ lon: s.orbit.view.lon, lat, altitude: 45000 }).inFront,
+  ).toBe(true);
+});
+
+test("a street-level view stays on the vector map; a regional one can pan past its edge and back", () => {
+  const s = setup();
+  s.orbit.setView({ lon: 10, lat: 84.99, range: 0.0005, tilt: 0 });
+  s.orbit.drag(0, 5000);
+  expect(s.orbit.view.lat).toBeCloseTo(85, 8);
+  expect(s.orbit.local).toBe(true);
+  s.orbit.setView({ lon: 10, lat: 84.9, range: 0.08, tilt: 0 });
+  s.orbit.drag(0, 100);
+  expect(s.orbit.view.lat).toBeGreaterThan(85);
+  expect(s.orbit.local).toBe(false);
+  s.orbit.drag(0, -100);
+  expect(s.orbit.view.lat).toBeCloseTo(84.9, 8);
+  expect(s.orbit.local).toBe(true);
 });
 
 test("a pan during the flight stops it", () => {
