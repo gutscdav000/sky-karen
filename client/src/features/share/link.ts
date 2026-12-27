@@ -23,9 +23,12 @@ export interface SharedView {
   at?: number;
   /** The flight filters (F-23); absent when nothing is filtered. */
   filters?: Filters;
+  /** The airport board (F-18) is open for the airport with this code. */
+  board?: string;
 }
 
 const ICAO = /^[0-9a-f]{6}$/;
+const AIRPORT = /^[A-Z0-9]{3,4}$/;
 const MAX_LAT = 82;
 const MAX_TILT = 70;
 const MIN_RANGE = 1e-7;
@@ -60,6 +63,7 @@ export function writeView(view: SharedView): string {
   if (view.flight) q.set("flight", "1");
   if (view.at !== undefined) q.set("at", fixed(view.at, 0));
   if (view.filters) writeFilters(q, view.filters);
+  if (view.board) q.set("board", view.board);
   const s = q.toString().replaceAll("%2C", ",");
   return s ? "#" + s : "";
 }
@@ -86,6 +90,8 @@ export function readView(hash: string): SharedView {
   if (q.has("at") && Number.isFinite(at) && at > 0) view.at = at;
   const filters = readFilters(q);
   if (filters) view.filters = filters;
+  const board = q.get("board")?.toUpperCase();
+  if (board && AIRPORT.test(board)) view.board = board;
   return view;
 }
 

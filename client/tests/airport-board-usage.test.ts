@@ -33,7 +33,7 @@ afterEach(() => vi.restoreAllMocks());
 
 const json = (body: unknown) =>
   new Response(JSON.stringify(body), { status: 200 });
-const settle = () => new Promise((r) => setTimeout(r, 0));
+const settle = () => new Promise((r) => setImmediate(r));
 
 /** The app on a fake clock and a recording fetch. */
 function start(box: BBox | null) {
@@ -80,11 +80,11 @@ function start(box: BBox | null) {
   } as unknown as Scene;
   const off = app.connect();
   const board = new AirportBoard(app);
-  /** `seconds` of frames at 5 fps; an open board refreshes on each. */
+  /** `seconds` of frames at 2 fps; an open board refreshes on each. */
   async function frames(seconds: number) {
-    for (let i = 0; i < seconds * 5; i++) {
-      nowS += 0.2;
-      const t = app.tick(0.2);
+    for (let i = 0; i < seconds * 2; i++) {
+      nowS += 0.5;
+      const t = app.tick(0.5);
       for (const f of app.shownFlights) f.position(t);
       if (app.board) board.refresh();
       app.syncFocus();

@@ -94,6 +94,25 @@ test("inbound are the airborne aircraft whose route ends here, soonest first", (
   expect(rows[0].eta!.atS).toBeGreaterThan(NOW);
 });
 
+test("a flight number that goes out and back is inbound only on its way back", () => {
+  const loop = { from: "EDDF", to: "EDDF" };
+  const board = airportBoard(
+    input([
+      { id: "000001", ...loop, km: 400 }, // toward Frankfurt
+      { id: "000002", ...loop, km: 400, t: { track: 0 } },
+      { id: "000003", ...loop, km: 60, t: { track: 0, altitude: 24_000 } },
+      // On the downwind leg of the approach.
+      { id: "000004", ...loop, km: 20, t: { track: 0, altitude: 5000 } },
+      { id: "000005", ...loop, km: 20, t: climbing },
+    ]),
+    [],
+  );
+  expect(board.inbound.map((r) => r.icao24)).toEqual(["000004", "000001"]);
+  // The airport between is not in the feed.
+  expect(board.inbound[0].other).toBeUndefined();
+  expect(board.coverage.unobservedDepartures).toBe(3);
+});
+
 test("the arrival is estimated from distance and speed, never earlier than the direct flight", () => {
   const direct = (km: number, mps: number) => (km * 1000) / mps;
   for (const km of [5, 40, 150, 400, 1500, 6000]) {
@@ -116,7 +135,7 @@ test("without a usable speed, or with stale data, the ETA is unknown and comes l
     { id: "000002", ...to, km: 90, t: { stale: true } },
     { id: "000003", ...to, km: 80, t: { motion: "stale" } },
     { id: "000004", ...to, km: 70, t: { speed: 10 } },
-    { id: "000005", ...to, km: 5000 },
+    { id: "000005", ...to, km: 4000 }, // still south of the pole
     // Far away and flying away from the airport: not a direct flight there.
     { id: "000006", ...to, km: 1000, t: { track: 0 } },
     // Near it, that is a downwind leg.
@@ -258,6 +277,11 @@ test("departures stay listed while tracked, the latest first; another callsign o
   expect(ids([first], [second])).toEqual(["000002"]); // left the feed
   expect(ids([first], [{ ...away, cs: "DLH2" }])).toEqual([]);
   expect(ids([first], [{ ...away, t: { onGround: true } }])).toEqual([]);
+  // Out and back under one callsign, with its landing elsewhere not seen.
+  const loop = { ...first, to: "EDDF" };
+  const back = departures([loop], [{ ...loop, km: 300, t: { track: 180 } }]);
+  expect(back.departures).toEqual([]);
+  expect(back.inbound).toHaveLength(1);
 });
 
 test("the log keeps airports apart", () => {
