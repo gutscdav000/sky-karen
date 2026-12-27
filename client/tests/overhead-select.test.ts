@@ -72,6 +72,7 @@ function setup(layout: Layout = DESKTOP) {
     capabilities: { seek: false, speed: false },
     flights: () => flights,
     drawn: () => ({
+      atS: undefined,
       behindS: 0,
       held: false,
       position,

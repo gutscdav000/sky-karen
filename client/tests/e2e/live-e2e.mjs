@@ -360,6 +360,61 @@ async function checkReturningViewer(browser, url, errors) {
   );
 }
 
+/**
+ * F-18: the airport board costs no upstream request. While it is open, also
+ * through airport switches and refreshes, OpenSky only gets the overview's
+ * whole-world polls at their planned interval, and ADSB.lol gets nothing.
+ */
+async function checkAirportBoard(browser, url, errors) {
+  const { page, blocked } = await testPage(browser, url);
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto(`${url}?source=live&delay=${DELAY_S}&probe`);
+  await page.waitForFunction(() =>
+    globalThis.skyKarenProbe.flights().some((f) => (f.opacity ?? 1) > 0),
+  );
+  const openedAt = Date.now();
+  const adsbBefore = adsb.requests.length;
+  await page.getByRole("button", { name: /^Airport board/ }).click();
+  const board = page.getByRole("dialog", { name: "Airport board" });
+  const row = board.locator('[data-icao24="a4d849"]'); // AAL100, JFK → LHR
+  for (const code of ["FRA", "JFK", "LHR", "FRA", "LHR"]) {
+    await board.getByRole("textbox").fill(code);
+    await board.getByRole("textbox").press("Enter");
+    await board.locator("h1 b", { hasText: code }).waitFor();
+    if (code === "LHR") await row.waitFor();
+    await sleep(2500);
+    if (code !== "LHR") assert.equal(await row.count(), 0, code);
+  }
+  assert.match(await row.innerText(), /AAL100[^]*est\. \d\d:\d\d UTC[^]*JFK/);
+  const seconds = (Date.now() - openedAt) / 1000;
+  const polls = stub.requests.filter(
+    (r) => r.kind === "states" && r.at > openedAt,
+  );
+  assert.ok(
+    polls.length >= 2,
+    `only ${polls.length} polls with the board open`,
+  );
+  assert.ok(
+    polls.length <= Math.ceil(seconds / POLL_S) + 1,
+    `${polls.length} polls in ${seconds.toFixed(0)} s`,
+  );
+  assert.deepEqual(
+    polls.map((r) => r.path).filter((path) => path.includes("lamin")),
+    [],
+    "the board made the server poll an area",
+  );
+  assert.equal(adsb.requests.length, adsbBefore, "ADSB.lol requests");
+  await row.click();
+  await board.waitFor({ state: "detached" });
+  await page.locator("h2", { hasText: "AAL100" }).waitFor();
+  assert.deepEqual(blocked, [], "requests that left the preview server");
+  await page.close();
+  step(
+    `airport board: 5 airports in ${seconds.toFixed(0)} s, ${polls.length} ` +
+      "whole-world polls, no area poll, no ADSB.lol request; a row selects",
+  );
+}
+
 const stub = await startOpenSkyStub();
 const adsb = await startAdsbLolStub();
 const statesAt = () =>
@@ -520,6 +575,9 @@ try {
   );
 
   await checkReturningViewer(browser, url, errors);
+  assert.deepEqual(errors, []);
+
+  await checkAirportBoard(browser, url, errors);
   assert.deepEqual(errors, []);
 
   const other = [...stub.requests, ...adsb.requests].filter(

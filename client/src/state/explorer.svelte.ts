@@ -46,6 +46,7 @@ import {
   type Filters,
 } from "../features/flight-filter/filter.ts";
 import type { SharedView } from "../features/share/link.ts";
+import { airportByCode } from "../features/flight-search/airports.ts";
 /** Seconds between trace refreshes while flight mode stays open (the server caches 5 min). */
 export const TRACE_REFRESH_S = 300;
 
@@ -356,6 +357,8 @@ export class Explorer {
    */
   restore(view: SharedView) {
     if (view.filters) this.setFilters(view.filters);
+    const board = view.board && airportByCode(view.board);
+    if (board) this.openBoard(board);
     if (view.cam && !view.chase) this.scene?.orbit.setView(view.cam);
     this.pending = view.sel ? view : undefined;
     this.applyPending();
@@ -367,7 +370,7 @@ export class Explorer {
     this.pending = undefined;
     if (this.hides(f.icao24)) return;
     this.select(f, true);
-    if (view.flight && this.canTrack) {
+    if (view.flight && this.canTrack && !this.board) {
       // A found trace would frame itself: the link's camera wins.
       this.holdCamera = !!view.cam;
       this.track(f.icao24);
@@ -385,6 +388,7 @@ export class Explorer {
       flight: mode.kind === "flight" || undefined,
       at: mode.kind === "flight" ? (mode.at ?? undefined) : undefined,
       filters: this.filters === NO_FILTERS ? undefined : this.filters,
+      board: this.board?.airport?.code,
     };
   }
   /** Clear the selection, for example when the aircraft left the feed. */
@@ -414,7 +418,9 @@ export class Explorer {
   /**
    * Tell a live source what is in view. Called every frame; cheap. A filter
    * causes no request: after it ended a chase, the box stays the one of the
-   * chase until the camera moves or another aircraft is chosen.
+   * chase until the camera moves or another aircraft is chosen. The airport
+   * board needs the whole world, which is also the cheapest request: without
+   * a box, the server follows no small area.
    */
   syncFocus() {
     const { chosen, scene, hiddenChase: held } = this;
@@ -425,9 +431,11 @@ export class Explorer {
       this.hiddenChase = undefined;
     this.source.focus?.({
       bbox:
-        (this.hiddenChase && chosen
-          ? chaseBox(chosen.position(this.time))
-          : scene?.viewBox(this.selected, this.time)) ?? null,
+        (this.board
+          ? null
+          : this.hiddenChase && chosen
+            ? chaseBox(chosen.position(this.time))
+            : scene?.viewBox(this.selected, this.time)) ?? null,
       // A linked aircraft that is not in the feed yet: ask for it. One that a
       // filter hides stays in the request, so a filter never causes a poll.
       sel: this.chosen?.icao24 ?? this.pending?.sel ?? null,
@@ -728,6 +736,15 @@ export class Explorer {
     this.open = false;
   }
   activeAirport = $state.raw<Airport>();
+  /** The airport board (F-18) while it is open; no airport until one is picked. */
+  board = $state.raw<{ readonly airport?: Airport } | undefined>();
+  /** Opens the board, or switches its airport. Live mode only; the camera stays. */
+  openBoard(airport = this.activeAirport) {
+    if (this.mode.kind === "live") this.board = { airport };
+  }
+  closeBoard() {
+    this.board = undefined;
+  }
   airport(port: Airport) {
     this.activeAirport = port;
     if (this.chasing) this.chase(false);
