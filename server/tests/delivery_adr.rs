@@ -5,10 +5,13 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use jiff::SignedDuration;
+use jiff::{SignedDuration, Timestamp};
 
+use sky_karen::domain::{BoundingBox, Latitude, Longitude, Position};
 use sky_karen::live::StoreConfig;
-use sky_karen::live::governor::GovernorConfig;
+use sky_karen::live::governor::{
+    Governor, GovernorConfig, Lane, Outcome, Poll, PollKind, SeededJitter, Viewer,
+};
 use sky_karen::opensky::{Area, StatesQuery};
 
 fn repository() -> PathBuf {
@@ -92,36 +95,88 @@ fn the_polling_facts_are_the_defaults_in_the_code() {
     }
 }
 
-#[test]
-fn the_upstream_cost_follows_from_the_governor() {
-    let config = GovernorConfig::default();
-    let per_hour = |interval: SignedDuration, cost: u32| {
-        i64::from(cost) * SignedDuration::from_hours(1).as_secs() / interval.as_secs()
+/// The credits that one viewer of the whole world makes the governor spend in
+/// an hour, from a balance of `balance` credits, which sets the tier.
+fn credits_per_hour(balance: u32, selected: Option<Position>) -> u32 {
+    let start: Timestamp = "2026-12-16T12:00:00Z".parse().unwrap();
+    let mut governor = Governor::new(GovernorConfig::default(), SeededJitter::new(1)).unwrap();
+    let earlier = Poll {
+        lane: Lane::Overview,
+        query: StatesQuery::latest(Area::Global),
+        kind: PollKind::Scheduled,
     };
-    let overview_cost = StatesQuery::latest(Area::Global).cost();
-    let expected = |name: &str, overview_factor: i32, focus_factor: Option<i32>| {
-        let overview = per_hour(config.overview_interval * overview_factor, overview_cost);
-        // A focus box is at most 25 square degrees: 1 credit.
-        let focus = focus_factor.map_or(0, |f| per_hour(config.focus_interval * f, 1));
-        vec![
-            name.to_owned(),
-            overview.to_string(),
-            focus.to_string(),
-            (overview + focus).to_string(),
-        ]
+    let answer = |remaining| Outcome::Ok {
+        remaining: Some(remaining),
     };
+    governor.record_poll(
+        start - SignedDuration::from_hours(2),
+        &earlier,
+        answer(balance),
+    );
+    let tier = governor.tier(start);
 
+    let mut spent = 0;
+    for second in 0..SignedDuration::from_hours(1).as_secs() {
+        let now = start + SignedDuration::from_secs(second);
+        let viewer = Viewer {
+            view: BoundingBox::new(-90.0, -180.0, 90.0, 180.0).unwrap(),
+            selected,
+            last_seen: now,
+        };
+        let polls: Vec<Poll> = governor.decide(now, &[viewer]).polls().collect();
+        for poll in polls {
+            spent += poll.cost();
+            governor.record_poll(now, &poll, answer(balance - spent));
+        }
+    }
+    assert_eq!(governor.tier(start + SignedDuration::from_hours(1)), tier);
+    spent
+}
+
+fn an_aircraft() -> Position {
+    Position {
+        latitude: Latitude::from_degrees(46.0).unwrap(),
+        longitude: Longitude::from_degrees(3.0).unwrap(),
+    }
+}
+
+#[test]
+fn the_upstream_cost_is_what_the_governor_spends() {
     let written = rows(&section(&adr(), "Upstream credits"));
-    for row in [
-        expected("Full", 1, Some(1)),
-        expected(
-            "Reduced",
-            config.tiers.reduced_factor,
-            Some(config.tiers.reduced_factor),
-        ),
-        expected("Low", config.tiers.low_overview_factor, None),
-    ] {
+    for (tier, balance) in [("Full", 4_000), ("Reduced", 2_000), ("Low", 599)] {
+        let overview = credits_per_hour(balance, None);
+        let with_focus = credits_per_hour(balance, Some(an_aircraft()));
+        let row = vec![
+            tier.to_owned(),
+            overview.to_string(),
+            (with_focus - overview).to_string(),
+            with_focus.to_string(),
+        ];
         assert!(written.contains(&row), "no row {row:?}");
+    }
+}
+
+/// The focus lane needs a selection or a small view, so a session that only
+/// looks at the world must not be charged for it.
+#[test]
+fn the_load_model_separates_overview_cost_from_focus_cost() {
+    let written = rows(&section(&adr(), "Load model"));
+    for (name, selected) in [
+        (
+            "Upstream credits per hour, Full tier, no focus target",
+            None,
+        ),
+        (
+            "Upstream credits per hour, Full tier, with a focus target",
+            Some(an_aircraft()),
+        ),
+    ] {
+        let row = written
+            .iter()
+            .find(|cells| cells[0] == name)
+            .unwrap_or_else(|| panic!("no row {name:?}"));
+        let credits = credits_per_hour(4_000, selected).to_string();
+        assert!(row[1..].iter().all(|cell| *cell == credits), "{row:?}");
     }
 }
 
