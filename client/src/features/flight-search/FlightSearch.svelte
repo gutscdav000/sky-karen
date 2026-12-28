@@ -16,13 +16,6 @@
     searchPanel?: HTMLDivElement;
   } = $props();
   let query = $state("");
-  let airportsOnly = $state(false);
-  export function openAirports() {
-    airportsOnly = true;
-    query = app.activeAirport?.code ?? "";
-    search?.focus();
-    search?.select();
-  }
   let focused = $state(false);
   // Rebuilt only when the filtered flights or the loaded details change, and
   // only while the search is in use: a live feed holds thousands of flights.
@@ -30,9 +23,7 @@
     void app.detailsLoaded;
     return buildIndex(app.filteredFlights, app.loadedDetails);
   });
-  const matches = $derived(
-    focused && !airportsOnly ? findFlights(index, query) : [],
-  );
+  const matches = $derived(focused ? findFlights(index, query) : []);
   const airports = $derived(focused ? findAirports(query) : []);
   /** The results in display order, with the id of each option. */
   const options = $derived([
@@ -82,10 +73,6 @@
     focused = !!searchPanel?.contains(e.relatedTarget as Node | null);
     if (focused) return;
     activeId = undefined;
-    if (airportsOnly) {
-      airportsOnly = false;
-      query = "";
-    }
   }}
 >
   <label>
@@ -99,14 +86,10 @@
       aria-expanded={focused && options.length > 0}
       aria-activedescendant={active >= 0 ? activeId : undefined}
       autocomplete="off"
-      placeholder={airportsOnly
-        ? "Airport name or code"
-        : app.compact
-          ? "Search"
-          : "Search flights or airports"}
-      aria-label={airportsOnly
-        ? "Search airports"
+      placeholder={app.compact
+        ? "Flights or airports"
         : "Search flights or airports"}
+      aria-label="Search flights or airports"
       oninput={() => (activeId = undefined)}
       onkeydown={keydown}
     /><kbd>/</kbd>
@@ -151,13 +134,7 @@
         </button>
       {/each}
     </div>
-    {#if !options.length}<p>
-        {airportsOnly
-          ? query.trim().length < 2
-            ? "Enter a city, airport name or code"
-            : "No airports found"
-          : "No flights or airports found"}
-      </p>{/if}
+    {#if !options.length}<p>No flights or airports found</p>{/if}
   </div>
 </div>
 
