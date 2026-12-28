@@ -1,5 +1,5 @@
 // F-26: the day/night shading on desktop and phones. It darkens the night side
-// and not the day side, follows the scrubbed time, and starts off on a
+// and brightens the day side, follows the scrubbed time, and starts off on a
 // low-end device. It asks for nothing new from the network.
 import assert from "node:assert/strict";
 import { testPage } from "./harness.mjs";
@@ -104,7 +104,7 @@ export async function night(browser, url) {
     const turned = Math.abs((await sun(page))[0] - lon);
     assert.ok(Math.abs(turned - 180) < 1, `half a day turns it ${turned}°`);
     const { off, on } = await compare(page);
-    assert.ok(on > off * 0.95, `day: ${off} → ${on}`);
+    assert.ok(on > off + 15, `day: ${off} → ${on}`);
     assert.deepEqual(requests, [], "the shading asks for nothing");
     assert.deepEqual(errors, []);
     assert.deepEqual(blocked, [], "requests that left the preview server");
