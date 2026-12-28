@@ -1,6 +1,7 @@
 <script lang="ts">
   import { airportByCode } from "../features/flight-search/airports.ts";
   import { LinkWriter, readView } from "../features/share/link.ts";
+  import { BoardBack } from "../features/airport-board/back.ts";
   import { onMount } from "svelte";
   import type { Explorer } from "../state/explorer.svelte";
   import { gestures } from "./gestures.ts";
@@ -124,6 +125,11 @@
         // follows the view, replaced in place: no history entry per move.
         app.restore(readView(location.hash));
         const link = new LinkWriter(history, () => location.href);
+        // The one history entry: Back from a board row's aircraft (F-18).
+        const back = new BoardBack(history, link, app);
+        app.boardBack = back;
+        const popstate = (e: PopStateEvent) => back.popped(e.state);
+        addEventListener("popstate", popstate);
         const linkTimer = setInterval(() => link.update(app.sharedView()), 250);
         const detach = gestures(host, scene, (f) => app.select(f, app.local));
         const observer = new ResizeObserver(() => scene.resize());
@@ -154,6 +160,8 @@
         cleanup = () => {
           cancelAnimationFrame(handle);
           clearInterval(linkTimer);
+          removeEventListener("popstate", popstate);
+          app.boardBack = undefined;
           link.dispose();
           frames?.stop();
           observer.disconnect();

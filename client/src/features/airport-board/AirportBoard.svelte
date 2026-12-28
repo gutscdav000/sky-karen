@@ -6,6 +6,8 @@
   import type { Airport } from "../../domain/flight.ts";
   import type { Explorer } from "../../state/explorer.svelte";
   import { findAirports } from "../flight-search/airports.ts";
+  import { chosen, step } from "../flight-search/combobox.ts";
+  import BoardList from "./BoardList.svelte";
   import { AirportBoard } from "./board.svelte.ts";
   import type { BoardRow } from "./board.ts";
   import { coverageText, etaText, otherText, seenText } from "./text.ts";
@@ -28,12 +30,28 @@
 
   let query = $state("");
   const found = $derived(findAirports(query));
+  /** The option the arrow keys chose; -1 for none, when Enter picks the first. */
+  let active = $state(-1);
+  const optionId = (i: number) => `board-airport-${i}`;
   let input: HTMLInputElement;
   function pick(port: Airport | undefined) {
     if (!port) return;
     query = "";
+    active = -1;
     app.openBoard(port);
   }
+  function keydown(e: KeyboardEvent) {
+    if (e.isComposing || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
+    e.preventDefault();
+    active = step(active, e.key === "ArrowDown" ? 1 : -1, found.length);
+    document
+      .getElementById(optionId(active))
+      ?.scrollIntoView({ block: "nearest" });
+  }
+  // Phones: the lists fold. Inbound, the board's main list, starts open;
+  // the departures start folded, with their count in view.
+  let inboundOpen = $state(true);
+  let departuresOpen = $state(false);
   let dialog: HTMLDialogElement;
   onMount(() => {
     dialog.showModal();
@@ -83,7 +101,7 @@
     <form
       onsubmit={(e) => {
         e.preventDefault();
-        pick(found[0]?.port);
+        pick(chosen(found, active)?.port);
       }}
     >
       <label>
@@ -91,6 +109,13 @@
         <input
           bind:this={input}
           bind:value={query}
+          oninput={() => (active = -1)}
+          onkeydown={keydown}
+          role="combobox"
+          aria-autocomplete="list"
+          aria-controls="board-airports"
+          aria-expanded={found.length > 0}
+          aria-activedescendant={active >= 0 ? optionId(active) : undefined}
           autocomplete="off"
           aria-label="Board airport"
           placeholder={airport
@@ -99,10 +124,22 @@
         />
       </label>
       {#if found.length}
-        <ul class="found" aria-label="Airports">
-          {#each found as a (a.icao || a.iata)}
-            <li>
-              <button type="button" onclick={() => pick(a.port)}>
+        <ul
+          class="found"
+          id="board-airports"
+          role="listbox"
+          aria-label="Airports"
+        >
+          {#each found as a, i (a.icao || a.iata)}
+            <li role="presentation">
+              <button
+                type="button"
+                id={optionId(i)}
+                role="option"
+                tabindex="-1"
+                aria-selected={active === i}
+                onclick={() => pick(a.port)}
+              >
                 <b>{a.port.code}</b> <span>{a.name}</span>
               </button>
             </li>
@@ -117,10 +154,13 @@
         {#each view.notes as note}<p class="old">{note}</p>{/each}
       </div>
       <div class="lists">
-        <div role="region" aria-labelledby="board-inbound">
-          <h2 id="board-inbound">
-            Inbound <span>{view.inbound.length}</span>
-          </h2>
+        <BoardList
+          id="board-inbound"
+          title="Inbound"
+          count={view.inbound.length}
+          collapsible={app.compact}
+          bind:open={inboundOpen}
+        >
           {#if view.inbound.length}
             <ol>
               {#each view.inbound as r (r.icao24)}
@@ -131,11 +171,14 @@
           {:else}
             <p>No tracked aircraft with a known route to here.</p>
           {/if}
-        </div>
-        <div role="region" aria-labelledby="board-departures">
-          <h2 id="board-departures">
-            Observed departures <span>{view.departures.length}</span>
-          </h2>
+        </BoardList>
+        <BoardList
+          id="board-departures"
+          title="Observed departures"
+          count={view.departures.length}
+          collapsible={app.compact}
+          bind:open={departuresOpen}
+        >
           {#if view.departures.length}
             <ol>
               {#each view.departures as r (r.icao24)}
@@ -146,7 +189,7 @@
           {:else}
             <p>None seen since you opened this board.</p>
           {/if}
-        </div>
+        </BoardList>
       </div>
       <div class="about">
         {#each coverageText(view) as text}<p>{text}</p>{/each}
@@ -206,18 +249,9 @@
     overflow-wrap: anywhere;
   }
   h1 b,
-  h2 span,
   .at,
   .found b {
     color: var(--accent);
-  }
-  h2 {
-    margin: 0 0 6px;
-    font-size: 15px;
-  }
-  h2 span {
-    font: 13px var(--mono);
-    margin-left: 4px;
   }
   form {
     position: relative;
@@ -259,9 +293,6 @@
     grid-template-columns: 1fr 1fr;
     gap: 28px;
   }
-  .lists > div {
-    min-width: 0;
-  }
   ol,
   ul {
     list-style: none;
@@ -286,6 +317,12 @@
   li button:hover {
     background: color-mix(in srgb, var(--accent) 10%, transparent);
   }
+  .found [aria-selected="true"] {
+    color: var(--accent);
+    background: #83a9ca1f;
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
   .found button {
     display: flex;
     justify-content: flex-start;
@@ -304,9 +341,31 @@
     margin-top: 16px;
     font-size: 12px;
   }
-  @media (max-width: 700px) {
+  /* The compact layout of src/compact.ts: one list under the other, each
+     folds (BoardList). */
+  @media (max-width: 759px), (max-height: 550px) {
     .lists {
       grid-template-columns: 1fr;
+      gap: 14px;
+    }
+  }
+  /* Side by side: the page fills the window and each list scrolls on its
+     own, so no row needs the page to scroll. A window too short for that
+     still scrolls the page. */
+  @media (min-width: 760px) and (min-height: 551px) {
+    .page {
+      box-sizing: border-box;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+    }
+    .page > * {
+      flex-shrink: 0;
+    }
+    .page > .lists {
+      flex: 1 1 0;
+      min-height: 200px;
+      grid-template-rows: minmax(0, 1fr);
     }
   }
 </style>

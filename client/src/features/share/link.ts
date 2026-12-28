@@ -1,6 +1,7 @@
 // Shareable links: the view state in the URL hash, so that a copied link
 // opens the same aircraft and camera. Only history.replaceState writes it:
-// the back and forward buttons never get an entry per camera move.
+// the back and forward buttons never get an entry per camera move. The one
+// entry the app adds is a board row's (features/airport-board/back.ts).
 
 import type { CameraView } from "../../rendering/camera/orbit.ts";
 import {
@@ -129,6 +130,15 @@ export class LinkWriter {
     if (this.latest === this.written) return;
     this.written = this.latest;
     this.history.replaceState(this.history.state, "", this.link());
+  }
+  /**
+   * The URL changed under the writer (browser Back or Forward): take its
+   * hash as written, so the next view that differs from it is written.
+   */
+  resync() {
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    this.written = this.latest = new URL(this.href()).hash;
   }
   /** The link to the latest view, at once. */
   link() {

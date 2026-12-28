@@ -742,6 +742,8 @@ export class Explorer {
   openBoard(airport = this.activeAirport) {
     if (this.mode.kind === "live") this.board = { airport };
   }
+  /** Browser Back from a board row's aircraft to the board; set where the link is written. */
+  boardBack?: { leave(code: string): void };
   closeBoard() {
     this.board = undefined;
   }
