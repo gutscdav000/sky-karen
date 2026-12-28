@@ -35,7 +35,16 @@ export async function mobile(browser, url) {
           button.height >= 44,
         "Chase must fit next to Frame route at " + width,
       );
-      const search = await page.getByRole("combobox").boundingBox();
+      const combobox = page.getByRole("combobox");
+      assert.equal(
+        await combobox.getAttribute("placeholder"),
+        "Flights or airports",
+      );
+      assert.ok(
+        await combobox.evaluate(placeholderFits),
+        "the search placeholder must fit at " + width,
+      );
+      const search = await combobox.boundingBox();
 
       assert.ok(
         frame.y - search.y - search.height > height * 0.39,
@@ -51,6 +60,18 @@ export async function mobile(browser, url) {
   } finally {
     await page.close();
   }
+}
+
+// Whether an input's placeholder fits its content box without clipping.
+function placeholderFits(input) {
+  const style = getComputedStyle(input, "::placeholder");
+  const c = document.createElement("canvas").getContext("2d");
+  c.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+  const box =
+    input.clientWidth -
+    parseFloat(style.paddingLeft) -
+    parseFloat(style.paddingRight);
+  return c.measureText(input.placeholder).width <= box;
 }
 
 // Touch integration. Spreading two fingers should increase the visible distance

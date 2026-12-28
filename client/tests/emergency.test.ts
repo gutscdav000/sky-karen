@@ -1,6 +1,6 @@
 // F-22: emergency squawks 7700, 7600 and 7500: which aircraft count, when an
 // event is new, that thinning never hides them, the sound, and what shows.
-import { beforeAll, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { PerspectiveCamera } from "three";
 import { render } from "svelte/server";
 import { ApiClient } from "../src/api/client.ts";
@@ -557,6 +557,121 @@ describe("in the app", () => {
     expect(
       render(EmergencyAlerts, { props: { app, emergencies } }).body,
     ).toContain("2 more");
+  });
+});
+
+describe("the alerts of the first load", () => {
+  // Aircraft that already report a code when the page loads: their alerts
+  // hide on their own, like a dismissal. Later events stay until dismissed.
+  afterEach(() => void vi.useRealTimers());
+  function setup() {
+    vi.useFakeTimers();
+    const live = liveSource();
+    const app = new Explorer(live.source);
+    const chime = new Chime(audio(true).ports);
+    const play = vi.spyOn(chime, "play");
+    const emergencies = new Emergencies(app, chime);
+    app.connect();
+    const disconnect = emergencies.connect();
+    const events = () =>
+      play.mock.calls.reduce((n, [count]) => n + (count ?? 0), 0);
+    const toggle = () =>
+      render(EmergencyPanel, { props: { app, emergencies } }).body;
+    return { ...live, app, emergencies, events, toggle, disconnect };
+  }
+  const ids = (es: readonly { flight: Flight }[]) =>
+    es.map((e) => e.flight.icao24).sort();
+
+  test("hide after 4 s, not before; the highlight and the list stay", () => {
+    const { poll, clock, emergencies, events, codes, toggle } = setup();
+    poll();
+    expect(ids(emergencies.alerts)).toEqual(Object.keys(ALL).sort());
+    expect(events()).toBe(3);
+    vi.advanceTimersByTime(3_999);
+    expect(emergencies.alerts).toHaveLength(3);
+    vi.advanceTimersByTime(1);
+    expect(emergencies.alerts).toEqual([]);
+    expect(ids(emergencies.active)).toEqual(Object.keys(ALL).sort());
+    expect(codes()).toEqual(ALL);
+    expect(toggle()).toContain('aria-label="Emergency codes: 3 aircraft"');
+    // Later polls of the same events bring no alert and no sound back.
+    for (let i = 0; i < 3; i++) {
+      clock.nowS += 30;
+      poll();
+    }
+    expect(emergencies.alerts).toEqual([]);
+    expect(events()).toBe(3);
+  });
+
+  test("a click before 4 s selects the aircraft; the list has all of them after", () => {
+    const { poll, app, emergencies, toggle } = setup();
+    poll();
+    vi.advanceTimersByTime(2_000);
+    emergencies.select("400f01");
+    expect(app.selected?.icao24).toBe("400f01");
+    vi.advanceTimersByTime(2_000);
+    expect(emergencies.alerts).toEqual([]);
+    expect(app.selected?.icao24).toBe("400f01");
+    emergencies.toggle();
+    const panel = toggle();
+    for (const id of Object.keys(ALL))
+      expect(panel).toContain(`data-icao24="${id}"`);
+  });
+
+  test("a later new event alerts, sounds and stays until dismissed", () => {
+    const { poll, clock, emergencies, events } = setup();
+    poll();
+    vi.advanceTimersByTime(4_000);
+    clock.nowS += 30;
+    poll(squawk("3c66b1", "7700"));
+    expect(ids(emergencies.alerts)).toEqual(["3c66b1"]);
+    expect(events()).toBe(4);
+    vi.advanceTimersByTime(600_000);
+    clock.nowS += 30;
+    poll(squawk("3c66b1", "7700"));
+    expect(ids(emergencies.alerts)).toEqual(["3c66b1"]);
+    expect(events()).toBe(4);
+    emergencies.dismiss("3c66b1");
+    expect(emergencies.alerts).toEqual([]);
+  });
+
+  test("an event that starts in the first 4 s stays, also a code change", () => {
+    const { poll, clock, emergencies, events } = setup();
+    poll();
+    vi.advanceTimersByTime(1_000);
+    clock.nowS += 2;
+    poll((body) => {
+      squawk("3c6444", "7600")(body);
+      squawk("3c66b1", "7500")(body);
+    });
+    expect(events()).toBe(5);
+    vi.advanceTimersByTime(3_000);
+    expect(ids(emergencies.alerts)).toEqual(["3c6444", "3c66b1"]);
+  });
+
+  test("the first load is the first data: before it, or without codes, nothing hides", () => {
+    const { poll, clock, emergencies } = setup();
+    // connect() read the source before any data came: that is no first load.
+    vi.advanceTimersByTime(10_000);
+    poll((body) => {
+      for (const id of Object.keys(ALL)) squawk(id, "1000")(body);
+    });
+    expect(emergencies.active).toEqual([]);
+    vi.advanceTimersByTime(4_000);
+    clock.nowS += 30;
+    poll();
+    vi.advanceTimersByTime(60_000);
+    expect(ids(emergencies.alerts)).toEqual(Object.keys(ALL).sort());
+  });
+
+  test("a dismissal in the first 4 s stays; disconnect stops the timer", () => {
+    const { poll, emergencies, disconnect } = setup();
+    poll();
+    emergencies.dismiss("3c6444");
+    expect(ids(emergencies.alerts)).toEqual(["400f01", "4ca1b2"]);
+    disconnect();
+    vi.advanceTimersByTime(4_000);
+    expect(ids(emergencies.alerts)).toEqual(["400f01", "4ca1b2"]);
   });
 });
 
