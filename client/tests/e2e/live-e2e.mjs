@@ -377,8 +377,8 @@ async function checkAirportBoard(browser, url, errors) {
   const board = page.getByRole("dialog", { name: "Airport board" });
   const row = board.locator('[data-icao24="a4d849"]'); // AAL100, JFK → LHR
   for (const code of ["FRA", "JFK", "LHR", "FRA", "LHR"]) {
-    await board.getByRole("textbox").fill(code);
-    await board.getByRole("textbox").press("Enter");
+    await board.getByRole("combobox").fill(code);
+    await board.getByRole("combobox").press("Enter");
     await board.locator("h1 b", { hasText: code }).waitFor();
     if (code === "LHR") await row.waitFor();
     await sleep(2500);

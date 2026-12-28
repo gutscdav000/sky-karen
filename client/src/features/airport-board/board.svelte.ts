@@ -80,6 +80,9 @@ export class AirportBoard {
   select(icao24: string) {
     const f = this.app.flights.find((f) => f.icao24 === icao24);
     if (!f) return;
+    const code = this.app.board?.airport?.code;
+    // Browser Back comes back to this board.
+    if (code) this.app.boardBack?.leave(code);
     this.app.closeBoard();
     this.app.select(f);
   }

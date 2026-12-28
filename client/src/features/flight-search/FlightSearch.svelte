@@ -6,6 +6,7 @@
   import type { Airport, Flight } from "../../data.ts";
   import type { Explorer } from "../../state/explorer.svelte";
   import { buildIndex, findFlights } from "./match.ts";
+  import { chosen, step } from "./combobox.ts";
   let {
     app,
     search = $bindable(),
@@ -39,10 +40,9 @@
   // By id, so the active option survives a live update of the list.
   let activeId = $state<string>();
   const active = $derived(options.findIndex((o) => o.id === activeId));
-  function move(step: 1 | -1) {
-    const n = options.length;
-    if (!n) return;
-    const next = active < 0 ? (step > 0 ? 0 : n - 1) : (active + step + n) % n;
+  function move(by: 1 | -1) {
+    const next = step(active, by, options.length);
+    if (next < 0) return;
     activeId = options[next].id;
     document.getElementById(activeId)?.scrollIntoView({ block: "nearest" });
   }
@@ -52,7 +52,7 @@
       e.preventDefault();
       move(e.key === "ArrowDown" ? 1 : -1);
     }
-    const choice = options[Math.max(active, 0)];
+    const choice = chosen(options, active);
     if (e.key === "Enter" && choice && app.scene) pick(choice.value);
     if (e.key === "Escape") search?.blur();
   }
