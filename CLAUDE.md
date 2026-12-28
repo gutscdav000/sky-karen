@@ -35,6 +35,7 @@ before adding one.
     commands (`e2e/*.mjs`); `public/`: images served as-is.
 - `docs/opentelemetry.md`: how tracing works, server and browser.
 - `docs/airport-board-feasibility.md`: the airport board's measurements.
+- `docs/weather-radar-feasibility.md`: the radar overlay decision (not built).
 - Root: `README.md` (overview, formulas; figures in `assets/readme/`),
   `justfile` (runs `server/justfile` recipes; the client has npm scripts
   instead), `flake.nix` and `.envrc` (Nix dev shell), `.githooks/`
