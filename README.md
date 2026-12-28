@@ -15,6 +15,8 @@ just server serve                    # real data: OpenSky credentials in server/
 
 `/live` sends only what changed since your last `epoch`, or `304`.
 
+`/followed` keeps the aircraft you follow up to date while they are outside your view. One global poll (4 credits) serves every session, at most every 5 minutes, so followers alone cost at most 48 credits an hour, however many they are, and nothing extra while anyone watches the map. When the budget runs low, those polls stop first.
+
 Tracing is off by default; `OTEL_TRACES_EXPORTER=otlp` exports spans to Grafana Tempo, and `?trace=1` adds the browser's spans to the same traces. See [docs/opentelemetry.md](docs/opentelemetry.md).
 
 Reports implying an impossible speed are dropped. Distance is the haversine, $R = 6\,371\,008.8$ m, the IUGG mean radius; the client uses the same $R$. It gives the shortest path between two points over the Earth's surface, the great-circle distance, and stays accurate even for points a few metres apart:
@@ -109,7 +111,7 @@ Farther out than 300 km, a climbing aircraft counts as flying at 200 m/s or more
 
 ![Placing a jet, and which map you see at each camera distance](assets/readme/globe.svg)
 
-three.js puts $y$ through the north pole. The globe has radius 1. Altitude $h$ is in feet, drawn 60× taller. A live aircraft's motion vector $\mathbf p$ only swaps axes, with no trigonometry; $20\,902\,260$ ft is $R$:
+three.js puts $y$ through the north pole. The globe has radius 1. Altitude $h$ is in feet, drawn 60× taller. Below, $h=\max(0,h_r)\,(1-s)$ for the altitude $h_r$ of the altitude curve and the surface share $s$: 1 on the ground, 0 in the air, linear between two reports that differ. So an aircraft on the ground is on the surface, and none is below it. A live aircraft's motion vector $\mathbf p$ only swaps axes, with no trigonometry; $20\,902\,260$ ft is $R$:
 
 ```math
 \mathbf P=(p_x,\ p_z,\ -p_y)\Big(1+\frac{60\,h}{20\,902\,260}\Big)=(\cos\varphi\cos\lambda,\ \sin\varphi,\ -\cos\varphi\sin\lambda)\Big(1+\frac{60\,h}{20\,902\,260}\Big)

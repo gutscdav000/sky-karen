@@ -63,8 +63,8 @@ export function airPoint(
 }
 /**
  * airPoint of an aircraft position, at its `drawnAltitude`: on the surface
- * when it is on the ground, and never below it. A live position carries its motion-space
- * unit vector: the axis swap places it with no trigonometry.
+ * when it is on the ground, and never below it. A live position carries its
+ * motion-space unit vector: the axis swap places it with no trigonometry.
  */
 export function positionPoint(
   position: Position,

@@ -85,7 +85,7 @@ Two places are not ports and use middleware instead:
 | --- | --- | --- | --- |
 | `live::StatesSource` | `opensky::Client` | `TracedStatesSource` | `live.poll` (root) → `opensky.states` |
 | `live::LiveData` | `LockedData` (store + trails) | `TracedLiveData` | `store.ingest` under `live.poll` |
-| `api::LiveFeed` | `LiveService` | `TracedLiveFeed` | `store.read` (links to its poll), `live.wait_for_current` |
+| `api::LiveFeed` | `LiveService` | `TracedLiveFeed` | `store.read` (links to its poll), `live.wait_for_current`, `live.wait_for_followed` |
 | `api::LiveTrail` | `LiveService` | `TracedLiveTrail` | `live.trail` |
 | `api::LiveLookup` | `LiveService` | `TracedLiveLookup` | `live.lookup` |
 | `api::TraceSource` | `adsblol::Client` | `TracedTraceSource` | `adsblol.trace` |

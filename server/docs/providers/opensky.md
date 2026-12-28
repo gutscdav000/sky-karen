@@ -26,7 +26,7 @@ provider can change them without notice.
 | Behavior | Observation | Docs |
 | --- | --- | --- |
 | Separate credit buckets | `/states/*`, `/tracks/*` and `/flights/*` each report their own `X-Rate-Limit-Remaining` balance. Spending in one bucket did not change the others. | Mention separate buckets only briefly. |
-| `icao24`-filtered state queries | `/states/all?icao24=…` (no bounding box) cost **4 credits**, the same as a global query. | Do not say what an `icao24` filter costs. |
+| `icao24`-filtered state queries | `/states/all?icao24=…` (no bounding box) cost **4 credits**, the same as a global query. | Do not say what an `icao24` filter costs, nor how many repeated `icao24` parameters one request may have (checked 2026-12-27). So `/api/v1/followed` uses one global query for all followed aircraft: it costs the same and also refreshes every viewer. |
 | Flights endpoint cost | Every `/flights/*` call cost **30 credits**. This included a 1-hour `/flights/all` window inside a single UTC day. | The cost table suggests 4 credits for live or under-24-hour queries. |
 | Tracks endpoint cost | `/tracks/all?time=0` (live track) cost **4 credits**. | Consistent with the 4-credit row in the cost table. |
 | Anonymous budget | Unauthenticated requests draw on a separate per-IP budget (`X-Rate-Limit-Remaining: 399` after one call). | Document the 400-credit allowance, not that it is independent of the account. |

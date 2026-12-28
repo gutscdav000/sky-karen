@@ -404,6 +404,18 @@
     margin: 0;
     letter-spacing: -0.4px;
   }
+  /* Four buttons in a narrow card: closer together, so the badge keeps its size. */
+  @media (min-width: 760px) and (min-height: 551px) {
+    .identity button + button {
+      margin-left: -7px;
+    }
+  }
+  /* Landscape phones: the narrowest card. */
+  @media (max-height: 550px) and (min-width: 560px) {
+    h2 {
+      font-size: 15px;
+    }
+  }
   #follow[aria-pressed="true"] {
     color: var(--accent);
   }
