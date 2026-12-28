@@ -264,7 +264,7 @@ behind real time in each case, so this delay matters only for alerts.
 | Subscription duplicates | Box and `sel` per viewer; one focus lane | Same registry; never one lane per stream |
 | Backpressure | One request in flight; 15 s timeout | One slot per event kind: overview, focus, `status`. A newer event replaces an unread one of the same kind only |
 | Ordering | `epoch`; one chain per tab | Send waiting epochs in ascending order; the client skips one that its loaded data already includes |
-| Resync | Full snapshot outside the history | A GET after each reconnect; no replay buffer |
+| Resync | Full snapshot outside the history | A GET after each connect, first or later, when the subscription is active; no replay buffer |
 | Restart | `epoch` starts at 1 again | A `boot` id, because `epoch` alone is ambiguous |
 | Stale data | `status`, `tier`, row `stale` | A `status` event; silence is not health |
 | Authorization | None: public data | Same; same-origin only; a limit on streams per address |
@@ -325,7 +325,7 @@ event: epoch
 data: {"v":1,"boot":"7f3a","epoch":812,"lane":"overview","snapshot_time":1797432608}
 
 event: status
-data: {"v":1,"status":"ok","tier":"full","next_poll_s":30}
+data: {"v":1,"boot":"7f3a","status":"ok","tier":"full","next_poll_s":30}
 
 : heartbeat
 ```
@@ -333,8 +333,28 @@ data: {"v":1,"status":"ok","tier":"full","next_poll_s":30}
 | Event | Sent | Client action |
 | --- | --- | --- |
 | `epoch` | After each ingest; the newest replaces an unread one of the same `lane` | GET `/live`, and `/stats` or `/followed` if in use, after 0 to 2 s of random delay |
-| `status` | On connect and on a change | Update the badge |
+| `status` | First on each connect, then on a change | Update the badge. On each connect, also read again: see below |
 | Comment | Each 20 s | None; it keeps the proxies open |
+
+**Subscribe first, then read.** An ingest between a snapshot read and a later
+subscription would reach neither. A world viewer would then wait for the next
+overview, up to 30 s at Full and 120 s at Low. Heartbeats would hide the gap.
+
+1. The client opens the stream before its first GET.
+2. The server registers the stream's slots. Only then does it send the first
+   `status`. It stores each snapshot before it publishes the epoch.
+3. After the first `status` of each connect, the client sends GET `/live`, and
+   `/stats` or `/followed` if in use. A GET that was already in flight does not
+   count. After a reconnect, the client first waits 0 to 2 s at random.
+4. The GET has `since` only if the loaded data came from the same `boot`.
+   Otherwise the client asks for a full snapshot.
+5. If an `epoch` event arrives while a GET is in flight, the client keeps it. It
+   compares the event with that GET's answer, and reads again if the answer is older.
+
+Thus an ingest before step 2 is in the GET's answer, and a later one sends an
+event. The cost is one round trip before the first snapshot. If no `status`
+arrives in 2 s, the client polls as it does today, and step 3 applies when
+the stream opens.
 
 - Events carry no aircraft and no view. A pan never changes the subscription.
 - A client ignores an `epoch` with `lane: "focus"`, unless its own box is a focus
@@ -344,7 +364,6 @@ data: {"v":1,"status":"ok","tier":"full","next_poll_s":30}
   Thus each stream has one slot per lane: 812 and 813 both arrive, in that order.
 - The client compares an event with the epoch of its last `/live` answer, not
   with the last event. An ignored focus event changes nothing in the client.
-- A new `boot` makes the client ask for a full snapshot.
 - If no event or heartbeat arrives for 60 s, the client polls as it does today.
 - `stats` can later send its whole value, because it is small and immutable.
 - Takeoff, landing and emergency events stay in the client. The server would
@@ -355,11 +374,14 @@ sequenceDiagram
   participant T as Visible tab
   participant S as Server
   participant O as OpenSky
+  T->>S: GET /events (later option)
+  Note over S: Register the stream's slots
+  S-->>T: event: status, boot 7f3a
   T->>S: GET /live (bbox, sel)
   S->>O: Overview poll
   O-->>S: Snapshot, epoch 812
   S-->>T: Full snapshot
-  T->>S: GET /events (later option)
+  S-->>T: event: epoch 812, lane overview (already loaded: no GET)
   S->>O: Overview poll
   O-->>S: Snapshot, epoch 813
   S-->>T: event: epoch 813, lane overview
@@ -403,9 +425,16 @@ at the same time, cause one compression; a different epoch, stale bucket, `since
 or omitted selection never gets another variant's bytes; two requests that share
 a tail have their own `server_time`; a client without gzip gets the raw body.
 
-Tests for step 4: shutdown ends with streams open; a heartbeat in each tier; a
+Tests for step 4, connect order: the client sends no first GET before the first
+`status`; an overview ingested before the subscription, between the subscription and
+the GET, or while the GET is in flight reaches a world viewer without a wait for
+the next overview; the same holds for a reconnect; a GET in flight at connect
+causes a second GET; a stream that opens late, after polling started, causes a GET.
+
+Other tests for step 4: shutdown ends with streams open; a heartbeat in each tier; a
 slow reader gets only the newest epoch of each lane; an unread overview event
-survives many focus events, and a world viewer then sends its GET; a new `boot` gives a full snapshot;
+survives many focus events, and a world viewer then sends its GET; a new
+or unknown `boot` gives a full snapshot;
 hide closes the stream and the viewer expires; a lost stream returns to polling;
 upstream polls equal those of a polling session; one real run through Cloudflare
 that proves events are not buffered.
