@@ -40,7 +40,7 @@ export async function airportBoard(browser, url) {
       );
       await open.click();
       await board.waitFor();
-      const input = board.getByRole("textbox", { name: "Board airport" });
+      const input = board.getByRole("combobox", { name: "Board airport" });
       // No airport yet: the picker is ready for one.
       assert.ok(await input.evaluate((el) => el === document.activeElement));
       await input.fill("FRA");
