@@ -262,7 +262,7 @@ behind real time in each case, so this delay matters only for alerts.
 | --- | --- | --- |
 | Session lifecycle | Viewer expires after 90 s, or 1.25 overview intervals | Close on hide and `pagehide`; the lease ends with the stream |
 | Subscription duplicates | Box and `sel` per viewer; one focus lane | Same registry; never one lane per stream |
-| Backpressure | One request in flight; 15 s timeout | One slot per event kind: overview, focus, `status`. A newer event replaces an unread one of the same kind only |
+| Backpressure | One request in flight; 15 s timeout | One slot per event kind: overview, focus, `status`, `heartbeat`. A newer event replaces an unread one of the same kind only |
 | Ordering | `epoch`; one chain per tab | Send waiting epochs in ascending order; the client skips one that its loaded data already includes |
 | Resync | Full snapshot outside the history | A GET after each connect, first or later, when the subscription is active; no replay buffer |
 | Restart | `epoch` starts at 1 again | A `boot` id, because `epoch` alone is ambiguous |
@@ -280,7 +280,7 @@ behind real time in each case, so this delay matters only for alerts.
 2. **Major: quiet streams break.** Cloudflare returns `524` after 125 s without
    data from the origin ([limits](https://developers.cloudflare.com/fundamentals/reference/connection-limits/)).
    The Low tier sends one update per 120 s, and Exhausted sends none. A
-   heartbeat is necessary.
+   heartbeat is necessary, and the page must be able to see it.
 3. **Minor: tabs can block each other.** Without HTTP/2, a browser permits
    6 connections per site ([MDN](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events)).
 
@@ -327,14 +327,15 @@ data: {"v":1,"boot":"7f3a","epoch":812,"lane":"overview","snapshot_time":1797432
 event: status
 data: {"v":1,"boot":"7f3a","status":"ok","tier":"full","next_poll_s":30}
 
-: heartbeat
+event: heartbeat
+data: {"v":1}
 ```
 
 | Event | Sent | Client action |
 | --- | --- | --- |
 | `epoch` | After each ingest; the newest replaces an unread one of the same `lane` | GET `/live`, and `/stats` or `/followed` if in use, after 0 to 2 s of random delay |
 | `status` | First on each connect, then on a change | Update the badge. On each connect, also read again: see below |
-| Comment | Each 20 s | None; it keeps the proxies open |
+| `heartbeat` | Each 20 s, in each tier | Restart the 60 s silence timer. No GET: it says only that the connection works |
 
 **Subscribe first, then read.** An ingest between a snapshot read and a later
 subscription would reach neither. A world viewer would then wait for the next
@@ -364,7 +365,12 @@ the stream opens.
   Thus each stream has one slot per lane: 812 and 813 both arrive, in that order.
 - The client compares an event with the epoch of its last `/live` answer, not
   with the last event. An ignored focus event changes nothing in the client.
-- If no event or heartbeat arrives for 60 s, the client polls as it does today.
+- If no event of any kind arrives for 60 s, the client polls as it does today.
+- **The heartbeat must be a named event with data, not a comment.** `EventSource`
+  ignores comment lines and dispatches nothing for an event without data
+  ([HTML standard](https://html.spec.whatwg.org/multipage/server-sent-events.html#event-stream-interpretation)).
+  With comments, the page would see 120 s of silence at Low and poll while the
+  stream is healthy. The client must listen for `heartbeat` by name.
 - `stats` can later send its whole value, because it is small and immutable.
 - Takeoff, landing and emergency events stay in the client. The server would
   need per-user state to send them once.
@@ -431,7 +437,10 @@ the GET, or while the GET is in flight reaches a world viewer without a wait for
 the next overview; the same holds for a reconnect; a GET in flight at connect
 causes a second GET; a stream that opens late, after polling started, causes a GET.
 
-Other tests for step 4: shutdown ends with streams open; a heartbeat in each tier; a
+Other tests for step 4: shutdown ends with streams open; a client
+on a quiet Low stream, with 120 s between updates and no `status` change, gets
+heartbeats and never starts to poll; the same at Exhausted, with no updates; a
+stream without heartbeats starts to poll after 60 s; a
 slow reader gets only the newest epoch of each lane; an unread overview event
 survives many focus events, and a world viewer then sends its GET; a new
 or unknown `boot` gives a full snapshot;
