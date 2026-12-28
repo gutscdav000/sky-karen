@@ -102,6 +102,7 @@ export async function emergency(browser, url) {
       const toggle = page.locator("#emergency-toggle");
       const panel = page.locator("#emergencies");
       await alerts.first().waitFor();
+      const shownAt = Date.now();
       assert.equal(await alerts.count(), phone ? 1 : 3, name);
       assert.equal(await more.count(), phone ? 1 : 0, name);
       assert.ok(
@@ -111,29 +112,13 @@ export async function emergency(browser, url) {
         ),
         `${name}: the alerts fit`,
       );
-      await page.locator("#live-loading").waitFor({ state: "detached" });
-      await marked(page);
       await shot("alerts");
 
-      // Repeat polls add no alert; dismissing one leaves the others.
-      const first = await alerts.first().getAttribute("data-icao24");
-      await alerts
-        .first()
-        .getByRole("button", { name: /^Dismiss/ })
-        .click();
-      await page
-        .locator(`#emergency-alerts [data-icao24="${first}"]`)
-        .waitFor({ state: "detached" });
-      const polls = api.live;
-      while (api.live < polls + 2) await page.waitForTimeout(100);
-      assert.equal(
-        await page
-          .locator(`#emergency-alerts [data-icao24="${first}"]`)
-          .count(),
-        0,
-      );
-      await page.getByRole("button", { name: "Dismiss all" }).click();
-      await alerts.first().waitFor({ state: "detached" });
+      // The alerts of the first load hide on their own after 4 s, like a
+      // dismissal: the mark and the list stay.
+      await alerts.first().waitFor({ state: "detached", timeout: 10_000 });
+      assert.ok(Date.now() - shownAt >= 3000, `${name}: shown for 4 s`);
+      await page.locator("#live-loading").waitFor({ state: "detached" });
       await marked(page);
 
       // The list still has all three; a row selects its aircraft.
@@ -216,6 +201,17 @@ export async function emergency(browser, url) {
         .getByText("Radio communication failure")
         .waitFor();
       assert.equal(await page.evaluate(() => window.tones), sounded);
+
+      // A later event stays until dismissed, also across repeat polls.
+      await page
+        .locator('#emergency-alerts [data-icao24="3c66b1"]')
+        .getByRole("button", { name: /^Dismiss/ })
+        .click();
+      await alerts.first().waitFor({ state: "detached" });
+      const polls = api.live;
+      while (api.live < polls + 2) await page.waitForTimeout(100);
+      assert.equal(await alerts.count(), 0);
+      await marked(page);
 
       // Every code cleared: no alert, no list entry and no mark.
       api.codes = Object.fromEntries(FIXTURE.upd.id.map((id) => [id, "1000"]));

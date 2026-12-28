@@ -1,6 +1,7 @@
 <!--
   The alerts of new emergency squawks (F-22), over the top of the screen until
-  dismissed. A phone shows the newest one and counts the others.
+  dismissed. Those of the first load hide on their own after 4 s. A phone
+  shows the newest one and counts the others.
 -->
 <script lang="ts">
   import { TriangleAlert, Volume2, VolumeX, X } from "@lucide/svelte";
