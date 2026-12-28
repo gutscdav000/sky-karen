@@ -13,7 +13,7 @@ just server serve                    # real data: OpenSky credentials in server/
 
 ![Credit tiers: the poll rate halves, then quarters, as credits run out](assets/readme/tiers.svg)
 
-`/live` sends only what changed since your last `epoch`, or `304`.
+`/live` sends only what changed since your last `epoch`, or `304`. The client polls the server; [docs/event-driven-delivery-adr.md](docs/event-driven-delivery-adr.md) says why, and when to reconsider.
 
 Tracing is off by default; `OTEL_TRACES_EXPORTER=otlp` exports spans to Grafana Tempo, and `?trace=1` adds the browser's spans to the same traces. See [docs/opentelemetry.md](docs/opentelemetry.md).
 
