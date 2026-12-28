@@ -19,7 +19,7 @@ models are not, so they cannot stand in for it.
 
 | Provider | Kind and area | New frame | Free, and may we relay it? | Limit | Verdict |
 | --- | --- | --- | --- | --- | --- |
-| [ECCC MSC GeoMet][geomet], `RADAR_1KM_RRAI` | Radar, Canada and US, 1 km | 6 min | Yes. [Licence][eccc-licence]: copy, modify, publish, distribute; credit to ECCC and NOAA required | [Under 86,400 requests a day][eccc-policy]; no bulk tile retrieval | **Use** |
+| [ECCC MSC GeoMet][geomet], `RADAR_1KM_RRAI` | Radar, Canada and US, 1 km | 6 min | Yes. [Licence][eccc-licence]: copy, modify, publish, distribute; credit to ECCC and NOAA, and a fixed sentence, required | [Under 86,400 requests a day][eccc-policy]; no bulk tile retrieval | **Use** |
 | [NOAA MRMS][ncep], `conus_bref_qcd` | Radar, contiguous US, 1 km | 2 min | Yes. [NWS information is public domain][nws]; do not imply endorsement | No number; NWS can block heavy users | Fallback |
 | [Iowa Environmental Mesonet][iem] tiles | Radar, contiguous US | 5 min | Yes. [Public domain][iem-terms], credit welcome | No number found | Fallback; tiles only add requests |
 | [EUMETNET OPERA][opera] composite | Radar, Europe, 1 km | 5 min | Yes. CC BY 4.0 | Anonymous API: "low query limits"; the files are open | Later: needs processing |
@@ -64,10 +64,14 @@ second region if a machine with more memory exists.
 **Whose data ECCC's composite is.** The US part comes from [NOAA's MRMS
 system][eccc-radar]. Section 3 of the [licence][eccc-licence] asks users to
 attribute data to its originators, "including sources outside" ECCC, and gives
-the wording "Data Source: Environment and Climate Change Canada and (…)". With
-two originators that is practical, so the general sentence for "multiple
-attributions" that "are not practical" does not apply. NOAA's own data is
-[public domain][nws]. The credit must not suggest that either one endorses the app.
+the example "Data Source: Environment and Climate Change Canada and (…)". It
+also requires a fixed sentence in either of two cases: an originator "does not
+provide a specific attribution statement", or many attributions "are not
+practical". The first case applies. We found no statement for the NOAA part: the
+[NWS disclaimer][nws] makes the data public domain but gives no credit text, and
+[GeoMet's metadata][geomet-caps] names only the Canadian owner. So the app shows
+the names of both originators **and** the fixed sentence. The credit must not
+suggest that either one endorses the app.
 
 **Sustainability of ECCC.** It is a national weather service with a written
 licence and usage policy, no key, and no billing account. Its licence is
@@ -186,8 +190,11 @@ flowchart LR
   rain, so snow is shown as rain: the legend must say so.
 - The time of the observation, always: "Radar 14:24 UTC, 6 min ago".
 - The credit "Data Source: Environment and Climate Change Canada and the National
-  Oceanic and Atmospheric Administration (NOAA)", with a link to the licence, and
-  "Not for flight planning or navigation".
+  Oceanic and Atmospheric Administration (NOAA)".
+- With it, the sentence that the licence requires, word for word: "Contains
+  information licenced under the Data Server End-use Licence of Environment and
+  Climate Change Canada.", with a link to the licence.
+- "Not for flight planning or navigation".
 - The area without radar in grey, from the mask of the frame shown, so that no
   colour there does not look like dry weather. Outside the region: "No radar
   here".
@@ -212,7 +219,7 @@ false.
 | Gate | Threshold | Now |
 | --- | --- | --- |
 | Price | No fee, key with billing, or paid plan | Pass |
-| Licence | Relay and caching allowed in writing; every originator credited | Pass, with the credit to ECCC and NOAA above |
+| Licence | Relay and caching allowed in writing; every originator credited, with the wording the licence requires | Pass, if the app shows both names and the fixed sentence above |
 | Provider requests | At most 5 % of 86,400 a day, for any number of viewers | Pass by design: 2.5 % |
 | Aviation requests | 0 more to OpenSky and ADSB.lol | Pass by design |
 | Age of frames | 95 % at most 15 min old, over 7 days | **Open**: 3 frames seen |
@@ -241,6 +248,7 @@ Before a merge, compare the overlay off and on:
    script outside production.
 
 [geomet]: https://eccc-msc.github.io/open-data/en/msc-data/obs_radar/readme_radar_geomet/
+[geomet-caps]: https://geo.weather.gc.ca/geomet?service=WMS&version=1.3.0&request=GetCapabilities&layer=RADAR_1KM_RRAI
 [eccc-licence]: https://eccc-msc.github.io/open-data/en/licence/
 [eccc-radar]: https://www.canada.ca/en/environment-climate-change/services/weather-general-tools-resources/radar-overview/about-radar.html
 [eccc-policy]: https://eccc-msc.github.io/open-data/en/usage-policy/
