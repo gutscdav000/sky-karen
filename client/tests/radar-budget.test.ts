@@ -17,17 +17,22 @@ import {
 /** Environment Canada: contact us at 86,400 requests per day or more. */
 const DAILY_LIMIT = 86_400;
 
+const report = readFileSync(
+  new URL("../../docs/weather-radar-feasibility.md", import.meta.url),
+  "utf8",
+);
+
 describe("weather radar budget", () => {
-  test("a relay asks the provider 1,944 times a day", () => {
-    // 1,440 time checks + 240 frames x 2 sizes + 24 coverage masks.
-    expect(relayRequestsPerDay()).toBe(1_944);
+  test("a relay asks the provider 2,160 times a day", () => {
+    // 1,440 time checks + 240 frames x (2 sizes + the frame's own mask).
+    expect(relayRequestsPerDay()).toBe(2_160);
     expect(relayRequestsPerDay() / DAILY_LIMIT).toBeLessThan(0.03);
   });
 
-  test("direct images reach the provider's limit at 180 viewers", () => {
-    // Per viewer and frame: 1 time check + 1 image; 240 frames a day.
-    expect(directImagesPerDay(179)).toBeLessThan(DAILY_LIMIT);
-    expect(directImagesPerDay(180)).toBe(DAILY_LIMIT);
+  test("direct images reach the provider's limit at 120 viewers", () => {
+    // Per viewer and frame: 1 time check + 1 image + 1 mask; 240 frames a day.
+    expect(directImagesPerDay(119)).toBeLessThan(DAILY_LIMIT);
+    expect(directImagesPerDay(120)).toBe(DAILY_LIMIT);
   });
 
   test("tiles for one view: a full grid plus one row and column", () => {
@@ -36,22 +41,22 @@ describe("weather radar budget", () => {
     expect(tilesInView(256, 256)).toBe(4);
   });
 
-  test("direct tiles reach the limit with two desktop viewers", () => {
-    // 35 tiles x (10 frames + 60 view changes) x 24 h.
-    expect(tileRequestsPerDay(1, 1440, 900)).toBe(58_800);
-    expect(tileRequestsPerDay(2, 1440, 900)).toBeGreaterThan(DAILY_LIMIT);
+  test("direct tiles pass the limit with one desktop viewer", () => {
+    // 35 tiles x 2 layers (radar, mask) x (10 frames + 60 view changes) x 24 h.
+    expect(tileRequestsPerDay(1, 1440, 900)).toBe(117_600);
+    expect(tileRequestsPerDay(1, 1440, 900)).toBeGreaterThan(DAILY_LIMIT);
   });
 
   test("bandwidth grows with the viewers, until the edge caches it", () => {
-    // 10 images/h x 730 h x 117,379 bytes = 0.798 GiB per viewer.
-    expect(monthlyGiB(1, "small")).toBeCloseTo(0.798, 3);
-    // 500 x 7,300 x 415,127 bytes.
-    expect(monthlyGiB(500, "large")).toBeCloseTo(1_411.2, 0);
+    // 10 frames/h x 730 h x (117,379 + 53,123 for the mask) bytes.
+    expect(monthlyGiB(1, "small")).toBeCloseTo(1.159, 3);
+    // 500 x 7,300 x (415,127 + 53,123) bytes.
+    expect(monthlyGiB(500, "large")).toBeCloseTo(1_591.7, 1);
     // Few viewers: at most one origin fetch per viewer and frame.
     expect(edgeCachedGiB(5)).toBeCloseTo(monthlyGiB(5, "large"), 6);
-    // Many: 20 edge locations x both sizes, whatever the number of viewers.
+    // Many: 20 edge locations x both sizes and the mask, whatever the number of viewers.
     expect(edgeCachedGiB(500)).toBe(edgeCachedGiB(50_000));
-    expect(edgeCachedGiB(500)).toBeCloseTo(72.4, 1);
+    expect(edgeCachedGiB(500)).toBeCloseTo(79.6, 1);
   });
 
   test("transfer costs only above the allowance", () => {
@@ -59,11 +64,14 @@ describe("weather radar budget", () => {
     expect(overageUsd(600)).toBeCloseTo(1, 6);
   });
 
-  test("the report shows these figures", () => {
-    const report = readFileSync(
-      new URL("../../docs/weather-radar-feasibility.md", import.meta.url),
-      "utf8",
+  test("the report credits both sources of the composite", () => {
+    // The US part is NOAA's; section 3 of the licence asks to name it.
+    expect(report.replace(/\s+/g, " ")).toContain(
+      "Data Source: Environment and Climate Change Canada and the National Oceanic and Atmospheric Administration (NOAA)",
     );
+  });
+
+  test("the report shows these figures", () => {
     const n = (x: number) => Math.round(x).toLocaleString("en-US");
     for (const [name, viewers] of Object.entries(LOADS)) {
       expect(report).toContain(
