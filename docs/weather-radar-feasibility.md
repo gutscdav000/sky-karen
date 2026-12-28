@@ -5,10 +5,11 @@ world overlay.** Checked and measured on 2026-12-28 (UTC). Nothing is built.
 
 - Provider: the North American radar composite of Environment and Climate Change
   Canada (ECCC), from its free service MSC GeoMet.
-- Method: our server fetches **one image of the whole region per frame** and
-  shares it. The browser never asks for radar tiles.
-- No provider found is free, worldwide, observed by radar and dependable. The
-  one worldwide radar API, RainViewer, fails on dependability.
+- Method: our server fetches **one image of the whole region per frame**, with
+  the mask of the radars that worked at that time, and shares them. The browser
+  never asks for radar tiles.
+- No provider found is free, worldwide, observed by radar and dependable. The one
+  worldwide radar API, RainViewer, fails on dependability.
 - The overlay sends no OpenSky or ADSB.lol request.
 
 ## Providers
@@ -18,7 +19,7 @@ models are not, so they cannot stand in for it.
 
 | Provider | Kind and area | New frame | Free, and may we relay it? | Limit | Verdict |
 | --- | --- | --- | --- | --- | --- |
-| [ECCC MSC GeoMet][geomet], `RADAR_1KM_RRAI` | Radar, Canada and US, 1 km | 6 min | Yes. [Licence][eccc-licence]: copy, modify, publish, distribute; credit required | [Under 86,400 requests a day][eccc-policy]; no bulk tile retrieval | **Use** |
+| [ECCC MSC GeoMet][geomet], `RADAR_1KM_RRAI` | Radar, Canada and US, 1 km | 6 min | Yes. [Licence][eccc-licence]: copy, modify, publish, distribute; credit to ECCC and NOAA required | [Under 86,400 requests a day][eccc-policy]; no bulk tile retrieval | **Use** |
 | [NOAA MRMS][ncep], `conus_bref_qcd` | Radar, contiguous US, 1 km | 2 min | Yes. [NWS information is public domain][nws]; do not imply endorsement | No number; NWS can block heavy users | Fallback |
 | [Iowa Environmental Mesonet][iem] tiles | Radar, contiguous US | 5 min | Yes. [Public domain][iem-terms], credit welcome | No number found | Fallback; tiles only add requests |
 | [EUMETNET OPERA][opera] composite | Radar, Europe, 1 km | 5 min | Yes. CC BY 4.0 | Anonymous API: "low query limits"; the files are open | Later: needs processing |
@@ -60,6 +61,14 @@ of 12 GB and 18 GB; our droplet has 512 MB.
 about 17 million cells. That does not fit the droplet. It is the natural
 second region if a machine with more memory exists.
 
+**Whose data ECCC's composite is.** The US part comes from [NOAA's MRMS
+system][eccc-radar]. Section 3 of the [licence][eccc-licence] asks users to
+attribute data to its originators, "including sources outside" ECCC, and gives
+the wording "Data Source: Environment and Climate Change Canada and (…)". With
+two originators that is practical, so the general sentence for "multiple
+attributions" that "are not practical" does not apply. NOAA's own data is
+[public domain][nws]. The credit must not suggest that either one endorses the app.
+
 **Sustainability of ECCC.** It is a national weather service with a written
 licence and usage policy, no key, and no billing account. Its licence is
 "perpetual" for data already received, but no page promises uptime. So the app
@@ -67,15 +76,17 @@ must work without it, and the provider must sit behind a port.
 
 ## What was measured
 
-About 50 requests to GeoMet and fewer than 10 to each other service. No key,
+About 85 requests to GeoMet and fewer than 10 to each other service. No key,
 account or project credential was used.
 
 | Measurement | Result |
 | --- | --- |
-| GeoMet, whole region (140°W to 50°W, 22°N to 62°N) at 2048 × 1290 | 97 to 117 KB (6 frames over 2.5 h) |
-| The same at 4096 × 2580 | 347 to 415 KB |
-| Time to answer | 0.8 to 1.7 s |
-| Radar coverage mask, 2048 × 1290 | 53 KB |
+| GeoMet, whole region (140°W to 50°W, 22°N to 62°N) at 2048 × 1290 | 91 to 117 KB (2 sets of 6 frames, each over 2.5 h) |
+| The same at 4096 × 2580 | 322 to 415 KB (7 frames) |
+| Time to answer | 0.8 to 1.7 s; the mask 0.2 to 0.3 s |
+| Radar coverage mask, 2048 × 1290 | 53 KB (6 frames over 2.5 h). It **changed** in that time: 2 different masks |
+| Radar and mask in one image request | Refused: GeoMet takes one layer per request |
+| Frame times of both layers in one time check | Yes, with `LAYERS_REFRESH_RATE=PT1M`: 229 KB |
 | Publication delay of 3 GeoMet frames | 2 to 3 min after the frame time |
 | Publication delay of 18 OPERA frames | 4.3 to 14.9 min |
 | GeoMet, request for a time that it no longer has | **HTTP 200** with an XML error, not a PNG |
@@ -94,32 +105,37 @@ at 86,400 requests a day or more to contact it.
 
 | Load | Viewers | Relay, requests a day | Direct images | Direct tiles |
 | --- | --- | --- | --- | --- |
-| Low | 5 | 1,944 | 2,400 | 294,000 |
-| Typical | 50 | 1,944 | 24,000 | 2,940,000 |
-| High | 500 | 1,944 | 240,000 | 29,400,000 |
+| Low | 5 | 2,160 | 3,600 | 588,000 |
+| Typical | 50 | 2,160 | 36,000 | 5,880,000 |
+| High | 500 | 2,160 | 360,000 | 58,800,000 |
 
-- **Relay**: 1,440 time checks, 480 images (2 sizes), 24 coverage masks. That is
-  2.3 % of the limit, for any number of viewers. It is the most possible: with no
-  viewers, the server asks nothing.
-- **Direct images**: over the limit from 180 viewers.
-- **Direct tiles**: 35 tiles for one view, 15 on a 390 × 844 phone. Two desktop
-  viewers pass the limit. The figure has no browser cache hits, so it is an upper
-  bound. ECCC also prohibits bulk tile retrieval.
+- **Relay**: 1,440 time checks, 480 images (2 sizes), 240 coverage masks (one per
+  frame). That is 2.5 % of the limit, for any number of viewers. With no viewers,
+  the server asks nothing. A failed request waits for the next time check; even
+  one retry of every image and mask gives 2,880, or 3.3 %.
+- **Direct images**: a time check, an image and a mask per frame. 120 viewers
+  reach the limit.
+- **Direct tiles**: 35 tiles for one view, 15 on a 390 × 844 phone, each for the
+  radar and for the mask. One desktop viewer passes the limit. The figure has no
+  browser cache hits, so it is an upper bound. ECCC also prohibits bulk tile
+  retrieval.
 
 ## Cost
 
 A month has 730 hours. The droplet includes [500 GiB][do-plans] of transfer, for
-all its traffic; more costs [$0.01 per GiB][do-transfer].
+all its traffic; more costs [$0.01 per GiB][do-transfer]. Every figure includes
+the mask of each frame, 53 KB.
 
 | Load | Viewers | Small images | Large images | Large, cached by Cloudflare | Extra cost, large and not cached |
 | --- | --- | --- | --- | --- | --- |
-| Low | 5 | 4 GiB | 14 GiB | 14 GiB | $0.00 |
-| Typical | 50 | 40 GiB | 141 GiB | 72 GiB | $0.00 |
-| High | 500 | 399 GiB | 1,411 GiB | 72 GiB | $9.11 |
+| Low | 5 | 6 GiB | 16 GiB | 16 GiB | $0.00 |
+| Typical | 50 | 58 GiB | 159 GiB | 80 GiB | $0.00 |
+| High | 500 | 580 GiB | 1,592 GiB | 80 GiB | $10.92 |
 
-"Cached" assumes 20 Cloudflare locations that each fetch both sizes of every
-frame. Counted in bytes, the hit rate is then 0 % at 5 viewers, 49 % at 50 and
-95 % at 500. The provider costs nothing in every row. Cloudflare [caches PNG paths by default][cf-cache], but our
+"Cached" assumes 20 Cloudflare locations that each fetch both sizes and
+the mask of every frame. Counted in bytes, the hit rate is then 0 % at 5 viewers,
+50 % at 50 and 95 % at 500. Small images that are not cached cost $0.80 at 500
+viewers. The provider costs nothing in every row. Cloudflare [caches PNG paths by default][cf-cache], but our
 deployment never caches `/api/*` (`.github/workflows/deploy-bundle.yml`), so the
 images need another path or an exception. Cloudflare can also
 [limit a site][cf-terms] that serves "a disproportionate percentage of pictures".
@@ -131,9 +147,9 @@ with this page.
 
 ```mermaid
 flowchart LR
-  G[MSC GeoMet] -->|"1 time check a minute, 2 PNGs per frame"| S[Rust server: last frame in memory]
+  G[MSC GeoMet] -->|"1 time check a minute; per frame 2 images and their mask"| S[Rust server: last frame in memory]
   S -->|"frame time, area, status"| B[Browser]
-  S -->|"PNG named by its frame time"| C[Cloudflare cache]
+  S -->|"Image and mask, named by their frame time"| C[Cloudflare cache]
   C --> B
   B --> M[MapLibre image layer]
   B --> E[Globe: textured layer over the earth]
@@ -141,8 +157,13 @@ flowchart LR
 
 - **Server.** A `RadarSource` port with a GeoMet adapter, and a traced adapter
   around it. It asks only while a viewer has the overlay on, as the OpenSky poll
-  does. It keeps the last good frame (about 0.5 MB) and accepts only a real PNG,
+  does. It keeps the last good frame (about 0.6 MB) and accepts only a real PNG,
   because GeoMet reports errors with HTTP 200. It passes the bytes on unchanged.
+- **Mask.** A frame is its images **and the mask of the same time**. The server
+  asks for a frame only when the time check lists that time for both layers, and
+  publishes it only when it has every part. If a part is missing, the last whole
+  frame stays, with its own time and mask, until it is stale. So a radar that
+  fails turns grey in the first frame without it, and never looks dry.
 - **Names.** The frame time is in the image's path, so a name never changes its
   content and can be cached for long.
 - **Map.** MapLibre's `image` source draws one Web Mercator picture under the
@@ -151,7 +172,7 @@ flowchart LR
   (`client/src/rendering/globe/night.ts`), which turns latitude into Mercator in
   the shader. Radar drawn on the ground says nothing about cloud height.
 - **Size.** Phones and small devices get 2048 px (10.6 MB as a texture), others
-  4096 px (42.3 MB).
+  4096 px (42.3 MB). The mask is 2048 px for both, 10.6 MB more.
 - **Event-driven delivery.** Radar does not need it: a frame comes every 6
   minutes, and the client can ask for the frame time that often. If the separate
   spike adds an event channel, it may carry the new frame time. It must never
@@ -164,10 +185,12 @@ flowchart LR
 - A legend in mm/h with the provider's colours. The layer uses the scale for
   rain, so snow is shown as rain: the legend must say so.
 - The time of the observation, always: "Radar 14:24 UTC, 6 min ago".
-- The credit "Data Source: Environment and Climate Change Canada", with a link to
-  its licence, and "Not for flight planning or navigation".
-- The area without radar in grey, from the coverage mask, so that no colour
-  there does not look like dry weather. Outside the region: "No radar here".
+- The credit "Data Source: Environment and Climate Change Canada and the National
+  Oceanic and Atmospheric Administration (NOAA)", with a link to the licence, and
+  "Not for flight planning or navigation".
+- The area without radar in grey, from the mask of the frame shown, so that no
+  colour there does not look like dry weather. Outside the region: "No radar
+  here".
 
 | State | When | Shown |
 | --- | --- | --- |
@@ -189,8 +212,8 @@ false.
 | Gate | Threshold | Now |
 | --- | --- | --- |
 | Price | No fee, key with billing, or paid plan | Pass |
-| Licence | Relay and caching allowed in writing | Pass |
-| Provider requests | At most 5 % of 86,400 a day, for any number of viewers | Pass by design: 2.3 % |
+| Licence | Relay and caching allowed in writing; every originator credited | Pass, with the credit to ECCC and NOAA above |
+| Provider requests | At most 5 % of 86,400 a day, for any number of viewers | Pass by design: 2.5 % |
 | Aviation requests | 0 more to OpenSky and ADSB.lol | Pass by design |
 | Age of frames | 95 % at most 15 min old, over 7 days | **Open**: 3 frames seen |
 | Image size | 4096 px at most 1.5 MB on a stormy day | **Open**: 415 KB in winter |
@@ -212,12 +235,14 @@ Before a merge, compare the overlay off and on:
 4. In a browser test with a stub provider: 20 pans and zooms make 0 radar
    requests; the switch off makes 0; a hidden tab makes 0.
 5. In a server test: 100 viewers at once cause one provider request per item, and
-   an XML answer with HTTP 200 never replaces a good frame.
-6. Measure the age and size of frames for 7 days from a script outside
-   production.
+   an XML answer with HTTP 200 never replaces a good frame. An image whose mask
+   is missing or has another time is never published.
+6. Measure the age and size of frames for 7 days, and of their masks, from a
+   script outside production.
 
 [geomet]: https://eccc-msc.github.io/open-data/en/msc-data/obs_radar/readme_radar_geomet/
 [eccc-licence]: https://eccc-msc.github.io/open-data/en/licence/
+[eccc-radar]: https://www.canada.ca/en/environment-climate-change/services/weather-general-tools-resources/radar-overview/about-radar.html
 [eccc-policy]: https://eccc-msc.github.io/open-data/en/usage-policy/
 [ncep]: https://opengeo.ncep.noaa.gov/geoserver/conus/conus_bref_qcd/ows?service=WMS&version=1.3.0&request=GetCapabilities
 [nws]: https://www.weather.gov/disclaimer

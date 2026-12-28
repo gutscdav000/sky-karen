@@ -16,6 +16,12 @@ const GIB = 2 ** 30;
 const IMAGE_BYTES = { small: 117_379, large: 415_127 };
 type ImageSize = keyof typeof IMAGE_BYTES;
 
+/**
+ * The largest of 6 coverage masks. Every frame has its own mask, because a
+ * radar can fail between two frames. One size serves both image sizes.
+ */
+const MASK_BYTES = 53_123;
+
 /** Assumed: pans or zooms per viewer and hour that need a new set of tiles. */
 const VIEW_CHANGES_PER_HOUR = 60;
 const TILE_PX = 256;
@@ -31,13 +37,13 @@ const USD_PER_GIB = 0.01;
 export function relayRequestsPerDay() {
   const timeChecks = 24 * 60;
   const images = FRAMES_PER_DAY * Object.keys(IMAGE_BYTES).length;
-  const coverageMasks = 24;
+  const coverageMasks = FRAMES_PER_DAY;
   return timeChecks + images + coverageMasks;
 }
 
-/** Each browser asks the provider for the frame time and one image. */
+/** Each browser asks the provider for the frame time, one image and its mask. */
 export function directImagesPerDay(viewers: number) {
-  return viewers * FRAMES_PER_DAY * 2;
+  return viewers * FRAMES_PER_DAY * 3;
 }
 
 /** The most tiles that a view can touch. */
@@ -45,28 +51,29 @@ export function tilesInView(width: number, height: number) {
   return (Math.ceil(width / TILE_PX) + 1) * (Math.ceil(height / TILE_PX) + 1);
 }
 
-/** Each browser asks the provider for map tiles, with no cache hits. */
+/** Each browser asks for tiles of the radar and the mask, with no cache hits. */
 export function tileRequestsPerDay(
   viewers: number,
   width: number,
   height: number,
 ) {
   const reloads = FRAMES_PER_HOUR + VIEW_CHANGES_PER_HOUR;
-  return viewers * tilesInView(width, height) * reloads * 24;
+  const layers = 2;
+  return viewers * tilesInView(width, height) * layers * reloads * 24;
 }
 
-/** What all viewers download in a month. */
+/** What all viewers download in a month: an image and its mask per frame. */
 export function monthlyGiB(viewers: number, size: ImageSize) {
   const frames = FRAMES_PER_HOUR * HOURS_PER_MONTH;
-  return (viewers * frames * IMAGE_BYTES[size]) / GIB;
+  return (viewers * frames * (IMAGE_BYTES[size] + MASK_BYTES)) / GIB;
 }
 
 /** What the droplet sends in a month if Cloudflare caches the images. */
 export function edgeCachedGiB(viewers: number) {
   const { small, large } = IMAGE_BYTES;
+  const frames = FRAMES_PER_HOUR * HOURS_PER_MONTH;
   const everyLocation =
-    (EDGE_LOCATIONS * FRAMES_PER_HOUR * HOURS_PER_MONTH * (small + large)) /
-    GIB;
+    (EDGE_LOCATIONS * frames * (small + large + MASK_BYTES)) / GIB;
   return Math.min(monthlyGiB(viewers, "large"), everyLocation);
 }
 
