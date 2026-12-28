@@ -198,3 +198,29 @@ fn every_relative_link_names_a_file() {
         );
     }
 }
+
+/// An ingest between a snapshot read and a later subscription would reach
+/// neither, so the proposed client must be subscribed before it reads.
+#[test]
+fn the_event_sequence_subscribes_before_it_reads_the_snapshot() {
+    let contract = section(&adr(), "Event contract, only if approved later");
+    let diagram = contract
+        .split_once("```mermaid\n")
+        .and_then(|(_, rest)| rest.split_once("```"))
+        .map(|(diagram, _)| diagram)
+        .expect("the contract has a sequence diagram");
+    let step = |message: &str| {
+        diagram
+            .lines()
+            .position(|line| line.contains(message))
+            .unwrap_or_else(|| panic!("no step {message:?}"))
+    };
+
+    let subscribe = step("T->>S: GET /events");
+    let connected = step("S-->>T: event: status");
+    let first_read = step("T->>S: GET /live");
+    assert!(
+        subscribe < connected && connected < first_read,
+        "subscribe at {subscribe}, connected at {connected}, first read at {first_read}"
+    );
+}
