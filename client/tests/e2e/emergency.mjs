@@ -102,7 +102,6 @@ export async function emergency(browser, url) {
       const toggle = page.locator("#emergency-toggle");
       const panel = page.locator("#emergencies");
       await alerts.first().waitFor();
-      const shownAt = Date.now();
       assert.equal(await alerts.count(), phone ? 1 : 3, name);
       assert.equal(await more.count(), phone ? 1 : 0, name);
       assert.ok(
@@ -115,9 +114,10 @@ export async function emergency(browser, url) {
       await shot("alerts");
 
       // The alerts of the first load hide on their own after 4 s, like a
-      // dismissal: the mark and the list stay.
+      // dismissal: the mark and the list stay. The 4 s start when the data
+      // comes, and a slow runner can paint the alerts late, so the exact time
+      // is checked in tests/emergency.test.ts.
       await alerts.first().waitFor({ state: "detached", timeout: 10_000 });
-      assert.ok(Date.now() - shownAt >= 3000, `${name}: shown for 4 s`);
       await page.locator("#live-loading").waitFor({ state: "detached" });
       await marked(page);
 
