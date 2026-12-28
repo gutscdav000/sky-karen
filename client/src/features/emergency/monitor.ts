@@ -70,9 +70,12 @@ export class EmergencyMonitor {
     return { active, fresh: active.filter((_, i) => found[i].isNew) };
   }
 
-  /** Hides the alert of this aircraft's event; the event goes on. */
-  dismiss(icao24: string): void {
+  /**
+   * Hides the alert of this aircraft's event; the event goes on. With a code,
+   * only if the event still has that code: a newer event keeps its alert.
+   */
+  dismiss(icao24: string, code?: EmergencyCode): void {
     const event = this.events.get(icao24);
-    if (event) event.dismissed = true;
+    if (event && (!code || event.code === code)) event.dismissed = true;
   }
 }
