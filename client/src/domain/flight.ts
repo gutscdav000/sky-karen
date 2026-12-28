@@ -27,6 +27,12 @@ export interface Position extends AirPoint {
    * then holds the last known one, or 0, and is not shown. Missing means known.
    */
   altitudeKnown?: boolean;
+  /**
+   * Live sources only: 1 while the aircraft is on the ground, between 0 and 1
+   * between a report in the air and one on the ground. Missing means unknown.
+   * `altitude` stays above mean sea level: draw at `drawnAltitude`.
+   */
+  surface?: number;
   /** Live sources only: the vertical trend in feet per minute. */
   verticalRate?: number;
   /**
@@ -173,6 +179,8 @@ export interface FleetFrame {
   readonly unit: Float64Array;
   /** Metres above mean sea level. */
   readonly altitudeM: Float64Array;
+  /** As `Position.surface`. */
+  readonly surface: Float64Array;
   /** As `Position.heading`, in degrees. */
   readonly heading: Float64Array;
   /** As `Position.opacity`. */

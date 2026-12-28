@@ -43,6 +43,13 @@ export type LiveResult =
   | ApiError
   | { kind: "network"; message: string };
 
+export type FollowedApiResult =
+  | { kind: "data"; body: LiveResponse }
+  /** The answer to an empty list: the server holds no lease now. */
+  | { kind: "released" }
+  | ApiError
+  | { kind: "network"; message: string };
+
 export type AircraftResult =
   | { kind: "data"; body: AircraftResponse }
   | ApiError
@@ -60,7 +67,7 @@ export type TraceApiResult =
 export class ApiClient {
   private readonly fetch: Fetch;
   /**
-   * Sent as X-Viewer-Id on /live requests, so the server counts this page as
+   * Sent as X-Viewer-Id on /live and /followed requests, so the server counts this page as
    * one viewer even behind a proxy. Random per client, so per page load.
    */
   private readonly viewerId = randomViewerId();
@@ -117,6 +124,47 @@ export class ApiClient {
       };
     }
     return errorResult(response, body);
+  }
+
+  /**
+   * GET /followed: the newest rows of these aircraft (at most 5), and a lease
+   * on them. An empty list ends the lease, also while the page closes.
+   */
+  async followed(ids: readonly string[]): Promise<FollowedApiResult> {
+    let response: Response;
+    try {
+      response = await this.fetch(
+        `${this.base}/followed?ids=${ids.map(encodeURIComponent).join(",")}`,
+        {
+          headers: {
+            Accept: "application/json",
+            "X-Viewer-Id": this.viewerId,
+          },
+          ...(ids.length
+            ? { signal: AbortSignal.timeout(FOLLOWED_TIMEOUT_MS) }
+            : { keepalive: true }),
+        },
+      );
+    } catch (e) {
+      return { kind: "network", message: String((e as Error)?.message ?? e) };
+    }
+    if (response.status === 204) return { kind: "released" };
+    let body: unknown;
+    try {
+      body = await response.json();
+    } catch {
+      body = undefined;
+    }
+    if (!response.ok) return errorResult(response, body);
+    const problem = liveProblem(body);
+    if (problem)
+      return {
+        kind: "error",
+        status: 0,
+        code: "unknown",
+        message: `invalid /followed response: ${problem}`,
+      };
+    return { kind: "data", body: body as LiveResponse };
   }
 
   /** GET /aircraft/{icao24}: static details and route. A 404 is code `not_found`. */
@@ -180,6 +228,9 @@ export class ApiClient {
     return { kind: "data", body: body as TraceResponse };
   }
 }
+
+/** Give up on a /followed request without an answer after this long. */
+const FOLLOWED_TIMEOUT_MS = 15_000;
 
 const isNumberOrNull = (v: unknown) => v === null || typeof v === "number";
 const isNames = (v: unknown) =>

@@ -94,7 +94,7 @@ export interface Timer {
   clear(handle: unknown): void;
 }
 
-const browserTimer: Timer = {
+export const browserTimer: Timer = {
   set: (fn, ms) => setTimeout(fn, ms),
   clear: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
 };

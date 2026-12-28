@@ -3,12 +3,13 @@
 //! A cache hit in front of ADSB.lol shows as a request with no
 //! `adsblol.*` child span.
 
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use tracing::Instrument as _;
 use tracing::field::{Empty, display};
 use tracing_opentelemetry::OpenTelemetrySpanExt as _;
@@ -60,6 +61,20 @@ impl LiveFeed for TracedLiveFeed {
     fn wait_for_current(&self, limit: Duration) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
         let span = tracing::info_span!("live.wait_for_current", limit_ms = int(limit.as_millis()),);
         Box::pin(self.inner.wait_for_current(limit).instrument(span))
+    }
+
+    fn follow(&self, id: String, aircraft: BTreeSet<Icao24>) {
+        self.inner.follow(id, aircraft);
+    }
+
+    fn follow_interval(&self) -> SignedDuration {
+        self.inner.follow_interval()
+    }
+
+    fn wait_for_followed(&self, limit: Duration) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        let span =
+            tracing::info_span!("live.wait_for_followed", limit_ms = int(limit.as_millis()),);
+        Box::pin(self.inner.wait_for_followed(limit).instrument(span))
     }
 }
 

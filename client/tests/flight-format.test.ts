@@ -64,7 +64,7 @@ describe("flight card formatting", () => {
     expect(peekStats(35000, 450.4)).toBe("FL350 · 450 kt");
     expect(peekStats(undefined, 450)).toBe("450 kt");
     expect(peekStats(35000, NaN)).toBe("FL350");
-    expect(peekStats(undefined, 3, true)).toBe("Ground · 3 kt");
+    expect(peekStats(undefined, 3, "Ground")).toBe("Ground · 3 kt");
     expect(peekStats(undefined, undefined)).toBe("");
   });
 });

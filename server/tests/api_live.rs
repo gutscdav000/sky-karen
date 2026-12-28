@@ -8,6 +8,7 @@
 //! As in `api_contract.rs`, the schema checks skip with a notice when the
 //! contract is not present (the hermetic Nix test build).
 
+use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
@@ -233,6 +234,7 @@ struct TestFeed {
     store: RwLock<AircraftStore>,
     status: Mutex<LiveStatus>,
     viewers: Mutex<Vec<(String, BoundingBox, Option<Position>)>>,
+    follows: Mutex<Vec<(String, BTreeSet<Icao24>)>>,
 }
 
 impl TestFeed {
@@ -249,6 +251,7 @@ impl TestFeed {
             })),
             status: Mutex::new(live_status(at(0), Status::Ok, 30)),
             viewers: Mutex::new(Vec::new()),
+            follows: Mutex::new(Vec::new()),
         })
     }
 
@@ -276,6 +279,14 @@ impl LiveFeed for TestFeed {
 
     fn with_store(&self, read: &mut dyn FnMut(&AircraftStore)) {
         read(&self.store.read().unwrap());
+    }
+
+    fn follow(&self, id: String, aircraft: BTreeSet<Icao24>) {
+        self.follows.lock().unwrap().push((id, aircraft));
+    }
+
+    fn follow_interval(&self) -> SignedDuration {
+        SignedDuration::from_mins(5)
     }
 }
 
@@ -1050,4 +1061,84 @@ async fn a_bbox_viewer_too_far_behind_gets_a_full_snapshot_not_a_long_rm() {
     let body = get(&app, "/api/v1/live?since=1").await.json();
     assert_eq!(body["full"], false);
     assert_eq!(body["upd"]["id"].as_array().unwrap().len(), 21);
+}
+
+// ---- /followed (F-21) --------------------------------------------------------
+
+#[tokio::test]
+async fn followed_returns_only_the_named_aircraft_and_renews_the_lease() {
+    let feed = TestFeed::new();
+    feed.ingest(&first_snapshot());
+    let app = app(&feed);
+
+    let request = Request::get("/api/v1/followed?ids=a1b2c3,3c6444,ffffff,3c6444")
+        .header("X-Viewer-Id", "page-1")
+        .body(Body::empty())
+        .unwrap();
+    let reply = send(&app, request).await;
+
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(reply.header(header::CACHE_CONTROL), Some("no-store"));
+    let body = reply.json();
+    assert_live_body(&body, "followed.json");
+    assert_eq!(
+        ids(&body),
+        ["3c6444", "a1b2c3"],
+        "an absent one is left out"
+    );
+    assert_eq!(body["full"], true);
+    assert_eq!(body["rm"], json!([]));
+    assert_eq!(body["next_poll_s"], 300);
+    assert_eq!(body["upd"]["gnd"], json!([0, 1]));
+    assert_eq!(
+        *feed.follows.lock().unwrap(),
+        [(
+            "v:page-1".to_owned(),
+            BTreeSet::from([icao("3c6444"), icao("a1b2c3"), icao("ffffff")])
+        )]
+    );
+    assert!(feed.viewers().is_empty(), "a follower is not a viewer");
+}
+
+#[tokio::test]
+async fn an_empty_followed_list_releases_the_lease() {
+    let feed = TestFeed::new();
+    let app = app(&feed);
+    let reply = get(&app, "/api/v1/followed?ids=").await;
+    assert_eq!(reply.status, StatusCode::NO_CONTENT);
+    assert_eq!(reply.body, [] as [u8; 0]);
+    let follows = feed.follows.lock().unwrap();
+    assert_eq!(follows.len(), 1);
+    assert!(follows[0].1.is_empty());
+}
+
+#[tokio::test]
+async fn followed_rejects_bad_queries_without_a_lease() {
+    let feed = TestFeed::new();
+    feed.ingest(&first_snapshot());
+    let app = app(&feed);
+    for query in [
+        "",
+        "?ids=3C6444",
+        "?ids=3c644",
+        "?ids=3c6444,",
+        "?ids=3c6444&ids=a1b2c3",
+        "?ids=3c6444&time=1",
+        "?ids=000001,000002,000003,000004,000005,000006",
+    ] {
+        let reply = get(&app, &format!("/api/v1/followed{query}")).await;
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{query}");
+        assert_valid("Error", &reply.json());
+    }
+    assert!(feed.follows.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn followed_without_a_snapshot_is_unavailable() {
+    let feed = TestFeed::new();
+    let app = app(&feed);
+    let reply = get(&app, "/api/v1/followed?ids=3c6444").await;
+    assert_eq!(reply.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(reply.header(header::RETRY_AFTER).is_some());
+    assert_valid("ErrorUnavailable", &reply.json());
 }

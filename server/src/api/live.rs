@@ -17,6 +17,13 @@
 //!    store's change history, or when a `bbox` delta could not name every
 //!    aircraft that left the box (see below), else a delta.
 //!
+//! # Followed aircraft
+//!
+//! `GET /api/v1/followed` answers from the same table: the rows of the few
+//! aircraft a client names, in the shape of a full snapshot. It holds the
+//! client's follow lease instead of a viewer: see
+//! [`LiveService::follow`].
+//!
 //! # Encoding once
 //!
 //! Rows are rendered to JSON text once per epoch. A response only copies the
@@ -53,8 +60,8 @@
 //! A delta with a `bbox` sends `meta` for every row in `upd`. A client that
 //! changes its `bbox` should ask for a full snapshot (no `since`).
 
-use std::collections::HashMap;
 use std::collections::hash_map::RandomState;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::hash::{BuildHasher, Hash, Hasher};
 use std::net::SocketAddr;
@@ -67,7 +74,7 @@ use axum::extract::{ConnectInfo, RawQuery, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, body::Body};
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 
 use super::aircraft::{AircraftSources, LiveFlight, LiveLookup, source};
 use super::meta::live_meta;
@@ -133,6 +140,19 @@ pub trait LiveFeed: Send + Sync + 'static {
         let _ = limit;
         Box::pin(std::future::ready(()))
     }
+
+    /// Records that session `id` follows `aircraft`; an empty set ends that.
+    fn follow(&self, id: String, aircraft: BTreeSet<Icao24>);
+
+    /// The time between two requests of a follower.
+    fn follow_interval(&self) -> SignedDuration;
+
+    /// Like [`wait_for_current`](Self::wait_for_current), after
+    /// [`follow`](Self::follow). The default returns at once.
+    fn wait_for_followed(&self, limit: Duration) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        let _ = limit;
+        Box::pin(std::future::ready(()))
+    }
 }
 
 impl<S: StatesSource> LiveFeed for LiveService<S> {
@@ -151,6 +171,20 @@ impl<S: StatesSource> LiveFeed for LiveService<S> {
     fn wait_for_current(&self, limit: Duration) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
         Box::pin(async move {
             LiveService::wait_for_current(self, limit).await;
+        })
+    }
+
+    fn follow(&self, id: String, aircraft: BTreeSet<Icao24>) {
+        LiveService::follow(self, id, aircraft);
+    }
+
+    fn follow_interval(&self) -> SignedDuration {
+        LiveService::follow_interval(self)
+    }
+
+    fn wait_for_followed(&self, limit: Duration) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        Box::pin(async move {
+            LiveService::wait_for_followed(self, limit).await;
         })
     }
 }
@@ -268,7 +302,7 @@ pub(super) fn parse_query(raw: Option<&str>) -> Result<LiveQuery, ApiError> {
         match slot {
             0 => query.bbox = Some(parse_bbox(&value)?),
             1 => query.since = Some(parse_since(&value)?),
-            _ => query.sel = Some(parse_sel(&value)?),
+            _ => query.sel = Some(parse_icao24("sel", &value)?),
         }
     }
     Ok(query)
@@ -320,7 +354,40 @@ fn parse_since(value: &str) -> Result<u64, ApiError> {
     })
 }
 
-fn parse_sel(value: &str) -> Result<Icao24, ApiError> {
+/// Most aircraft in one `/followed` request, as the contract says.
+const MAX_FOLLOWED: usize = 5;
+
+/// Parses the `/followed` query: `ids` once, and nothing else. Its value is
+/// empty, or up to [`MAX_FOLLOWED`] different addresses.
+fn parse_followed(raw: Option<&str>) -> Result<BTreeSet<Icao24>, ApiError> {
+    let mut ids = None;
+    for (name, value) in url::form_urlencoded::parse(raw.unwrap_or("").as_bytes()) {
+        if name != "ids" {
+            return Err(bad(format!("unknown query parameter: {name}")));
+        }
+        let list = if value.is_empty() {
+            BTreeSet::new()
+        } else {
+            value
+                .split(',')
+                .map(|id| parse_icao24("ids", id))
+                .collect::<Result<_, _>>()?
+        };
+        if ids.replace(list).is_some() {
+            return Err(bad("query parameter ids is given more than once".into()));
+        }
+    }
+    let ids = ids.ok_or_else(|| bad("query parameter ids is missing".into()))?;
+    if ids.len() > MAX_FOLLOWED {
+        return Err(bad(format!(
+            "ids names {} aircraft, the limit is {MAX_FOLLOWED}",
+            ids.len()
+        )));
+    }
+    Ok(ids)
+}
+
+fn parse_icao24(name: &str, value: &str) -> Result<Icao24, ApiError> {
     let lowercase_hex = value.len() == 6
         && value
             .bytes()
@@ -330,7 +397,7 @@ fn parse_sel(value: &str) -> Result<Icao24, ApiError> {
         .flatten()
         .ok_or_else(|| {
             bad(format!(
-                "sel must be 6 lowercase hexadecimal digits, got {value:?}"
+                "{name} must be 6 lowercase hexadecimal digits, got {value:?}"
             ))
         })
 }
@@ -794,13 +861,20 @@ fn write_tail(out: &mut String, selection: &Selection<'_>, now_s: i64, max_age_s
     out.push_str("]}");
 }
 
-fn write_head(out: &mut String, epoch: u64, full: bool, now: Timestamp, status: &LiveStatus) {
+fn write_head(
+    out: &mut String,
+    epoch: u64,
+    full: bool,
+    now: Timestamp,
+    next_poll_s: u32,
+    status: &LiveStatus,
+) {
     let _ = write!(
         out,
         "{{\"v\":1,\"epoch\":{epoch},\"full\":{full},\"server_time\":{},\"next_poll_s\":{},\
          \"status\":\"{}\",\"tier\":\"{}\",\"attribution\":[\"{}\"],",
         unix_seconds(now),
-        status.next_poll_s.max(1),
+        next_poll_s.max(1),
         status_name(status.status),
         status.tier,
         source::OPENSKY,
@@ -866,6 +940,57 @@ fn no_data_error(status: &LiveStatus) -> ApiError {
     }
 }
 
+fn enabled(state: &AppState) -> Result<&LiveEndpoint, ApiError> {
+    state
+        .live
+        .as_deref()
+        .ok_or_else(|| ApiError::UpstreamUnavailable {
+            message: "live data is not enabled on this server".into(),
+            retry_after_s: NonZeroU32::new(60).unwrap_or(NonZeroU32::MIN),
+        })
+}
+
+/// `GET /api/v1/followed`: the current rows of the aircraft a client follows.
+pub(super) async fn get_followed(
+    State(state): State<AppState>,
+    RawQuery(raw): RawQuery,
+    headers: HeaderMap,
+    client: Option<Extension<ConnectInfo<SocketAddr>>>,
+) -> Result<Response, ApiError> {
+    let ids = parse_followed(raw.as_deref())?;
+    let endpoint = enabled(&state)?;
+    let session = endpoint.viewer_id(&headers, client.map(|Extension(ConnectInfo(a))| a));
+    endpoint.feed.follow(session, ids.clone());
+    if ids.is_empty() {
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    }
+    endpoint.feed.wait_for_followed(CURRENT_WAIT).await;
+    let read = endpoint.read(&state.aircraft, &LiveQuery::default());
+    let status = endpoint.feed.live_status();
+    let Some(Read { table, .. }) = read else {
+        return Err(no_data_error(&status));
+    };
+
+    let upd: Vec<&Row> = ids.iter().filter_map(|id| table.get(*id)).collect();
+    let selection = Selection {
+        meta: upd
+            .iter()
+            .filter_map(|row| row.meta.as_deref().map(|m| (*row, m)))
+            .collect(),
+        upd,
+        rm: Vec::new(),
+    };
+    let now = status.server_time;
+    let next_poll_s = whole_seconds_up(endpoint.feed.follow_interval()).get();
+    let mut body = String::new();
+    write_head(&mut body, table.epoch, true, now, next_poll_s, &status);
+    write_tail(&mut body, &selection, now.as_second(), table.max_age_s);
+    let mut response = Response::new(Body::from(body));
+    insert(&mut response, header::CONTENT_TYPE, "application/json");
+    insert(&mut response, header::CACHE_CONTROL, "no-store");
+    Ok(response)
+}
+
 pub(super) async fn get_live(
     State(state): State<AppState>,
     RawQuery(raw): RawQuery,
@@ -873,12 +998,7 @@ pub(super) async fn get_live(
     client: Option<Extension<ConnectInfo<SocketAddr>>>,
 ) -> Result<Response, ApiError> {
     let query = parse_query(raw.as_deref())?;
-    let Some(endpoint) = state.live.as_deref() else {
-        return Err(ApiError::UpstreamUnavailable {
-            message: "live data is not enabled on this server".into(),
-            retry_after_s: NonZeroU32::new(60).unwrap_or(NonZeroU32::MIN),
-        });
-    };
+    let endpoint = enabled(&state)?;
     let viewer = endpoint.viewer_id(&headers, client.map(|Extension(ConnectInfo(a))| a));
     let view = query.bbox.unwrap_or_else(whole_world);
 
@@ -910,7 +1030,14 @@ pub(super) async fn get_live(
     let now = status.server_time;
     let tail = tail(endpoint, &table, &read, &query, now.as_second());
     let mut body = String::with_capacity(tail.len() + 192);
-    write_head(&mut body, table.epoch, read.delta.is_none(), now, &status);
+    write_head(
+        &mut body,
+        table.epoch,
+        read.delta.is_none(),
+        now,
+        status.next_poll_s,
+        &status,
+    );
     body.push_str(&tail);
 
     let facts = LiveResponse {

@@ -2,6 +2,7 @@
 // live aircraft. It is built only from the positions the scene draws, frame
 // by frame: it reads no feed and asks for nothing. Pure: no three.js, no DOM.
 import type { AirPoint, Position } from "../../domain/flight.ts";
+import { drawnAltitude } from "../../domain/ground.ts";
 
 /** The longest tail, seconds. */
 export const TAIL_S = 60;
@@ -84,7 +85,7 @@ export class CometTail {
     const point: TailPoint = {
       lon: p.lon,
       lat: p.lat,
-      altitude: p.altitude,
+      altitude: drawnAltitude(p),
       t,
     };
     const last = this.head;

@@ -32,6 +32,8 @@ export interface MotionSample {
   trk: number | null;
   /** Vertical rate in m/s. */
   vr: number | null;
+  /** The aircraft reported that it is on the ground. Missing means in the air. */
+  gnd?: boolean;
 }
 
 /**
@@ -63,6 +65,11 @@ export interface DrawState extends DrawPose {
    * around the draw time. It holds the last rate while altitude dead-reckons, then is 0.
    */
   vr: number;
+  /**
+   * 1 on the ground, 0 in the air; linear between two samples that differ.
+   * A renderer scales the drawn height by 1 less this (`drawnAltitude`).
+   */
+  ground: number;
   phase: MotionPhase;
   /** During a cross-fade: the old position, held in place while it fades out. */
   ghost?: DrawPose;
@@ -85,6 +92,8 @@ interface Track {
 
 /** The curve at a draw time. The model reuses its instances. */
 interface Raw extends CurvePoint {
+  /** See `DrawState.ground`. */
+  ground: number;
   phase: MotionPhase;
   /** Draw time minus the last sample's time. */
   age: number;
@@ -97,6 +106,7 @@ const newRaw = (): Raw => ({
   vel: vec3(),
   alt: 0,
   vr: 0,
+  ground: 0,
   phase: "interpolated",
   age: 0,
   opacity: 0,
@@ -127,8 +137,9 @@ const INITIAL_SLOTS = 64;
 const DELAY_GROW = 0.5;
 const DELAY_SHRINK = 0.25;
 
-/** Bytes per slot of a MotionFrame buffer: 12 float64 fields, then 2 bytes. */
-const SLOT_BYTES = 12 * 8 + 2;
+/** Float64 values per slot of a MotionFrame buffer; 2 bytes follow them. */
+const SLOT_FLOATS = 13;
+const SLOT_BYTES = SLOT_FLOATS * 8 + 2;
 
 /**
  * The draw state of every aircraft at one draw time, as one array per field
@@ -169,6 +180,8 @@ export class MotionFrame {
   opacity!: Float64Array;
   /** During a cross-fade: the old position's opacity, else NaN. */
   ghostOpacity!: Float64Array;
+  /** See `DrawState.ground`. */
+  ground!: Float64Array;
   /** 1 when the slot's aircraft was drawn in this frame, else 0. */
   drawn!: Uint8Array;
   /** Index into MOTION_PHASES. */
@@ -213,8 +226,10 @@ export class MotionFrame {
     this.vr = f64(9, 1);
     this.opacity = f64(10, 1);
     this.ghostOpacity = f64(11, 1);
-    this.drawn = new Uint8Array(buffer, 12 * n * 8, n);
-    this.phase = new Uint8Array(buffer, 12 * n * 8 + n, n);
+    this.ground = f64(12, 1);
+    const flags = SLOT_FLOATS * n * 8;
+    this.drawn = new Uint8Array(buffer, flags, n);
+    this.phase = new Uint8Array(buffer, flags + n, n);
   }
 
   /** True when the buffer moved to another thread: the arrays are empty. */
@@ -245,6 +260,7 @@ export class MotionFrame {
     this.vr.set(old.vr);
     this.opacity.set(old.opacity);
     this.ghostOpacity.set(old.ghostOpacity);
+    this.ground.set(old.ground);
     this.drawn.set(old.drawn);
     this.phase.set(old.phase);
   }
@@ -478,6 +494,7 @@ export class MotionModel {
         heading: f.heading[i],
         speed: f.speed[i],
         vr: f.vr[i],
+        ground: f.ground[i],
         phase: MOTION_PHASES[f.phase[i]],
         opacity: f.opacity[i],
         ghost:
@@ -515,6 +532,7 @@ export class MotionModel {
     f.heading[i] = heading;
     f.speed[i] = speed;
     f.vr[i] = d.vr;
+    f.ground[i] = d.ground;
     f.opacity[i] = opacity;
     f.ghostOpacity[i] = ghost;
     f.phase[i] = PHASE_CODE[d.phase];
@@ -579,7 +597,8 @@ export class MotionModel {
       // At least D back: a sample as new as the server's poll is about D ahead of tau.
       if (back > Math.max(c.backExtrapolateMaxS, this.delay)) return false;
       greatCircleTo(first.p, this.velocityAt(ks, 0), -back, out.pos, out.vel);
-      out.alt = first.alt - first.vr * Math.min(back, c.altDrMaxS);
+      out.alt = reckonedAlt(first, -Math.min(back, c.altDrMaxS));
+      out.ground = first.ground;
       out.vr = back <= c.altDrMaxS ? first.vr : 0;
       out.phase = "predicted";
       out.age = tau - last.t;
@@ -598,7 +617,8 @@ export class MotionModel {
       const phase: MotionPhase =
         age === 0 ? "interpolated" : age <= c.drMaxS ? "predicted" : "stale";
       if (phase === "stale") out.vel[0] = out.vel[1] = out.vel[2] = 0;
-      out.alt = last.alt + last.vr * Math.min(age, c.altDrMaxS);
+      out.alt = reckonedAlt(last, Math.min(age, c.altDrMaxS));
+      out.ground = last.ground;
       out.vr = phase === "stale" || age > c.altDrMaxS ? 0 : last.vr;
       out.phase = phase;
       out.age = age;
@@ -606,7 +626,10 @@ export class MotionModel {
     }
     let i = ks.length - 2;
     while (ks[i].t > tau) i--;
-    this.segments.interpolateTo(tr.slot, ks[i], ks[i + 1], tau, c, out);
+    const a = ks[i],
+      b = ks[i + 1];
+    this.segments.interpolateTo(tr.slot, a, b, tau, c, out);
+    out.ground = a.ground + ((b.ground - a.ground) * (tau - a.t)) / (b.t - a.t);
     out.phase = "interpolated";
     out.age = tau - last.t;
     return true;
@@ -640,5 +663,12 @@ export class MotionModel {
 /** Whether `ingest` takes the sample: its time and position are finite. */
 export const usableSample = (s: MotionSample): boolean =>
   Number.isFinite(s.t) && Number.isFinite(s.lat) && Number.isFinite(s.lon);
+
+/**
+ * The altitude dt seconds from knot k at its vertical rate. It stops at sea
+ * level: a rate says nothing about the ground it leads to.
+ */
+const reckonedAlt = (k: Knot, dt: number) =>
+  Math.max(Math.min(0, k.alt), k.alt + k.vr * dt);
 
 const clamp01 = (x: number) => Math.max(0, Math.min(1, x));

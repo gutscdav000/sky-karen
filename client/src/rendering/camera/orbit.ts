@@ -6,6 +6,7 @@ import {
   EARTH_RADIUS_KM,
   MAX_MAP_LAT,
 } from "../../domain/earth.ts";
+import { drawnAltitude } from "../../domain/ground.ts";
 import type { Vec3 } from "../../motion/geo.ts";
 
 const rad = Math.PI / 180;
@@ -61,7 +62,8 @@ export function airPoint(
   );
 }
 /**
- * airPoint of an aircraft position. A live position carries its motion-space
+ * airPoint of an aircraft position, at its `drawnAltitude`: on the surface
+ * when it is on the ground, and never below it. A live position carries its motion-space
  * unit vector: the axis swap places it with no trigonometry.
  */
 export function positionPoint(
@@ -69,11 +71,16 @@ export function positionPoint(
   heightScale: number,
   out?: Vector3,
 ) {
+  const altitude = drawnAltitude(position);
   return position.unit
     ? globePoint(position.unit, out).multiplyScalar(
-        altitudeLift(position.altitude, heightScale),
+        altitudeLift(altitude, heightScale),
       )
-    : airPoint(position, heightScale, out);
+    : airPoint(
+        { lon: position.lon, lat: position.lat, altitude },
+        heightScale,
+        out,
+      );
 }
 /** The camera in a shareable link: degrees, globe radii above the surface, degrees of tilt. */
 export interface CameraView {

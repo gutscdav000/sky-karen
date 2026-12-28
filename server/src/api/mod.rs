@@ -145,6 +145,7 @@ pub fn router(state: AppState) -> Router {
 pub fn routes(state: AppState) -> Router {
     Router::new()
         .route("/api/v1/live", get(live::get_live))
+        .route("/api/v1/followed", get(live::get_followed))
         .route("/api/v1/status", get(status::get_status))
         .route("/api/v1/aircraft/{icao24}", get(aircraft::get_aircraft))
         .route("/api/v1/aircraft/{icao24}/trace", get(trace::get_trace))

@@ -25,6 +25,9 @@
   import EmergencyPanel from "./features/emergency/EmergencyPanel.svelte";
   import { Emergencies } from "./features/emergency/emergencies.svelte.ts";
   import { Chime, browserAudio } from "./features/emergency/chime.svelte.ts";
+  import FollowAlerts from "./features/follow/FollowAlerts.svelte";
+  import FollowPanel from "./features/follow/FollowPanel.svelte";
+  import { Follows, browserStorage } from "./features/follow/follows.svelte.ts";
   import { nightDefault } from "./features/day-night/default.ts";
   import { COMPACT_QUERY } from "./compact.ts";
   import { sourceFor, type Flight } from "./data.ts";
@@ -88,6 +91,21 @@
       : new Emergencies(app, new Chime(browserAudio()));
   onMount(() => emergencies?.connect());
   onMount(() => emergencies?.chime.arm(window));
+  // Followed aircraft (F-21): live sources only, not in a benchmark.
+  const follows =
+    app.mode.kind === "sim" || bench
+      ? undefined
+      : new Follows(app, { storage: browserStorage() });
+  // Before connect(), so a page that loads hidden makes no request.
+  onMount(() => follows && followVisibility(document, follows));
+  onMount(() => follows?.connect());
+  // The two lists open in the same place: one at a time.
+  $effect(() => {
+    if (follows?.open && emergencies) emergencies.open = false;
+  });
+  $effect(() => {
+    if (emergencies?.open && follows) follows.open = false;
+  });
   onMount(() => bench?.start(app));
   // "What just flew over me?": live aircraft only, and no prompt in a benchmark.
   const overhead = new Overhead(app);
@@ -152,7 +170,7 @@
   }
 </script>
 
-<svelte:window onkeydown={key} />
+<svelte:window onkeydown={key} onstorage={(e) => follows?.stored(e)} />
 <MapViewport
   {app}
   {searchPanel}
@@ -207,6 +225,7 @@
   <FlightFilters {app} />
   <FlightCard
     {app}
+    {follows}
     shown={panels.shows("info")}
     onclose={panels.active ? () => panels.hide("info") : undefined}
   />
@@ -223,14 +242,32 @@
 <AltitudeLegend {app} />
 <OverheadPanel {app} {overhead} />
 <PlaybackBar {app} />
-{#if emergencies}
+{#if emergencies && follows}
   <!-- Flight mode has its own panels in this place. -->
-  {#if app.mode.kind === "live"}<EmergencyPanel {app} {emergencies} />{/if}
-  <EmergencyAlerts {app} {emergencies} />
+  {#if app.mode.kind === "live"}
+    <EmergencyPanel {app} {emergencies} />
+    <FollowPanel {app} {follows} />
+  {/if}
+  <div id="alerts">
+    <EmergencyAlerts {app} {emergencies} />
+    <FollowAlerts {app} {follows} />
+  </div>
 {/if}
 {#if app.board}<AirportBoardPage {app} />{/if}
 
 <style>
+  /* Over the top of the screen; one below the other, never overlapping. */
+  #alerts {
+    position: fixed;
+    z-index: 10;
+    top: 8px;
+    left: 50%;
+    translate: -50% 0;
+    width: min(400px, calc(100vw - 20px));
+    display: grid;
+    gap: 8px;
+    pointer-events: none;
+  }
   #airport-picker {
     width: max-content;
     flex-shrink: 0;

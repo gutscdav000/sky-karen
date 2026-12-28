@@ -19,6 +19,7 @@ import stale from "../../../../contracts/fixtures/v1/live-stale.json";
 import badRequest from "../../../../contracts/fixtures/v1/error-bad_request.json";
 import notFound from "../../../../contracts/fixtures/v1/error-not_found.json";
 import upstream from "../../../../contracts/fixtures/v1/error-upstream_unavailable.json";
+import followed from "../../../../contracts/fixtures/v1/followed.json";
 import aircraft from "../../../../contracts/fixtures/v1/aircraft.json";
 import aircraftNoRoute from "../../../../contracts/fixtures/v1/aircraft-no-route.json";
 import trace from "../../../../contracts/fixtures/v1/trace.json";
@@ -157,6 +158,21 @@ function aircraftResponse(icao24: string): Response {
   );
 }
 
+/** GET .../followed from the contract fixture, whatever step the script is at. */
+function followedResponse(u: URL): Response {
+  const ids = (u.searchParams.get("ids") ?? "").split(",").filter(Boolean);
+  if (!ids.length) return new Response(null, { status: 204 });
+  const upd = Object.fromEntries(
+    Object.entries(followed.upd).map(([name, column]) => [
+      name,
+      (column as unknown[]).filter((_, i) =>
+        ids.includes(followed.upd.id[i] as string),
+      ),
+    ]),
+  );
+  return json({ ...followed, upd }, 200, { "Cache-Control": "no-store" });
+}
+
 /** Traces the mock knows; every other address is a 404. */
 const TRACES: Record<string, unknown> = { [trace.icao24]: trace };
 
@@ -213,6 +229,7 @@ export function mockLiveFetch(
     }
     const lookup = /\/aircraft\/([^/]+)$/.exec(u.pathname);
     if (lookup) return aircraftResponse(decodeURIComponent(lookup[1]));
+    if (u.pathname.endsWith("/followed")) return followedResponse(u);
     const unknown = [...u.searchParams.keys()].find(
       (k) => !ALLOWED.includes(k),
     );

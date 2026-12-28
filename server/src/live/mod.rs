@@ -20,8 +20,8 @@ mod trail;
 
 pub use data::{LiveData, LockedData};
 pub use service::{
-    Budget, Clock, Intervals, LastFetch, LiveConfig, LiveService, LiveStatus, StatesSource,
-    SystemClock,
+    Budget, Clock, FollowDemand, Intervals, LastFetch, LiveConfig, LiveService, LiveStatus,
+    StatesSource, SystemClock,
 };
 pub use store::{
     AircraftStore, Changes, Counts, IngestReport, Sample, StoreConfig, TrackedAircraft, Update,

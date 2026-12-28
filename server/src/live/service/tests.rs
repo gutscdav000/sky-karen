@@ -1,7 +1,7 @@
 //! Loop tests on tokio's paused clock, with a scripted states source. No
 //! network, no credits.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::time::Duration;
 
 use super::*;
@@ -523,4 +523,84 @@ async fn no_wait_while_the_overview_lane_is_paused() {
     let started = tokio::time::Instant::now();
     assert!(!h.service.wait_for_current(WAIT).await);
     assert_eq!(started.elapsed(), Duration::ZERO);
+}
+
+// ---- Followed aircraft (F-21) ----------------------------------------------
+
+fn ids(addresses: &[u32]) -> BTreeSet<Icao24> {
+    addresses.iter().map(|a| Icao24::new(*a).unwrap()).collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn many_followers_share_one_poll_every_five_minutes() {
+    let h = start(&[]);
+    for _ in 0..12 {
+        for session in 0..50 {
+            h.service
+                .follow(format!("s{session}"), ids(&[1, 2, 100 + session]));
+        }
+        let demand = h.service.follow_demand();
+        assert_eq!((demand.sessions, demand.aircraft), (50, 52), "the union");
+        sleep_s(300).await;
+    }
+    assert_eq!(h.fake.calls().len(), 12, "48 credits, not 2,400");
+    assert!(h.fake.calls().iter().all(|c| c.query.area == Area::Global));
+    assert_eq!(h.service.status().viewers, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn follow_demand_ends_when_the_lease_expires_or_is_released() {
+    let h = start(&[]);
+    h.service.follow("a", ids(&[1]));
+    sleep_s(3 * 3600).await;
+    // At 300 s the lease (375 s) still counts; after that nobody asks.
+    assert_eq!(h.fake.call_times(), [0, 300]);
+    assert_eq!(h.service.follow_demand().sessions, 0);
+
+    h.service.follow("a", ids(&[1]));
+    settle().await;
+    h.service.follow("a", BTreeSet::new());
+    let sent = h.fake.calls().len();
+    sleep_s(3600).await;
+    assert_eq!(h.fake.calls().len(), sent);
+}
+
+#[tokio::test(start_paused = true)]
+async fn followers_add_no_poll_to_a_watched_service() {
+    let run = |follow: bool| async move {
+        let h = start(&[]);
+        for i in 0..180 {
+            h.service.register_viewer("a", europe(), None);
+            if follow && i % 30 == 0 {
+                h.service.follow("a", ids(&[1, 2, 3]));
+            }
+            sleep_s(10).await;
+        }
+        h.fake.call_times()
+    };
+    assert_eq!(run(true).await, run(false).await);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_follower_waits_for_the_poll_it_starts_and_reuses_fresh_data() {
+    let h = start(&[Reply::Ok {
+        remaining: None,
+        delay_s: 2,
+    }]);
+    h.service.follow("a", ids(&[1]));
+    assert!(h.service.wait_for_followed(Duration::from_secs(4)).await);
+    assert_eq!(h.service.epoch(), 1);
+    sleep_s(120).await;
+    h.service.follow("b", ids(&[2]));
+    assert!(!h.service.wait_for_followed(Duration::from_secs(4)).await);
+    assert_eq!(h.fake.calls().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_number_of_leases_is_bounded() {
+    let h = start(&[]);
+    for session in 0..MAX_FOLLOW_LEASES + 10 {
+        h.service.follow(format!("s{session}"), ids(&[1]));
+    }
+    assert_eq!(h.service.follow_demand().sessions, MAX_FOLLOW_LEASES);
 }

@@ -89,6 +89,41 @@ export interface ChaseDamping {
  * A provider of flights: the simulator today, a live feed later. The app reads
  * the current list with flights() and calls it again after each update.
  */
+/** The newest report of one aircraft, as received: not smoothed or delayed. */
+export interface AircraftReport {
+  icao24: string;
+  /** Missing if the aircraft sent none. */
+  callsign?: string;
+  /** When the position was measured, Unix seconds. */
+  t: number;
+  lat: number;
+  lon: number;
+  onGround: boolean;
+  /** Ground speed in knots, if reported. */
+  speedKt?: number;
+}
+
+/** An update of a feed with reports: its epoch and the server's clock. */
+export interface ReportStamp {
+  /** Grows with each update; a smaller one means the server started again. */
+  epoch: number;
+  /** Unix seconds. */
+  serverTime: number;
+}
+
+/** The answer to `FlightSource.followed`. */
+export type FollowedResult =
+  | ({
+      kind: "found";
+      /** Those of the asked aircraft that the server knows. */
+      reports: AircraftReport[];
+      /** Seconds to wait before the next request. */
+      nextPollS: number;
+    } & ReportStamp)
+  /** The answer to an empty list. */
+  | { kind: "released" }
+  | { kind: "unavailable"; retryAfterS?: number };
+
 export interface FlightSource {
   /** A short name for the header, such as "Simulation". */
   readonly label: string;
@@ -137,6 +172,19 @@ export interface FlightSource {
    * whole world, or undefined before the first data.
    */
   coverage?(): BBox | null | undefined;
+  /**
+   * Live sources only: the newest report of an aircraft in the feed's area,
+   * and the update it came with. No request.
+   */
+  report?(icao24: string): AircraftReport | undefined;
+  /** Undefined before the first data. */
+  reportStamp?(): ReportStamp | undefined;
+  /**
+   * Live sources only: asks the server for the newest report of these
+   * aircraft (at most 5), wherever they are. It keeps them up to date for
+   * this page until `nextPollS` has long passed, or an empty list is sent.
+   */
+  followed?(ids: readonly string[]): Promise<FollowedResult>;
   /** Live sources only: the page is hidden; make no requests until `resume()`. */
   pause?(): void;
   /**

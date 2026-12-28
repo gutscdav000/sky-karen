@@ -185,13 +185,19 @@ export function createLocal(
     const center = map.getCenter().lng;
     return map.project([lon + 360 * Math.round((center - lon) / 360), lat]);
   }
-  function sky(point: AirPoint, ground = project([point.lon, point.lat])) {
+  /** `surface`: the point's part on the ground, as `Position.surface`. */
+  function sky(
+    point: AirPoint,
+    ground = project([point.lon, point.lat]),
+    surface = 0,
+  ) {
     const matrix = depth?.matrix;
     if (
       !matrix ||
       point.altitude <= 0 ||
       map.getPitch() === 0 ||
-      ("ground" in point && point.ground)
+      ("ground" in point && point.ground) ||
+      surface === 1
     )
       return ground;
     const lng =
@@ -207,6 +213,7 @@ export function createLocal(
     return aboveGround(
       ground,
       (point.altitude * METRES_PER_FOOT - terrain) *
+        (1 - surface) *
         coord.meterInMercatorCoordinateUnits(),
       w,
       matrix,
@@ -375,9 +382,14 @@ export function createLocal(
       )
         continue;
       const { x, y } =
-        !depth || camera.pitch === 0 || flight.telemetry?.(time).onGround
+        !depth || camera.pitch === 0
           ? ground
-          : sky(position, ground);
+          : sky(
+              position,
+              ground,
+              // A replayed aircraft has no `surface`, only the flag.
+              position.surface ?? (flight.telemetry?.(time).onGround ? 1 : 0),
+            );
       const size = flight === selected ? base * 1.25 : base;
       const margin = size * 0.6;
       if (

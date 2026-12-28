@@ -97,7 +97,8 @@ function page(storage = memory(), planes = fleet()) {
       return new Response(
         JSON.stringify({
           ...full,
-          epoch: server.epoch++,
+          // Only the server's own polls make epochs; here, each /live request.
+          epoch: u.pathname.endsWith("/live") ? ++server.epoch : server.epoch,
           full: true,
           server_time: clock.nowS,
           next_poll_s: u.pathname.endsWith("/followed") ? 300 : 30,

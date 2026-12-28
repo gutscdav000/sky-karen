@@ -54,6 +54,7 @@ export class GlobeJets {
     // Read the arrays once: the frame's getters stay out of the loop.
     const unit = frame?.unit,
       altitude = frame?.altitudeM,
+      surface = frame?.surface,
       heading = frame?.heading,
       opacity = frame?.opacity;
     let n = 0;
@@ -65,8 +66,10 @@ export class GlobeJets {
       if (slot !== undefined) {
         if (slot < 0 || !(opacity![slot] > 0)) continue;
         // As positionPoint: whole feet, then globePoint's axis swap.
+        const feet = Math.round(altitude![slot] * FEET_PER_METRE);
         const lift = altitudeLift(
-          Math.round(altitude![slot] * FEET_PER_METRE),
+          // As drawnAltitude, without an object per aircraft.
+          Math.max(0, feet) * (1 - surface![slot]),
           heightScale,
         );
         const u = slot * 3;

@@ -40,6 +40,7 @@ describe("readRows and toSample", () => {
     const [row] = readRows(full.upd);
     expect(toSample(row)).toEqual({
       t: 1797432593,
+      gnd: false,
       lat: 50.03412,
       lon: 8.56021,
       alt: 10668,

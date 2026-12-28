@@ -61,6 +61,7 @@ export function toSample(row: LiveRow): MotionSample {
       gs: 0,
       trk: row.trk ?? 0,
       vr: 0,
+      gnd: row.gnd,
     };
   return {
     t: row.t,
@@ -70,6 +71,7 @@ export function toSample(row: LiveRow): MotionSample {
     gs: row.gs,
     trk: row.trk,
     vr: row.vr,
+    gnd: row.gnd,
   };
 }
 

@@ -14,12 +14,15 @@ import type {
   Telemetry,
 } from "../../domain/flight.ts";
 import type {
+  AircraftReport,
   BBox,
   ChaseDamping,
   DrawnState,
   FeedState,
   FlightSource,
   Focus,
+  FollowedResult,
+  ReportStamp,
 } from "../../domain/source.ts";
 import {
   ClockOffset,
@@ -39,7 +42,13 @@ import {
   type PollerTiming,
   type Timer,
 } from "./poller.ts";
-import { LiveStore, toSample, type LiveChange, type LiveRow } from "./store.ts";
+import {
+  LiveStore,
+  readRows,
+  toSample,
+  type LiveChange,
+  type LiveRow,
+} from "./store.ts";
 import { AircraftDetailsCache } from "./aircraft.ts";
 import { loadTrace } from "./trace.ts";
 import { nextRequestBox } from "./coverage.ts";
@@ -160,6 +169,16 @@ function flightMeta(meta: LiveMeta | undefined): FlightMeta | undefined {
   return Object.keys(out).length ? out : undefined;
 }
 
+const toReport = (row: LiveRow): AircraftReport => ({
+  icao24: row.id,
+  callsign: row.cs?.trim() || undefined,
+  t: row.t,
+  lat: row.lat,
+  lon: row.lon,
+  onGround: row.gnd,
+  speedKt: row.gs === null ? undefined : row.gs * KNOTS_PER_MPS,
+});
+
 const sameMeta = (a?: FlightMeta, b?: FlightMeta) =>
   a?.model === b?.model && a?.from === b?.from && a?.to === b?.to;
 
@@ -174,6 +193,7 @@ class LivePosition implements Position {
   readonly heading: number;
   readonly speed: number;
   readonly opacity: number;
+  readonly surface: number;
   readonly verticalRate: number;
   readonly phase: MotionPhase;
   #lat = NaN;
@@ -189,6 +209,7 @@ class LivePosition implements Position {
     this.heading = f.heading[i];
     this.speed = f.speed[i] * KNOTS_PER_MPS;
     this.opacity = f.opacity[i];
+    this.surface = f.ground[i];
     this.verticalRate = f.vr[i] * FPM_PER_MPS;
     this.phase = MOTION_PHASES[f.phase[i]];
   }
@@ -217,6 +238,9 @@ class LiveFleetFrame implements FleetFrame {
   }
   get altitudeM(): Float64Array {
     return this.frame.alt;
+  }
+  get surface(): Float64Array {
+    return this.frame.ground;
   }
   get heading(): Float64Array {
     return this.frame.heading;
@@ -489,6 +513,40 @@ export class LiveSource implements FlightSource {
     return loadTrace(this.client, icao24);
   }
 
+  report(icao24: string): AircraftReport | undefined {
+    const row = this.store.rows.get(icao24);
+    return row && toReport(row);
+  }
+
+  reportStamp(): ReportStamp | undefined {
+    const { epoch } = this.store;
+    const serverTime = this.lastServerTime;
+    return epoch === null || serverTime === undefined
+      ? undefined
+      : { epoch, serverTime };
+  }
+
+  async followed(ids: readonly string[]): Promise<FollowedResult> {
+    const r = await this.client.followed(ids);
+    switch (r.kind) {
+      case "data":
+        return {
+          kind: "found",
+          epoch: r.body.epoch,
+          serverTime: r.body.server_time,
+          nextPollS: r.body.next_poll_s,
+          reports: readRows(r.body.upd).map(toReport),
+        };
+      case "released":
+        return { kind: "released" };
+      default:
+        return {
+          kind: "unavailable",
+          retryAfterS: r.kind === "error" ? r.retryAfterS : undefined,
+        };
+    }
+  }
+
   loadedDetails(icao24: string): AircraftDetails | undefined {
     return this.aircraft.loaded(icao24, this.callsignNow(icao24));
   }
@@ -570,6 +628,7 @@ export class LiveSource implements FlightSource {
       lat: row?.lat ?? 0,
       altitude: Math.round((row?.alt ?? 0) * FEET_PER_METRE),
       altitudeKnown: row?.alt != null,
+      surface: row?.gnd ? 1 : 0,
       heading: row?.trk ?? 0,
       speed: row?.gs == null ? undefined : row.gs * KNOTS_PER_MPS,
       opacity: 0,

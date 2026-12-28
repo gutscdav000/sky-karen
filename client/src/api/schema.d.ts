@@ -51,6 +51,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/followed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Current positions of the few aircraft that a client follows.
+         * @description Returns the newest known row of each named aircraft, wherever it is.
+         *     The body is a `LiveResponse` with `full: true` and an empty `rm`. An
+         *     aircraft that the live data does not hold is left out. LIVE only: the
+         *     server keeps no history of these aircraft and no list of followers.
+         *
+         *     **Lease.** The request also says that this client follows these
+         *     aircraft now, in place of the ones it named before. The server holds
+         *     that in memory only and forgets it when no request came for a quarter
+         *     longer than `next_poll_s`, or when `ids` is empty. A client sends an
+         *     empty `ids` when its page is hidden, and gets `204`.
+         *
+         *     **Upstream cost.** All leases share one upstream request: a global
+         *     fetch, which also refreshes `/api/v1/live`. The server starts one
+         *     only when no client polls `/api/v1/live` and its last fetch is older
+         *     than 5 minutes (10 when the credits run low), and none when they are
+         *     nearly spent. The answer then holds the newest data there is: see
+         *     `status`, `tier` and the time `t` of each row.
+         *
+         *     **Polling.** The client waits `next_poll_s` seconds before the next
+         *     request.
+         */
+        get: operations["getFollowed"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/aircraft/{icao24}": {
         parameters: {
             query?: never;
@@ -712,6 +751,51 @@ export interface operations {
             304: {
                 headers: {
                     ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getFollowed: {
+        parameters: {
+            query: {
+                /**
+                 * @description Up to 5 different ICAO 24-bit addresses, 6 lowercase hexadecimal
+                 *     digits each, separated by commas. Empty to end the lease.
+                 * @example 3c6444,a1b2c3
+                 */
+                ids: string;
+            };
+            header?: {
+                /**
+                 * @description Names the lease. The same value as on `/api/v1/live`, with the
+                 *     same rules.
+                 * @example 9f2c4e1a7b3d4c5e8f60a1b2c3d4e5f6
+                 */
+                "X-Viewer-Id"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The aircraft of `ids` that the live data holds. */
+            200: {
+                headers: {
+                    /** @description Always `no-store`. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LiveResponse"];
+                };
+            };
+            /** @description `ids` was empty: the lease ended. */
+            204: {
+                headers: {
                     [name: string]: unknown;
                 };
                 content?: never;

@@ -9,6 +9,7 @@
 //! Each figure is one request through the real router, gzip layer included,
 //! so "gzip" times include compression. Nothing here calls OpenSky.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
@@ -58,6 +59,12 @@ impl LiveFeed for Feed {
 
     fn with_store(&self, read: &mut dyn FnMut(&AircraftStore)) {
         read(&self.store.read().unwrap());
+    }
+
+    fn follow(&self, _id: String, _aircraft: BTreeSet<Icao24>) {}
+
+    fn follow_interval(&self) -> SignedDuration {
+        SignedDuration::from_mins(5)
     }
 }
 

@@ -1,5 +1,6 @@
 import data from "./airports.tsv?raw";
 import type { Airport } from "../../domain/flight.ts";
+import { EARTH_RADIUS_KM } from "../../domain/earth.ts";
 
 // Public domain OurAirports data, https://ourairports.com/data/.
 // Open airports with IATA or ICAO codes, larger airports first.
@@ -32,6 +33,37 @@ export function airportByCode(query: string) {
 export function airportCodes(code: string): string[] {
   const a = byCode.get(code);
   return a ? [a.iata, a.icao].filter(Boolean) : [];
+}
+
+/** How far from an airport's reference point its runways can end, km. */
+const AIRFIELD_KM = 5;
+/** The next airport must be this many times farther away. */
+const CLEARLY = 1.5;
+const RAD = Math.PI / 180;
+
+/**
+ * The airport an aircraft on the ground at this position is at. Undefined when
+ * none is within AIRFIELD_KM, or when another one is about as close.
+ */
+export function nearestAirport(lat: number, lon: number): Airport | undefined {
+  let nearest: Airport | undefined;
+  let best = Infinity,
+    second = Infinity;
+  for (const { port } of airports) {
+    const [pLon, pLat] = port.point;
+    const dLat = pLat - lat;
+    if (Math.abs(dLat) > 0.2) continue;
+    // Flat over these distances; the longitudes can straddle 180°.
+    const dLon = ((((pLon - lon) % 360) + 540) % 360) - 180;
+    const km =
+      Math.hypot(dLat, dLon * Math.cos(lat * RAD)) * RAD * EARTH_RADIUS_KM;
+    if (km < best) {
+      second = best;
+      best = km;
+      nearest = port;
+    } else if (km < second) second = km;
+  }
+  return best <= AIRFIELD_KM && second >= best * CLEARLY ? nearest : undefined;
 }
 
 export function findAirports(query: string) {

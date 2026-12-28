@@ -3,18 +3,32 @@
 // would bury the map under overlapping text, so a tag shows only where it
 // covers no other tag and no other aircraft. Zooming in makes room for more.
 import type { Position } from "../../domain/flight.ts";
+import { groundLabel } from "../../domain/ground.ts";
 import { flightLevel } from "../../features/flight-details/format.ts";
 
-type Altitude = Pick<Position, "altitude" | "altitudeKnown">;
+type Altitude = Pick<
+  Position,
+  "altitude" | "altitudeKnown" | "surface" | "speed" | "phase"
+>;
 const known = (position: Altitude) => position.altitudeKnown !== false;
+const grounded = (position: Altitude) => position.surface === 1;
 
-/** The globe's label: the flight level, or empty for an unknown altitude. */
+/** The globe's label: the flight level, `GND`, or empty for an unknown altitude. */
 export function levelTag(position: Altitude): string {
+  if (grounded(position)) return "GND";
   return known(position) ? flightLevel(position.altitude) : "";
 }
 
-/** The altitude part of a local map label, in feet; empty when unknown. */
+/**
+ * The altitude part of a local map label, in feet; empty when unknown. On the
+ * ground, whether the aircraft taxies.
+ */
 export function feetTag(position: Altitude): string {
+  if (grounded(position))
+    return groundLabel({
+      speed: position.speed,
+      stale: position.phase === "stale",
+    });
   return known(position) ? position.altitude + " ft" : "";
 }
 

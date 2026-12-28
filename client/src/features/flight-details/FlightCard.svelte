@@ -6,6 +6,7 @@
     History,
     Link,
     Plane,
+    Star,
     X,
   } from "@lucide/svelte";
   import type { DetailsResult } from "../../data.ts";
@@ -24,13 +25,19 @@
     verticalRate,
   } from "./format.ts";
   import { SheetDrag } from "./sheet.svelte.ts";
+  import { groundLabel } from "../../domain/ground.ts";
+  import type { Follows } from "../follow/follows.svelte.ts";
+  import { MAX_FOLLOWED } from "../follow/list.ts";
   import { writeView } from "../share/link.ts";
   let {
     app,
+    follows,
     shown = true,
     onclose,
   }: {
     app: Explorer;
+    /** The follow list; without one the card has no follow button. */
+    follows?: Follows;
     /** False hides the card (the compact flight mode toggle). */
     shown?: boolean;
     /** Replaces closing the details, for example to hide it in the toggle. */
@@ -45,6 +52,14 @@
       app.scrub?.phase !== "live"
       ? app.scrub
       : undefined,
+  );
+  const followed = $derived(!!f && !!follows?.has(f.icao24));
+  const followLabel = $derived(
+    followed
+      ? "Unfollow"
+      : follows?.full
+        ? `Follow: the list is full (${MAX_FOLLOWED})`
+        : "Follow: show its takeoffs and landings",
   );
   const report = $derived(
     replay
@@ -92,9 +107,17 @@
   );
   const codes = $derived(routeCodes(route));
   // The bottom sheet's peek line (compact screens): route, altitude, speed.
+  const ground = $derived(
+    report?.onGround
+      ? groundLabel({
+          speed: report.speed,
+          stale: !!replay || report.motion === "stale",
+        })
+      : undefined,
+  );
   const stats = $derived(
     report
-      ? peekStats(report.altitude, report.speed, report.onGround)
+      ? peekStats(report.altitude, report.speed, ground)
       : now
         ? peekStats(now.altitude, now.speed)
         : "",
@@ -193,6 +216,18 @@
           {#if stats}<span>{stats}</span>{/if}
         </small>
       </div>
+      {#if follows}
+        <button
+          id="follow"
+          title={followLabel}
+          aria-label={followLabel}
+          aria-pressed={followed}
+          disabled={!followed && follows.full}
+          onclick={() => follows.toggle(f.icao24, f.callsign)}
+        >
+          <Star size={18} fill={followed ? "currentColor" : "none"} />
+        </button>
+      {/if}
       <button
         id="copy-link"
         title={copied ? "Link copied" : "Copy link to this view"}
@@ -269,8 +304,8 @@
         <div class="stats">
           <div>
             Altitude<strong id="alt">
-              {#if report.onGround && report.altitude === undefined}
-                Ground
+              {#if ground}
+                {ground}
               {:else}
                 {altitudeFt(report.altitude)} <em>ft</em>
               {/if}
@@ -368,6 +403,9 @@
     line-height: 1.25;
     margin: 0;
     letter-spacing: -0.4px;
+  }
+  #follow[aria-pressed="true"] {
+    color: var(--accent);
   }
   .code {
     flex: none;

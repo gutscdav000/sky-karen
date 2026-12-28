@@ -1,6 +1,7 @@
 // The route line of the selected live flight: what to draw, from its route
 // and its trace. Pure: no three.js, no DOM.
-import type { AirPoint, Route } from "../../domain/flight.ts";
+import type { AirPoint, Position, Route } from "../../domain/flight.ts";
+import { drawnAltitude } from "../../domain/ground.ts";
 import type { Trace, TraceLeg, TraceResult } from "../../domain/trace.ts";
 import {
   densify,
@@ -77,9 +78,12 @@ const ground = ([lon, lat]: readonly [number, number]): AirPoint => ({
   altitude: 0,
 });
 
-/** The segments to draw with the aircraft at `at`. */
-export function routeSegments(plan: RoutePlan, at: AirPoint): RouteSegments {
-  const here = { lon: at.lon, lat: at.lat, altitude: at.altitude };
+/** The segments to draw with the aircraft at `at`; they end where it is drawn. */
+export function routeSegments(
+  plan: RoutePlan,
+  at: AirPoint & Pick<Position, "surface">,
+): RouteSegments {
+  const here = { lon: at.lon, lat: at.lat, altitude: drawnAltitude(at) };
   const ahead = { from: here, to: ground(plan.route.to.point) };
   const last = plan.flown?.[plan.flown.length - 1];
   if (plan.kind === "flown" && last) {

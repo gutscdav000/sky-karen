@@ -17,7 +17,7 @@ import type { MotionConfig } from "../config.ts";
 import type { MotionSample } from "../model.ts";
 
 /** Bumped when a message changes shape. */
-export const PROTOCOL = 2;
+export const PROTOCOL = 3;
 
 export interface InitMessage {
   type: "init";
@@ -27,8 +27,9 @@ export interface InitMessage {
 
 /**
  * One batch of model changes, in call order. Op k is `ids[k]` with
- * `data[k * STRIDE ..]`: t, lat, lon, alt, gs, trk, vr, serverNow (null as
- * NaN). A NaN t marks a removal: an ingest with a NaN t is never sent.
+ * `data[k * STRIDE ..]`: t, lat, lon, alt, gs, trk, vr, gnd (0 or 1),
+ * serverNow (null as NaN). A NaN t marks a removal: an ingest with a NaN t is
+ * never sent.
  */
 export interface PollMessage {
   type: "poll";
@@ -79,7 +80,7 @@ export interface ErrorMessage {
 
 export type FromWorker = FrameMessage | ErrorMessage;
 
-export const STRIDE = 8;
+export const STRIDE = 9;
 
 const num = (x: number | null) => (x === null ? NaN : x);
 const opt = (x: number) => (Number.isNaN(x) ? null : x);
@@ -110,6 +111,7 @@ export class BatchBuilder {
       num(s.gs),
       num(s.trk),
       num(s.vr),
+      s.gnd ? 1 : 0,
       serverNow,
     );
   }
@@ -163,8 +165,9 @@ export function applyBatch(model: BatchTarget, msg: PollMessage): void {
         gs: opt(d[o + 4]),
         trk: opt(d[o + 5]),
         vr: opt(d[o + 6]),
+        gnd: d[o + 7] === 1 || undefined,
       },
-      d[o + 7],
+      d[o + 8],
     );
   }
 }

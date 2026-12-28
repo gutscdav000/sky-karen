@@ -116,30 +116,45 @@ test("a reported altitude of zero is not an unknown one", () => {
   );
 });
 
-test("a live aircraft whose report has no altitude is labelled without one", () => {
-  const body = fullJson as LiveResponse;
-  const source = new LiveSource({
-    label: "test",
-    client: new ApiClient("/api/v1", () => Promise.reject(new Error("unused"))),
-    motion: {},
-    fixedPollS: false,
-  });
-  source.onPoll({
-    kind: "data",
-    body,
-    sentS: body.server_time,
-    receivedS: body.server_time,
-  });
-  // The fixture reports DLH4AB at 10,668 m and A1B2C3 with no altitude.
-  const [dlh, , silent] = source.flights();
-  silent.position(1797432599); // the first drawn frame starts the fade-in
-  for (const t of [1797432600, 1797432640]) {
-    const drawn = silent.position(t);
-    expect(drawn.opacity).toBe(1);
-    expect(mapLabel(silent.callsign, drawn)).toBe("A1B2C3");
-    expect(levelTag(drawn)).toBe("");
-    expect(levelTag(dlh.position(t))).toBe("FL350");
-  }
-  // Not drawn (no such time in the feed): still no made-up altitude.
-  expect(mapLabel(silent.callsign, silent.position(0))).toBe("A1B2C3");
-});
+test.each([
+  { where: "in the air", gnd: 0 as const, map: "A1B2C3", globe: "" },
+  {
+    where: "on the ground",
+    gnd: 1 as const,
+    map: "A1B2C3 · Ground",
+    globe: "GND",
+  },
+])(
+  "a live aircraft $where whose report has no altitude shows none",
+  ({ gnd, map, globe }) => {
+    const body = structuredClone(fullJson) as LiveResponse;
+    body.upd.gnd[2] = gnd;
+    const source = new LiveSource({
+      label: "test",
+      client: new ApiClient("/api/v1", () =>
+        Promise.reject(new Error("unused")),
+      ),
+      motion: {},
+      fixedPollS: false,
+    });
+    source.onPoll({
+      kind: "data",
+      body,
+      sentS: body.server_time,
+      receivedS: body.server_time,
+    });
+    // The fixture reports DLH4AB at 10,668 m and A1B2C3 with no altitude.
+    const [dlh, , silent] = source.flights();
+    silent.position(1797432599); // the first drawn frame starts the fade-in
+    for (const t of [1797432600, 1797432640]) {
+      const drawn = silent.position(t);
+      expect(drawn.opacity).toBe(1);
+      expect(mapLabel(silent.callsign, drawn)).toBe(map);
+      expect(levelTag(drawn)).toBe(globe);
+      expect(levelTag(dlh.position(t))).toBe("FL350");
+    }
+    // Not drawn (no such time in the feed): still no made-up altitude.
+    expect(silent.position(0).opacity).toBe(0);
+    expect(mapLabel(silent.callsign, silent.position(0))).not.toContain("ft");
+  },
+);

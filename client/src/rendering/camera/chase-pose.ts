@@ -2,6 +2,7 @@
 import type { ChaseDamping } from "../../domain/source.ts";
 import type { Flight, Position } from "../../domain/flight.ts";
 import { METRES_PER_FOOT } from "../../domain/earth.ts";
+import { drawnAltitude } from "../../domain/ground.ts";
 import { ChaseSmoother } from "../../motion/chase.ts";
 
 const KNOTS_PER_MPS = 3600 / 1852;
@@ -51,7 +52,8 @@ export class ChasePoser {
       {
         lat: now.lat,
         lon: now.lon,
-        alt: now.altitude * METRES_PER_FOOT,
+        // Smoothed as drawn, so a landing ends on the surface.
+        alt: drawnAltitude(now) * METRES_PER_FOOT,
         speed: (now.speed ?? 0) / KNOTS_PER_MPS,
         heading: now.heading,
         vr: ((now.verticalRate ?? 0) * METRES_PER_FOOT) / 60,
@@ -68,6 +70,8 @@ export class ChasePoser {
         // The smoothed pose moved off the model's unit vector.
         unit: undefined,
         altitude: pose.alt / METRES_PER_FOOT,
+        // `altitude` is the drawn height already.
+        surface: undefined,
         heading: pose.heading,
       },
       cameraHeading: pose.cameraHeading,

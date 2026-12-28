@@ -62,15 +62,15 @@ export function routeCodes(route: Route | null | undefined): string {
 /**
  * The altitude and speed on the bottom sheet's peek line, for example
  * `FL350 · 450 kt`. A part the feed does not report is left out; on the
- * ground without an altitude, the altitude part reads `Ground`.
+ * ground, the altitude part is `ground`, for example `Taxiing`.
  */
 export function peekStats(
   ft: number | undefined,
   kt: number | undefined,
-  onGround = false,
+  ground?: string,
 ): string {
   const parts = [
-    onGround && !ok(ft) ? "Ground" : ok(ft) ? flightLevel(ft) : "",
+    ground ?? (ok(ft) ? flightLevel(ft) : ""),
     ok(kt) ? `${knots(kt)} kt` : "",
   ];
   return parts.filter(Boolean).join(" · ");

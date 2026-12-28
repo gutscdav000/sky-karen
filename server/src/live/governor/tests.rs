@@ -113,6 +113,7 @@ fn defaults_match_the_ticket() {
     assert_eq!(config.tiers.low_overview_factor, 4);
     assert_eq!(config.max_jitter, secs(10));
     assert_eq!(config.probe_interval, SignedDuration::from_hours(1));
+    assert_eq!(config.follow_interval, SignedDuration::from_mins(5));
     assert!(config.validate().is_ok());
 }
 
@@ -130,6 +131,7 @@ fn validate_rejects_bad_settings() {
         |c| c.max_jitter = secs(-1),
         |c| c.default_retry_after = secs(-1),
         |c| c.probe_interval = secs(1),
+        |c| c.follow_interval = secs(29),
         |c| c.cold_start_cooldown = secs(-1),
         |c| c.tiers.low_below_percent = 60,
         |c| c.tiers.reduced_at_percent = 101,
@@ -844,6 +846,8 @@ proptest! {
         let config = GovernorConfig {
             overview_interval: secs(overview),
             focus_interval: secs(focus),
+            // validate() wants it no shorter than the overview interval.
+            follow_interval: secs(600),
             tiers: TierConfig {
                 reduced_factor: reduced,
                 low_overview_factor: reduced + extra,
@@ -1166,4 +1170,117 @@ fn an_exhausted_budget_still_allows_a_pending_cold_start() {
     let decision = gov.decide(t0(), &[viewer(t0())]);
     assert_eq!(poll(decision.overview).kind, PollKind::ColdStart);
     assert!(gov.overview_can_poll(t0()));
+}
+
+// ---- Followed aircraft (F-21) ----------------------------------------------
+
+/// Sends every poll the governor asks for while only followers want data,
+/// for `hours`, and returns the times in seconds and the kinds.
+fn follow_only(gov: &mut Governor<FixedJitter>, hours: i64) -> Vec<(i64, PollKind)> {
+    let mut sent = Vec::new();
+    let mut now = t0();
+    let end = t0() + SignedDuration::from_hours(hours);
+    while now < end {
+        let decision = gov.decide_following(now, &[], true);
+        for p in decision.polls().collect::<Vec<_>>() {
+            sent.push((now.duration_since(t0()).as_secs(), p.kind));
+            gov.record_poll(now, &p, ok(None));
+        }
+        now = decision
+            .wake_at()
+            .unwrap_or(now + secs(10))
+            .max(now + secs(1));
+    }
+    sent
+}
+
+#[test]
+fn followers_alone_get_one_global_poll_every_five_minutes() {
+    let mut gov = governor();
+    let sent = follow_only(&mut gov, 1);
+    let times: Vec<i64> = sent.iter().map(|(at, _)| *at).collect();
+    assert_eq!(times, (0..12).map(|i| i * 300).collect::<Vec<_>>());
+    assert!(sent.iter().all(|(_, kind)| *kind == PollKind::Follow));
+    // The bound the budget model uses: 48 credits an hour, for everybody.
+    assert_eq!(gov.ledger_spent(t0() + secs(3_600)), 48);
+}
+
+#[test]
+fn a_recent_overview_is_reused_for_followers() {
+    let mut gov = governor();
+    let decision = gov.decide(t0(), &[viewer(t0())]);
+    send_all(&mut gov, t0(), &decision, None);
+    // The viewer left; its last global snapshot covers every followed aircraft.
+    let decision = gov.decide_following(t0() + secs(200), &[], true);
+    assert_eq!(decision.overview, LaneAction::WaitUntil(t0() + secs(300)));
+    assert_eq!(decision.focus, LaneAction::Off);
+}
+
+#[test]
+fn followers_change_nothing_while_a_viewer_is_active() {
+    let (mut with, mut without) = (governor(), governor());
+    for step in 0..200 {
+        let now = t0() + secs(step * 5);
+        let viewers = [selecting(now, 50.0, 8.0)];
+        let a = with.decide_following(now, &viewers, true);
+        let b = without.decide(now, &viewers);
+        assert_eq!(a, b, "at {step}");
+        send_all(&mut with, now, &a, None);
+        send_all(&mut without, now, &b, None);
+    }
+}
+
+#[test]
+fn nobody_watching_or_following_means_no_poll() {
+    let mut gov = governor();
+    let decision = gov.decide_following(t0(), &[], false);
+    assert_eq!(decision.overview, LaneAction::Off);
+    assert_eq!(decision.wake_at(), None);
+}
+
+#[test]
+fn follow_polls_slow_down_and_stop_as_the_budget_falls() {
+    // Reduced: every ten minutes.
+    let mut gov = with_header(1_900);
+    assert_eq!(gov.follow_interval(t0()), Some(secs(600)));
+    let decision = gov.decide_following(t0(), &[], true);
+    send_all(&mut gov, t0(), &decision, None);
+    let decision = gov.decide_following(t0() + secs(1), &[], true);
+    assert_eq!(decision.overview, LaneAction::WaitUntil(t0() + secs(600)));
+    // Low and exhausted: the credits left are for viewers.
+    for remaining in [599, 403, 0] {
+        let mut gov = with_header(remaining);
+        let decision = gov.decide_following(t0(), &[], true);
+        assert_eq!(decision.overview, LaneAction::Off, "{remaining}");
+        assert_eq!(decision.focus, LaneAction::Off, "{remaining}");
+    }
+}
+
+#[test]
+fn followers_never_spend_the_credits_of_the_low_tier() {
+    let mut gov = governor();
+    let sent = follow_only(&mut gov, 24);
+    assert!(sent.len() <= 288);
+    assert!(gov.balance(t0() + SignedDuration::from_hours(24)) >= 600);
+}
+
+#[test]
+fn a_429_or_a_failure_backs_follow_polls_off() {
+    let mut gov = governor();
+    let p = poll(gov.decide_following(t0(), &[], true).overview);
+    gov.record_poll(
+        t0(),
+        &p,
+        Outcome::RateLimited {
+            retry_after: Some(secs(900)),
+        },
+    );
+    let decision = gov.decide_following(t0() + secs(1), &[], true);
+    assert_eq!(decision.overview, LaneAction::WaitUntil(t0() + secs(903)));
+
+    let mut gov = governor();
+    let p = poll(gov.decide_following(t0(), &[], true).overview);
+    gov.record_poll(t0(), &p, Outcome::Failed);
+    let decision = gov.decide_following(t0() + secs(1), &[], true);
+    assert_eq!(decision.overview, LaneAction::WaitUntil(t0() + secs(300)));
 }

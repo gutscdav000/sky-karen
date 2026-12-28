@@ -27,8 +27,10 @@ export interface Knot {
   v: Vec3 | null;
   /** Altitude, m. */
   alt: number;
-  /** Vertical rate, m/s. */
+  /** Vertical rate, m/s; 0 on the ground. */
   vr: number;
+  /** 1 on the ground, 0 in the air. */
+  ground: number;
 }
 
 /** The fields of a report that make a knot; null means unknown. */
@@ -40,6 +42,8 @@ export interface KnotInput {
   gs: number | null;
   trk: number | null;
   vr: number | null;
+  /** The aircraft reported that it is on the ground. */
+  gnd?: boolean;
 }
 
 /** The config fields that shape the curve. */
@@ -58,7 +62,9 @@ export function toKnot(r: KnotInput, prevAlt: number): Knot {
     p,
     v: ok(r.gs) && ok(r.trk) ? velocity(p, r.gs, r.trk) : null,
     alt: ok(r.alt) ? r.alt : prevAlt,
-    vr: ok(r.vr) ? r.vr : 0,
+    // On the ground a vertical rate is noise.
+    vr: ok(r.vr) && !r.gnd ? r.vr : 0,
+    ground: r.gnd ? 1 : 0,
   };
 }
 

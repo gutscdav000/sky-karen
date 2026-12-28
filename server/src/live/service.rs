@@ -4,7 +4,9 @@
 //! [`LiveService`] owns three things:
 //!
 //! - the **demand registry**: one [`Viewer`] per client id, dropped after the
-//!   governor's idle timeout;
+//!   governor's idle timeout, and the **follow leases**: the aircraft each
+//!   client id follows, dropped a quarter interval after
+//!   the next request is due. Both are only in memory;
 //! - the **governor**, which decides what to poll and when;
 //! - the **live data** ([`LiveData`]): the store, which the HTTP layer
 //!   reads, and the trails: the samples each ingest accepted, thinned and
@@ -25,7 +27,7 @@
 //! lets the HTTP layer read the store and the status without a round trip
 //! through a channel.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -37,8 +39,8 @@ use tokio::task::{self, JoinHandle, JoinSet};
 
 use super::data::{LiveData, LockedData};
 use super::governor::{
-    Governor, GovernorConfig, InvalidConfig, Lane, Outcome, Poll, SeededJitter, Status, Tier,
-    Viewer,
+    Governor, GovernorConfig, InvalidConfig, Lane, Outcome, Poll, PollKind, SeededJitter, Status,
+    Tier, Viewer,
 };
 use super::store::{AircraftStore, Changes, StoreConfig};
 use super::trail::{TrailConfig, TrailPoint};
@@ -65,6 +67,14 @@ impl StatesSource for opensky::Client {
         opensky::Client::remaining_credits(self, Bucket::States)
     }
 }
+
+/// Most follow leases at one time. More sessions than this still get answers
+/// from the store, but no demand of their own; the others' polls cover them.
+const MAX_FOLLOW_LEASES: usize = 1_000;
+
+/// A follow lease outlives the follow interval by this fraction of it (a
+/// quarter), so a client that asks once per interval keeps its lease.
+const LEASE_MARGIN_DIVISOR: i32 = 4;
 
 /// The service's source of the current time.
 pub trait Clock: Send + Sync + 'static {
@@ -160,10 +170,26 @@ pub struct Intervals {
     pub focus: Option<SignedDuration>,
 }
 
+/// The aircraft one session follows, and when it last asked.
+struct FollowLease {
+    aircraft: BTreeSet<Icao24>,
+    last_seen: Timestamp,
+}
+
+/// What all live follow leases ask for together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FollowDemand {
+    /// Sessions with a live lease.
+    pub sessions: usize,
+    /// Different aircraft they follow.
+    pub aircraft: usize,
+}
+
 /// Demand registry, governor and poll records, under one lock.
 struct Control {
     governor: Governor,
     viewers: HashMap<String, Viewer>,
+    follows: HashMap<String, FollowLease>,
     last_fetch: LastFetch,
     last_overview_success: Option<Timestamp>,
 }
@@ -173,6 +199,26 @@ impl Control {
         let idle_timeout = self.governor.idle_timeout(now);
         self.viewers
             .retain(|_, viewer| now.duration_since(viewer.last_seen) < idle_timeout);
+    }
+
+    fn drop_expired_follows(&mut self, now: Timestamp) {
+        let interval = self.governor.config().follow_interval;
+        let lease = interval.saturating_add(interval / LEASE_MARGIN_DIVISOR);
+        self.follows
+            .retain(|_, follow| now.duration_since(follow.last_seen) < lease);
+    }
+
+    /// The live leases together: each aircraft counts once.
+    fn follow_demand(&self) -> FollowDemand {
+        let aircraft: BTreeSet<Icao24> = self
+            .follows
+            .values()
+            .flat_map(|follow| follow.aircraft.iter().copied())
+            .collect();
+        FollowDemand {
+            sessions: self.follows.len(),
+            aircraft: aircraft.len(),
+        }
     }
 }
 
@@ -218,6 +264,7 @@ impl<S: StatesSource> LiveService<S> {
             control: Mutex::new(Control {
                 governor,
                 viewers: HashMap::new(),
+                follows: HashMap::new(),
                 last_fetch: LastFetch::default(),
                 last_overview_success: None,
             }),
@@ -272,6 +319,66 @@ impl<S: StatesSource> LiveService<S> {
         }
     }
 
+    /// Records that session `id` follows `aircraft` now, in place of what it
+    /// followed before. The lease ends a quarter interval after the session
+    /// should have asked again; an empty set ends it at once.
+    ///
+    /// A follower is not a viewer: it starts no poll while the last global
+    /// snapshot is younger than the follow interval.
+    pub fn follow(&self, id: impl Into<String>, aircraft: BTreeSet<Icao24>) {
+        let now = self.now();
+        let id = id.into();
+        {
+            let mut control = self.lock_control();
+            control.drop_expired_follows(now);
+            if aircraft.is_empty() {
+                control.follows.remove(&id);
+                return;
+            }
+            if control.follows.len() >= MAX_FOLLOW_LEASES && !control.follows.contains_key(&id) {
+                return;
+            }
+            let last_seen = now;
+            control.follows.insert(
+                id,
+                FollowLease {
+                    aircraft,
+                    last_seen,
+                },
+            );
+        }
+        self.wake.notify_one();
+    }
+
+    /// The demand of the follow leases that are live now.
+    #[must_use]
+    pub fn follow_demand(&self) -> FollowDemand {
+        let now = self.now();
+        let mut control = self.lock_control();
+        control.drop_expired_follows(now);
+        control.follow_demand()
+    }
+
+    /// The time between two requests of a follower. It does not grow with the
+    /// tier: a request costs no credit, and a viewer may have refreshed the
+    /// data meanwhile.
+    #[must_use]
+    pub fn follow_interval(&self) -> SignedDuration {
+        self.lock_control().governor.config().follow_interval
+    }
+
+    /// Like [`wait_for_current`](Self::wait_for_current) for a follower: waits
+    /// only when the last global snapshot is older than the follow interval
+    /// and a poll can go out. Call it after [`follow`](Self::follow).
+    pub async fn wait_for_followed(&self, limit: std::time::Duration) -> bool {
+        self.wait_for_overview(limit, |governor, now| {
+            governor
+                .follow_interval(now)
+                .filter(|_| governor.follow_can_poll(now))
+        })
+        .await
+    }
+
     /// Waits, at most `limit`, for the overview data to become current: no
     /// older than one overview interval. Returns `true` if an overview poll
     /// finished meanwhile, successful or not.
@@ -285,29 +392,38 @@ impl<S: StatesSource> LiveService<S> {
     /// overview lane cannot poll now: the budget is exhausted or the lane is
     /// paused after a 429.
     pub async fn wait_for_current(&self, limit: std::time::Duration) -> bool {
+        self.wait_for_overview(limit, |governor, now| {
+            governor
+                .overview_can_poll(now)
+                .then(|| governor.overview_interval(now))
+        })
+        .await
+    }
+
+    /// Waits, at most `limit`, for the next overview poll to finish, if the
+    /// overview data is older than `max_age` gives. `None`: no poll can come.
+    async fn wait_for_overview(
+        &self,
+        limit: std::time::Duration,
+        max_age: impl FnOnce(&Governor, Timestamp) -> Option<SignedDuration>,
+    ) -> bool {
         let mut done = self.overview_done.subscribe();
-        if !self.overview_behind() {
+        let behind = {
+            let now = self.now();
+            let control = self.lock_control();
+            max_age(&control.governor, now).is_some_and(|max_age| {
+                control
+                    .last_overview_success
+                    .is_none_or(|at| now.duration_since(at) > max_age)
+            })
+        };
+        if !behind {
             return false;
         }
         matches!(
             tokio::time::timeout(limit, done.changed()).await,
             Ok(Ok(()))
         )
-    }
-
-    /// Whether the overview data is older than one overview interval while
-    /// the overview lane can poll.
-    fn overview_behind(&self) -> bool {
-        let now = self.now();
-        let control = self.lock_control();
-        let governor = &control.governor;
-        if !governor.overview_can_poll(now) {
-            return false;
-        }
-        let interval = governor.overview_interval(now);
-        control
-            .last_overview_success
-            .is_none_or(|at| now.duration_since(at) > interval)
     }
 
     /// Runs `read` with shared access to the store.
@@ -406,8 +522,10 @@ impl<S: StatesSource> LiveService<S> {
             let decision = {
                 let mut control = self.lock_control();
                 control.drop_idle_viewers(now);
+                control.drop_expired_follows(now);
                 let viewers: Vec<Viewer> = control.viewers.values().copied().collect();
-                control.governor.decide(now, &viewers)
+                let followed = !control.follows.is_empty();
+                control.governor.decide_following(now, &viewers, followed)
             };
             for poll in decision.polls() {
                 if in_flight.values().any(|(busy, _)| busy.lane == poll.lane) {
@@ -456,6 +574,10 @@ impl<S: StatesSource> LiveService<S> {
             Err(_) => Outcome::Failed,
         };
         log_poll(&poll, &outcome, result, remaining, elapsed_ms);
+        if poll.kind == PollKind::Follow {
+            let FollowDemand { sessions, aircraft } = self.follow_demand();
+            tracing::info!(sessions, aircraft, "polled for followed aircraft only");
+        }
 
         if let Ok(snapshot) = result {
             let started = Instant::now();

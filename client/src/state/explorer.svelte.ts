@@ -1,6 +1,7 @@
 import {
   start,
   advance,
+  type AirPoint,
   flightTrack,
   modeFor,
   reduceMode,
@@ -16,6 +17,7 @@ import {
   type Position,
 } from "../data.ts";
 import { COMPACT_QUERY } from "../compact.ts";
+import { drawnAltitude } from "../domain/ground.ts";
 import type { TraceState } from "../features/flight-mode/view.ts";
 import { visibleFlights } from "../features/flight-mode/visible.ts";
 import type { Trace } from "../domain/trace.ts";
@@ -71,8 +73,8 @@ export interface ScrubView {
 
 /** The dashed join from the last trace position to the live position. */
 export interface TraceJoin {
-  from: Position;
-  to: Position;
+  from: AirPoint;
+  to: AirPoint;
 }
 
 export class Explorer {
@@ -597,7 +599,16 @@ export class Explorer {
     const sample =
       at === null && live ? undefined : sampleTrace(trace, t, live);
     this.join = live
-      ? { from: lastTracePoint(trace), to: live.position }
+      ? {
+          from: lastTracePoint(trace),
+          to: live.position.surface
+            ? {
+                lon: live.position.lon,
+                lat: live.position.lat,
+                altitude: drawnAltitude(live.position),
+              }
+            : live.position,
+        }
       : undefined;
     this.scrub = {
       range,
@@ -784,6 +795,16 @@ export class Explorer {
     if (!f) return;
     if (this.hides(icao24)) this.resetFilters();
     this.select(f);
+  }
+  /**
+   * Goes to an aircraft that is not in the feed's area: the camera flies to
+   * where it was, and the aircraft is selected once the feed has it.
+   */
+  seekOut(icao24: string, at: Pick<Position, "lon" | "lat">) {
+    if (this.mode.kind === "flight") this.untrack();
+    if (this.chasing) this.chase(false);
+    this.pending = { sel: icao24 };
+    this.center({ ...at, altitude: 0, heading: 0 });
   }
   chase(active: boolean) {
     if (active && !this.selected) return;

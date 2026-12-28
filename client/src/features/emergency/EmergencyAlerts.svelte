@@ -64,16 +64,11 @@
 
 <style>
   #emergency-alerts {
-    position: fixed;
-    z-index: 10;
-    top: 8px;
-    left: 50%;
-    translate: -50% 0;
-    width: min(400px, calc(100vw - 20px));
     border-radius: 14px;
     background: #2a0f16f5;
     box-shadow: 0 8px 32px #0008;
     font-size: 13px;
+    pointer-events: auto;
   }
   #emergency-alerts:has(.alert) {
     border: 1px solid var(--emergency);

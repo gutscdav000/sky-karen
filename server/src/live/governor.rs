@@ -22,6 +22,21 @@
 //!   viewport if the viewport is small enough to cost 1 credit. If no viewer
 //!   has a selection or a small viewport, the focus lane is off.
 //!
+//! # Followers
+//!
+//! A follower wants to know now and then where a few aircraft are, but does
+//! not watch the map. [`Governor::decide_following`] takes that demand. A
+//! query that names aircraft (`icao24=`) costs as much as the global query,
+//! which returns all of them, so one global poll is the batch for every
+//! followed aircraft of every session:
+//!
+//! - While a viewer counts, the overview already covers them: followers
+//!   change nothing.
+//! - Without a viewer, the overview lane polls at the follow interval, 5
+//!   minutes after its last attempt of any kind: at most 12 polls, 48 credits,
+//!   an hour. [`Tier::Reduced`] doubles the interval. In [`Tier::Low`] and
+//!   [`Tier::Exhausted`] followers get no poll: what is left is for viewers.
+//!
 //! # Budget
 //!
 //! OpenSky gives 4,000 states credits per day. The reset time is unknown, so
@@ -135,6 +150,9 @@ pub struct GovernorConfig {
     pub default_retry_after: SignedDuration,
     /// Time between probes when the budget is exhausted. Default 1 h.
     pub probe_interval: SignedDuration,
+    /// Time between global polls when only followers want data. At least the
+    /// overview interval. Default 5 min.
+    pub follow_interval: SignedDuration,
     /// The shortest time between two cold-start polls. Default 1 h.
     pub cold_start_cooldown: SignedDuration,
     /// Overview data older than this does not count as data for a cold start.
@@ -155,6 +173,7 @@ impl Default for GovernorConfig {
             max_jitter: SignedDuration::from_secs(10),
             default_retry_after: SignedDuration::from_mins(5),
             probe_interval: SignedDuration::from_hours(1),
+            follow_interval: SignedDuration::from_mins(5),
             cold_start_cooldown: SignedDuration::from_hours(1),
             cold_start_data_age: SignedDuration::from_mins(5),
         }
@@ -199,7 +218,7 @@ impl GovernorConfig {
     /// # Errors
     /// [`InvalidConfig`] names the first bad setting.
     pub fn validate(&self) -> Result<(), InvalidConfig> {
-        let checks: [(bool, &'static str); 12] = [
+        let checks: [(bool, &'static str); 13] = [
             (
                 self.overview_interval >= MIN_INTERVAL,
                 "overview_interval is below 5 s",
@@ -229,6 +248,10 @@ impl GovernorConfig {
             (
                 self.probe_interval >= MIN_INTERVAL,
                 "probe_interval is below 5 s",
+            ),
+            (
+                self.follow_interval >= self.overview_interval,
+                "follow_interval is below overview_interval",
             ),
             (
                 !self.cold_start_cooldown.is_negative() && !self.cold_start_data_age.is_negative(),
@@ -330,17 +353,21 @@ pub enum PollKind {
     /// The hourly 1-credit poll when the budget is exhausted. It can use the
     /// reserve, and its response header shows if credits came back.
     Probe,
+    /// A global poll for followed aircraft while no viewer counts. It is paid
+    /// from credits above the reserve.
+    Follow,
 }
 
 impl PollKind {
-    /// The kind's name in logs and spans: `scheduled`, `cold_start` or
-    /// `probe`.
+    /// The kind's name in logs and spans: `scheduled`, `cold_start`, `probe`
+    /// or `follow`.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Scheduled => "scheduled",
             Self::ColdStart => "cold_start",
             Self::Probe => "probe",
+            Self::Follow => "follow",
         }
     }
 }
@@ -566,6 +593,18 @@ impl<J: Jitter> Governor<J> {
     /// Viewers not seen within the [idle timeout](Self::idle_timeout) do not
     /// count. Without a counting viewer, both lanes are [`LaneAction::Off`].
     pub fn decide(&mut self, now: Timestamp, viewers: &[Viewer]) -> Decision {
+        self.decide_following(now, viewers, false)
+    }
+
+    /// Like [`decide`](Self::decide). With `followed`, some session follows
+    /// aircraft: without a counting viewer, the overview lane then polls at
+    /// the [follow interval](Self::follow_interval) instead of being off.
+    pub fn decide_following(
+        &mut self,
+        now: Timestamp,
+        viewers: &[Viewer],
+        followed: bool,
+    ) -> Decision {
         self.prune(now);
         let balance = self.balance(now);
         let tier = self.tier_for(balance);
@@ -586,6 +625,9 @@ impl<J: Jitter> Governor<J> {
             overview_interval,
         };
         if active.is_empty() {
+            if followed {
+                decision.overview = self.follow_action(now, tier, balance);
+            }
             return decision;
         }
 
@@ -640,7 +682,7 @@ impl<J: Jitter> Governor<J> {
             Outcome::NotSent => {}
         }
         match poll.kind {
-            PollKind::Scheduled => {}
+            PollKind::Scheduled | PollKind::Follow => {}
             PollKind::ColdStart => {
                 self.cold_start_pending = false;
                 self.last_cold_start = Some(at);
@@ -683,6 +725,20 @@ impl<J: Jitter> Governor<J> {
     #[must_use]
     pub fn focus_interval(&self, now: Timestamp) -> Option<SignedDuration> {
         self.focus_interval_for(self.tier(now))
+    }
+
+    /// The time between global polls for followers alone at `now`, or `None`
+    /// when the tier gives them no poll.
+    #[must_use]
+    pub fn follow_interval(&self, now: Timestamp) -> Option<SignedDuration> {
+        self.follow_interval_for(self.tier(now))
+    }
+
+    /// Whether a global poll that followers ask for can go out at `now`: the
+    /// tier allows it and the overview lane is not paused after a 429.
+    #[must_use]
+    pub fn follow_can_poll(&self, now: Timestamp) -> bool {
+        self.overview.paused(now).is_none() && self.follow_interval(now).is_some()
     }
 
     /// The budget tier at `now`.
@@ -773,6 +829,43 @@ impl<J: Jitter> Governor<J> {
                 self.config.tiers.reduced_factor,
             )),
             Tier::Low | Tier::Exhausted => None,
+        }
+    }
+
+    fn follow_interval_for(&self, tier: Tier) -> Option<SignedDuration> {
+        match tier {
+            Tier::Full => Some(self.config.follow_interval),
+            Tier::Reduced => Some(scale(
+                self.config.follow_interval,
+                self.config.tiers.reduced_factor,
+            )),
+            Tier::Low | Tier::Exhausted => None,
+        }
+    }
+
+    /// The overview lane while only followers want data.
+    fn follow_action(&self, now: Timestamp, tier: Tier, balance: u32) -> LaneAction {
+        let Some(interval) = self.follow_interval_for(tier) else {
+            return LaneAction::Off;
+        };
+        if let Some(until) = self.overview.paused(now) {
+            return LaneAction::WaitUntil(until);
+        }
+        let query = StatesQuery::latest(Area::Global);
+        let due = self
+            .overview
+            .last_attempt
+            .map_or(now, |last| last + interval);
+        if due > now {
+            LaneAction::WaitUntil(due)
+        } else if self.spendable(balance) >= query.cost() {
+            LaneAction::Poll(Poll {
+                lane: Lane::Overview,
+                query,
+                kind: PollKind::Follow,
+            })
+        } else {
+            LaneAction::Off
         }
     }
 

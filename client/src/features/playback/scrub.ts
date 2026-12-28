@@ -2,6 +2,7 @@
 // trace, and how the playback bar maps to time. Pure: no DOM, no rendering.
 import type { Position } from "../../domain/flight.ts";
 import { FEET_PER_METRE } from "../../domain/earth.ts";
+import { drawnAltitude } from "../../domain/ground.ts";
 import type { Trace, TraceLeg } from "../../domain/trace.ts";
 import { DEFAULT_MOTION_CONFIG } from "../../motion/config.ts";
 import {
@@ -246,7 +247,7 @@ export function sampleTrace(
         t: live.t,
         lat: p.lat,
         lon: p.lon,
-        alt: p.altitude / FEET_PER_METRE,
+        alt: drawnAltitude(p) / FEET_PER_METRE,
         gs: null,
         trk: null,
         vr: null,

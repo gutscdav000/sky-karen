@@ -197,6 +197,77 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '503':
           $ref: '#/components/responses/Unavailable'
+  /api/v1/followed:
+    get:
+      tags: [live]
+      operationId: getFollowed
+      summary: Current positions of the few aircraft that a client follows.
+      description: |
+        Returns the newest known row of each named aircraft, wherever it is.
+        The body is a `LiveResponse` with `full: true` and an empty `rm`. An
+        aircraft that the live data does not hold is left out. LIVE only: the
+        server keeps no history of these aircraft and no list of followers.
+
+        **Lease.** The request also says that this client follows these
+        aircraft now, in place of the ones it named before. The server holds
+        that in memory only and forgets it when no request came for a quarter
+        longer than `next_poll_s`, or when `ids` is empty. A client sends an
+        empty `ids` when its page is hidden, and gets `204`.
+
+        **Upstream cost.** All leases share one upstream request: a global
+        fetch, which also refreshes `/api/v1/live`. The server starts one
+        only when no client polls `/api/v1/live` and its last fetch is older
+        than 5 minutes (10 when the credits run low), and none when they are
+        nearly spent. The answer then holds the newest data there is: see
+        `status`, `tier` and the time `t` of each row.
+
+        **Polling.** The client waits `next_poll_s` seconds before the next
+        request.
+      parameters:
+        - name: ids
+          in: query
+          required: true
+          allowEmptyValue: true
+          description: |
+            Up to 5 different ICAO 24-bit addresses, 6 lowercase hexadecimal
+            digits each, separated by commas. Empty to end the lease.
+          schema:
+            type: string
+            pattern: '^([0-9a-f]{6}(,[0-9a-f]{6})*)?$'
+          example: '3c6444,a1b2c3'
+        - name: X-Viewer-Id
+          in: header
+          required: false
+          description: |
+            Names the lease. The same value as on `/api/v1/live`, with the
+            same rules.
+          schema:
+            type: string
+            pattern: '^[A-Za-z0-9_-]{1,64}$'
+          example: 9f2c4e1a7b3d4c5e8f60a1b2c3d4e5f6
+      responses:
+        '200':
+          description: The aircraft of `ids` that the live data holds.
+          headers:
+            Cache-Control:
+              description: Always `no-store`.
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LiveResponse'
+              examples:
+                followed:
+                  summary: One aircraft in the air and one on the ground
+                  externalValue: fixtures/v1/followed.json
+        '204':
+          description: '`ids` was empty: the lease ended.'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '503':
+          $ref: '#/components/responses/Unavailable'
   /api/v1/aircraft/{icao24}:
     get:
       tags: [aircraft]

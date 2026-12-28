@@ -1,5 +1,6 @@
 import type { createLocal, Status } from "./basemap/local.ts";
 import * as T from "three";
+import { drawnAltitude } from "../domain/ground.ts";
 import {
   flightTrack,
   samplePlan,
@@ -8,6 +9,7 @@ import {
 } from "../data.ts";
 import {
   airPoint,
+  positionPoint,
   earthPoint,
   headingVector,
   OrbitCamera,
@@ -442,16 +444,13 @@ export function createScene(
     if (!chase) return orbit.zoom(factor, x, y);
     zoomScale = T.MathUtils.clamp(zoomScale / factor, 0.45, 8);
   }
-  function location(point: AirPoint) {
-    return airPoint(point, heightScale);
-  }
   function rebuild(f: Flight | undefined) {
     for (const m of route.children) (m as T.Mesh).geometry.dispose();
     route.clear();
     current = f;
     // Draw a route only when the source knows the whole trajectory.
     if (!f?.plan) return;
-    const points = samplePlan(f.plan, 200).map(location);
+    const points = samplePlan(f.plan, 200).map((p) => airPoint(p, heightScale));
     if (chase) {
       const geometry = new T.BufferGeometry().setFromPoints(points);
       geometry.setAttribute(
@@ -652,7 +651,7 @@ export function createScene(
     // An aircraft that just left the feed has no drawable position.
     model.visible = (now.opacity ?? 1) > 0;
     const point: [number, number] = [now.lon, now.lat],
-      pos = location(now),
+      pos = positionPoint(now, heightScale),
       up = pos.clone().normalize();
     const front = headingVector(now.lon, now.heading, up);
     const side = up.clone().cross(front).normalize();
@@ -666,7 +665,7 @@ export function createScene(
       // In globe units, the baseline is about 1 km at the runway.
       const baseline = 0.00016 + 1.35 * (pos.length() - 1);
       const distance = baseline * zoomScale;
-      const height = now.altitude;
+      const height = drawnAltitude(now);
       // Keep the globe near the poles, outside the chase basemap's coverage.
       const canUseBasemap = Math.abs(point[1]) < 80;
       const nearGround = height <= 5000 && canUseBasemap;
