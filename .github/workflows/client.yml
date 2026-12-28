@@ -11,6 +11,10 @@ jobs:
   client:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [live, globe]
     defaults:
       run:
         working-directory: client
@@ -22,5 +26,6 @@ jobs:
           cache: npm
           cache-dependency-path: client/package-lock.json
       - run: npm ci
-      - run: npm test
-      - run: npm run test:browser
+      - if: matrix.group == 'live'
+        run: npm test
+      - run: npm run test:browser -- ${{ matrix.group }}

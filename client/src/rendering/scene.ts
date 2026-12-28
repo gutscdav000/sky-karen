@@ -139,12 +139,12 @@ export function createScene(
   /** Shade the night side at `solar` (Unix seconds), or not; marks the host for tests. */
   function syncNight(solar: number | undefined) {
     if (solar === undefined) {
-      shade.update(undefined);
+      shade.update(undefined, style);
       delete host.dataset.sun;
       return;
     }
     const { lon, lat } = subsolarPoint(solar);
-    shade.update(earthPoint([lon, lat]));
+    shade.update(earthPoint([lon, lat]), style);
     const mark = `${lon.toFixed(1)},${lat.toFixed(1)}`;
     if (host.dataset.sun !== mark) host.dataset.sun = mark;
   }
