@@ -34,25 +34,25 @@ export async function live(browser, url) {
       (t) => document.querySelector("time").textContent !== t,
       first,
     );
+    // The search finds airports; the header has no separate airport picker.
     const search = page.getByRole("combobox");
-    const picker = page.locator("header #airport-picker");
-    assert.equal((await picker.innerText()).trim(), "Airports");
-    assert.ok(await picker.evaluate((el) => el.scrollWidth <= el.clientWidth));
-    await picker.click();
-    assert.equal(await search.getAttribute("aria-label"), "Search airports");
+    assert.equal(await page.locator("header #airport-picker").count(), 0);
+    assert.ok(await page.locator("header #board-open").isVisible());
+    assert.equal(
+      await search.getAttribute("placeholder"),
+      "Search flights or airports",
+    );
     await search.fill("TPA");
     await page
       .getByRole("option", { name: /TPA Tampa International Airport/ })
       .click();
     await page.locator('#detail-map[data-mode="map"]').waitFor();
     assert.ok(await badge.isVisible());
-    assert.equal((await picker.innerText()).trim(), "TPA");
+    assert.equal(new URL(page.url()).searchParams.get("airport"), "TPA");
     await search.fill("KJFK");
     await search.press("Enter");
     assert.equal(await search.inputValue(), "");
     assert.equal(new URL(page.url()).searchParams.get("airport"), "JFK");
-    await page.reload();
-    await page.locator("header #airport-picker").filter({ hasText: "JFK" }).waitFor();
     assert.deepEqual(errors, []);
     assert.deepEqual(blocked, [], "requests that left the preview server");
   } finally {

@@ -193,7 +193,6 @@ async function checkAirportRegion(page) {
     const [w, s, e, n] = bbox.split(",").map(Number);
     return w <= lon && lon <= e && s <= lat && lat <= n;
   };
-  await page.locator("header #airport-picker").click();
   await page.getByRole("combobox").fill("FRA");
   // Pick just after a poll, so the next scheduled one is POLL_S away.
   await page.waitForResponse((r) => r.url().includes("/api/v1/live"));
