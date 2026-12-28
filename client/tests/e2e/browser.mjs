@@ -3,7 +3,11 @@ import { airport } from "./airport.mjs";
 import { mobile } from "./mobile.mjs";
 import { pick, pickNothing } from "./pick.mjs";
 import { live } from "./live.mjs";
-import { mockLive, mockLiveChase } from "./mock-live.mjs";
+import {
+  mockLive,
+  mockLiveChase,
+  mockLiveRouteFallback,
+} from "./mock-live.mjs";
 import { flightPanels } from "./flight-panels.mjs";
 import { overhead } from "./overhead.mjs";
 import { airportBoard } from "./airport-board.mjs";
@@ -14,31 +18,48 @@ import { night } from "./night.mjs";
 import { launchBrowser, testPage } from "./harness.mjs";
 import assert from "node:assert/strict";
 import { preview } from "vite";
-import { mockLiveRouteFallback } from "./mock-live.mjs";
+
+const groups = {
+  live: [
+    mobile,
+    live,
+    mockLiveRouteFallback,
+    mockLive,
+    mockLiveChase,
+    flightPanels,
+    overhead,
+    airportBoard,
+  ],
+  globe: [share, filters, emergency, night, fusion],
+};
+const group = process.argv[2];
+assert.ok(
+  group === undefined || Object.hasOwn(groups, group),
+  "Expected live or globe",
+);
+const checks = group ? groups[group] : Object.values(groups).flat();
+
 const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
 let browser;
 try {
   browser = await launchBrowser();
-  await mobile(browser, server.resolvedUrls.local[0]);
-  await live(browser, server.resolvedUrls.local[0]);
-  await mockLiveRouteFallback(browser, server.resolvedUrls.local[0]);
-  await mockLive(browser, server.resolvedUrls.local[0]);
-  await mockLiveChase(browser, server.resolvedUrls.local[0]);
-  await flightPanels(browser, server.resolvedUrls.local[0]);
-  await overhead(browser, server.resolvedUrls.local[0]);
-  await airportBoard(browser, server.resolvedUrls.local[0]);
-  await share(browser, server.resolvedUrls.local[0]);
-  await filters(browser, server.resolvedUrls.local[0]);
-  await emergency(browser, server.resolvedUrls.local[0]);
-  await night(browser, server.resolvedUrls.local[0]);
-  const { page: p, blocked } = await testPage(
-    browser,
-    server.resolvedUrls.local[0],
-    { reducedMotion: "reduce" },
-  );
+  for (const check of checks) {
+    console.time(check.name);
+    await check(browser, server.resolvedUrls.local[0]);
+    console.timeEnd(check.name);
+  }
+} finally {
+  await browser?.close();
+  await server.close();
+}
+
+async function fusion(browser, url) {
+  const { page: p, blocked } = await testPage(browser, url, {
+    reducedMotion: "reduce",
+  });
   const errors = [];
   p.on("pageerror", (error) => errors.push(error.message));
-  await p.goto(server.resolvedUrls.local[0]);
+  await p.goto(url);
   await p.locator("canvas[data-engine]").waitFor();
   assert.equal(await p.getByRole("navigation").count(), 0);
   await pick(p);
@@ -96,7 +117,7 @@ try {
   await p.route("https://s3.amazonaws.com/elevation-tiles-prod/**", (route) =>
     route.abort("failed"),
   );
-  await p.goto(server.resolvedUrls.local[0]);
+  await p.goto(url);
   await p.locator("#airport").click();
   await p
     .locator('#detail-map[data-terrain="unavailable"][data-status="ready"]')
@@ -104,10 +125,5 @@ try {
   await p.locator("canvas[data-local-jets]").waitFor();
   assert.deepEqual(errors, []);
   assert.deepEqual(blocked, [], "requests that left the preview server");
-  console.log(
-    "Fusion, Chase, styles, mobile layout, pinch, picking, selection, playback, live mode, mock-live, mock-live chase, the phone flight panels, the overhead list, the airport board, filters, the day/night shading and emergency squawks passed",
-  );
-} finally {
-  await browser?.close();
-  await server.close();
+  await p.close();
 }
