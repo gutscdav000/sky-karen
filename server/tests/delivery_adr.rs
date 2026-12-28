@@ -224,3 +224,76 @@ fn the_event_sequence_subscribes_before_it_reads_the_snapshot() {
         "subscribe at {subscribe}, connected at {connected}, first read at {first_read}"
     );
 }
+
+/// The names of the events that a browser's `EventSource` gives to the page
+/// from `stream`. As in the HTML standard, a line that starts with a colon is
+/// ignored, and a block without data dispatches nothing.
+/// <https://html.spec.whatwg.org/multipage/server-sent-events.html#event-stream-interpretation>
+fn dispatched_events(stream: &str) -> Vec<String> {
+    let mut events = Vec::new();
+    let (mut name, mut has_data) = (String::new(), false);
+    for line in stream.lines() {
+        if line.is_empty() {
+            let name = std::mem::take(&mut name);
+            if std::mem::take(&mut has_data) {
+                events.push(if name.is_empty() {
+                    "message".to_owned()
+                } else {
+                    name
+                });
+            }
+            continue;
+        }
+        let (field, value) = line.split_once(':').unwrap_or((line, ""));
+        match field {
+            "event" => name = value.trim_start().to_owned(),
+            "data" => has_data = true,
+            _ => {}
+        }
+    }
+    events
+}
+
+/// The first whole number of `text`, which the record gives in seconds.
+fn first_seconds(text: &str) -> i64 {
+    text.split_whitespace()
+        .find_map(|word| word.parse().ok())
+        .unwrap_or_else(|| panic!("no seconds in {text:?}"))
+}
+
+/// The Low tier can send no update for longer than the client's silence limit.
+/// A healthy stream must then still show the page an event, or the client
+/// falls back to polling.
+#[test]
+fn a_quiet_low_tier_stream_does_not_look_lost_to_the_client() {
+    let contract = section(&adr(), "Event contract, only if approved later");
+    let example = contract
+        .split_once("```text\n")
+        .and_then(|(_, rest)| rest.split_once("```"))
+        .map(|(example, _)| format!("{example}\n"))
+        .expect("the contract has an example stream");
+    let events = dispatched_events(&example);
+
+    let fallback = contract
+        .lines()
+        .find(|line| line.starts_with("- If no event") && line.contains("the client polls"))
+        .map(first_seconds)
+        .expect("the contract says when a silent stream falls back to polling");
+    let config = GovernorConfig::default();
+    let low_update =
+        config.overview_interval.as_secs() * i64::from(config.tiers.low_overview_factor);
+    assert!(low_update > fallback, "updates alone keep the stream alive");
+
+    // Without a visible periodic event, the page sees only the updates.
+    let longest_silence = rows(&contract)
+        .into_iter()
+        .filter(|cells| cells[1].starts_with("Each "))
+        .filter(|cells| events.contains(&cells[0].trim_matches('`').to_owned()))
+        .map(|cells| first_seconds(&cells[1]))
+        .min()
+        .unwrap_or(low_update);
+    assert!(
+        longest_silence < fallback,
+        "the page sees {events:?}: silent for {longest_silence} s, but it polls after {fallback} s"
+    );
+}
