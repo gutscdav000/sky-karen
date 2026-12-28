@@ -71,6 +71,15 @@ describe("weather radar budget", () => {
     );
   });
 
+  test("the user sees the licence's own statement beside both names", () => {
+    // Section 3 requires this sentence, word for word, when an originator
+    // supplies no attribution statement. None was found for NOAA's part.
+    const shown = report.split("## What the user sees")[1].split("\n## ")[0];
+    expect(shown.replace(/\s+/g, " ")).toContain(
+      "Contains information licenced under the Data Server End-use Licence of Environment and Climate Change Canada.",
+    );
+  });
+
   test("the report shows these figures", () => {
     const n = (x: number) => Math.round(x).toLocaleString("en-US");
     for (const [name, viewers] of Object.entries(LOADS)) {
