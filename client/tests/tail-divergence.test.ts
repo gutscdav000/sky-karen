@@ -1,7 +1,8 @@
 // Spike: why the comet tail (F-20) and the line behind the aircraft diverge.
 // A deterministic flight goes through the app's own motion model, tail and
 // route line; see tail-divergence.ts. These tests describe today's behaviour:
-// a fix for the stale join must turn the "stale snapshot" tests round.
+// a fix for the stale join must turn the "stale snapshot" tests round. The
+// report, with the options and the recommendation: docs/comet-tail-divergence.md.
 import { describe, expect, test } from "vitest";
 import { measure, STRAIGHT, TURN } from "./tail-divergence.ts";
 
@@ -55,5 +56,28 @@ describe("feasibility of a fix without a request", () => {
     );
     expect(Math.max(...seams)).toBeGreaterThan(10);
     expect(Math.max(...seams)).toBeLessThan(150);
+  });
+});
+
+describe("the figures in docs/comet-tail-divergence.md", () => {
+  // [case, scenario, tail to line (m), tail to true path (m)]
+  test.each([
+    ["straight, 300 s", { flight: STRAIGHT, snapshotAgeS: 300 }, 14, 1],
+    ["turn, 0 s", { flight: TURN, snapshotAgeS: 0 }, 107, 1],
+    ["turn, 60 s", { flight: TURN, snapshotAgeS: 60 }, 337, 1],
+    ["turn, 120 s", { flight: TURN, snapshotAgeS: 120 }, 2277, 1],
+    ["turn, 240 s", { flight: TURN, snapshotAgeS: 240 }, 3290, 1],
+    ["turn, 300 s", { flight: TURN, snapshotAgeS: 300 }, 3458, 1],
+    [
+      "turn, 0 s, missed reports",
+      { flight: TURN, snapshotAgeS: 0, gapS: [535, 595] as const },
+      3174,
+      565,
+    ],
+  ])("%s", (_, scenario, toLine, toTruth) => {
+    const m = measure(scenario);
+    // The table has whole metres.
+    expect(Math.abs(m.tailToLineM - toLine)).toBeLessThan(1);
+    expect(Math.abs(m.tailToTruthM - toTruth)).toBeLessThan(1);
   });
 });
