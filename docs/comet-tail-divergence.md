@@ -104,11 +104,12 @@ smallest change only, do B and accept the wrong position of the dashed line.
 
 - **Overlap.** Draw history up to the start of the recording, then the
   recording. Do not draw both for the same time.
-- **Join.** Draw a solid join only without a time gap and below 300 m; else draw
-  it dashed. In this turn, the recording starts at most 106 m from the history
-  with reports every 10 s, and 289 m with reports every 30 s. 300 m is a first
-  limit from one synthetic turn. A faster aircraft can exceed it and then gets a
-  dashed join, which is the safe result.
+- **Join.** Never draw a solid join between the history and the recording, at any
+  distance. Draw it in the dashed style of option B, or leave a break if it is
+  too short to show a dash. Where the two lines meet, their positions have the
+  same time. A distance between them is a disagreement, not a movement. In this
+  turn it is at most 106 m with reports every 10 s, and 289 m with reports every
+  30 s. No distance limit makes such a join a recorded path.
 - **Do not hide a difference.** Do not move either line to make them meet.
 - **Prediction.** Keep the motion phase of each recorded point, and draw
   predicted parts dashed.
@@ -124,7 +125,9 @@ smallest change only, do B and accept the wrong position of the dashed line.
    line crosses it.
 4. Missed reports in a turn: the predicted part is marked as predicted, and no
    solid line crosses it.
-5. History moved 5 km sideways gives no solid join.
+5. History moved sideways by 10 m, 50 m, 150 m and 5 km gives no solid join, also
+   without a time gap. The join is dashed or a break, and neither line moves.
+   The reproduction already has this input (`historyOffsetM`).
 6. One selection makes the same requests as today: one `/trace` and no added
    `/live`.
 7. A `mock-live` browser check with a turn after the trace arrives.

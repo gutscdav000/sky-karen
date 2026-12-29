@@ -42,6 +42,8 @@ export interface Scenario {
   gapS?: readonly [number, number];
   /** The history provider's clock error: its times are this much too late. */
   historySkewS?: number;
+  /** The history provider's position error, to the right of the first track. */
+  historyOffsetM?: number;
 }
 
 export interface Divergence {
@@ -53,7 +55,10 @@ export interface Divergence {
   tailToTruthM: number;
   /** History's last position time less the draw time when it arrived. */
   snapshotLeadS: number;
-  /** Drawn position to history position when the snapshot arrived. */
+  /**
+   * Drawn position to history position, both at the time the snapshot arrived.
+   * No time passes between them: this is a disagreement, not a movement.
+   */
   seamM: number;
 }
 
@@ -157,13 +162,22 @@ export function measure(s: Scenario): Divergence {
   const stored = thin(
     samples.filter((p) => p.t + LATENCY_S <= loadedAt + DELAY_S),
   );
+  const right = ((path.trackAt(0) + 90) * Math.PI) / 180;
+  const offset = s.historyOffsetM ?? 0;
+  const places = stored.map((p) => {
+    const [x, y] = toXy(p);
+    return toLonLat([
+      x + Math.sin(right) * offset,
+      y + Math.cos(right) * offset,
+    ]);
+  });
   const leg: TraceLeg = {
     start: stored[0].t,
     end: stored[stored.length - 1].t,
     ongoing: true,
     t: stored.map((p) => p.t + skew),
-    lat: stored.map((p) => p.lat),
-    lon: stored.map((p) => p.lon),
+    lat: places.map((p) => p.lat),
+    lon: places.map((p) => p.lon),
     alt: stored.map((p) => p.alt),
     gs: stored.map((p) => p.gs),
     trk: stored.map((p) => p.trk),

@@ -49,7 +49,7 @@ describe("other causes, each alone", () => {
 });
 
 describe("feasibility of a fix without a request", () => {
-  test("positions drawn since the snapshot start within 150 m of the history", () => {
+  test("in a turn, the recording and the history differ by up to 150 m at the same instant", () => {
     // The snapshot arrives before, in and after the turn.
     const seams = [60, 45, 35, 25, 15, 5].map(
       (snapshotAgeS) => measure({ flight: TURN, snapshotAgeS }).seamM,
@@ -57,6 +57,22 @@ describe("feasibility of a fix without a request", () => {
     expect(Math.max(...seams)).toBeGreaterThan(10);
     expect(Math.max(...seams)).toBeLessThan(150);
   });
+
+  // Both positions have the same time, so no line between them was flown. A
+  // distance limit would hide these; the fix must mark the join at any distance.
+  test.each([10, 50, 150])(
+    "a %i m offset of the history stays a disagreement at one instant",
+    (historyOffsetM) => {
+      const m = measure({
+        flight: STRAIGHT,
+        snapshotAgeS: 120,
+        historyOffsetM,
+      });
+      expect(Math.abs(m.seamM - historyOffsetM)).toBeLessThan(2);
+      // The aircraft did not make this sideways step.
+      expect(m.tailToTruthM).toBeLessThan(2);
+    },
+  );
 });
 
 describe("the figures in docs/comet-tail-divergence.md", () => {
