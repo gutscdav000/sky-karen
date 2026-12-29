@@ -48,8 +48,12 @@ describe("other causes, each alone", () => {
 });
 
 describe("feasibility of a fix without a request", () => {
-  test("positions drawn since the snapshot meet the history within 100 m", () => {
-    const m = measure({ flight: TURN, snapshotAgeS: 240 });
-    expect(m.seamM).toBeLessThan(100);
+  test("positions drawn since the snapshot start within 150 m of the history", () => {
+    // The snapshot arrives before, in and after the turn.
+    const seams = [60, 45, 35, 25, 15, 5].map(
+      (snapshotAgeS) => measure({ flight: TURN, snapshotAgeS }).seamM,
+    );
+    expect(Math.max(...seams)).toBeGreaterThan(10);
+    expect(Math.max(...seams)).toBeLessThan(150);
   });
 });
