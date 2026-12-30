@@ -63,7 +63,7 @@ pub struct SessionStats {
     pub active: usize,
     /// Sessions given a slot. One that comes back counts again.
     pub admitted: u64,
-    /// Sessions that gave their slot back.
+    /// Sessions that gave their slot back before their lease ended.
     pub released: u64,
     /// Sessions whose lease ended without a release.
     pub expired: u64,
@@ -99,7 +99,6 @@ impl ReleasedIds {
     }
 
     fn insert(&mut self, id: &str, now: Timestamp) {
-        self.forget_old(now);
         let id: Arc<str> = id.into();
         if self.ids.insert(id.clone()) {
             self.order.push_back((now, id));
@@ -189,7 +188,9 @@ impl Sessions {
 
     /// Ends session `id` for good and frees its slot, if it holds one. An id
     /// never seen is remembered too: its first request can still be on its way.
-    pub(super) fn release(&mut self, id: &str, now: Timestamp) {
+    /// A session whose lease has ended counts as expired, not as released.
+    pub(super) fn release(&mut self, id: &str, now: Timestamp, lease: SignedDuration) {
+        self.expire(now, lease);
         self.released_ids.insert(id, now);
         if self.active.remove(id).is_some() {
             self.released += 1;
@@ -286,7 +287,7 @@ mod tests {
                         prop_assert_eq!(result.map(|_| ()), expected);
                     }
                     Step::Release(id) => {
-                        sessions.release(&id.to_string(), now);
+                        sessions.release(&id.to_string(), now, LEASE);
                         released.entry(id).or_insert(now);
                     }
                     Step::Wait(secs) => {
@@ -309,8 +310,8 @@ mod tests {
         let mut sessions = Sessions::new(DEFAULT_MAX_SESSIONS);
         let start = Timestamp::UNIX_EPOCH;
         let at = |secs| start + SignedDuration::from_secs(secs);
-        sessions.release("a", start);
-        sessions.release("a", at(300));
+        sessions.release("a", start, LEASE);
+        sessions.release("a", at(300), LEASE);
         let late = sessions.admit("a".into(), None, at(599), LEASE);
         assert_eq!(late, Err(NotAdmitted::Released));
         sessions.expire(at(600), LEASE);
@@ -323,7 +324,7 @@ mod tests {
         let mut sessions = Sessions::new(DEFAULT_MAX_SESSIONS);
         let now = Timestamp::UNIX_EPOCH;
         for i in 0..=MAX_RELEASED {
-            sessions.release(&i.to_string(), now);
+            sessions.release(&i.to_string(), now, LEASE);
         }
         assert_eq!(sessions.released_ids.ids.len(), MAX_RELEASED);
         assert_eq!(sessions.released_ids.order.len(), MAX_RELEASED);

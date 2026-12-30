@@ -291,7 +291,9 @@ impl<S: StatesSource> LiveService<S> {
     /// Requests that still arrive for it are not admitted.
     pub fn release_session(&self, id: &str) {
         let now = self.now();
-        self.lock_control().sessions.release(id, now);
+        let mut control = self.lock_control();
+        let lease = control.governor.idle_timeout(now);
+        control.sessions.release(id, now, lease);
     }
 
     fn admit(&self, id: String, demand: Option<Demand>) -> Result<(), NotAdmitted> {
