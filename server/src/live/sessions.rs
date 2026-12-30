@@ -6,6 +6,11 @@
 //! passes the time and the lease, and keeps it behind one lock, which makes
 //! each call here atomic.
 //!
+//! The lease follows the poll interval, which pages are told, so it changes
+//! over time. A longer lease extends every active session. A shorter one never
+//! brings the end of a session forward: a page told to come back in 120 s
+//! keeps its slot until then.
+//!
 //! Every count is derived from the map or only ever goes up, so a repeated
 //! release cannot free a second slot. A rejected session is not stored: the
 //! registry never holds more than `limit` ids.
@@ -50,6 +55,9 @@ pub(super) type Demand = (BoundingBox, Option<Position>);
 
 struct Session {
     last_seen: Timestamp,
+    /// How long after `last_seen` the slot is free. The end never moves
+    /// earlier.
+    lease: SignedDuration,
     /// `None` until the session asks for live positions.
     demand: Option<Demand>,
 }
@@ -78,7 +86,8 @@ impl Sessions {
 
     /// Renews the lease of session `id`, or gives it a free slot. `demand`
     /// replaces what the session looks at; `None` keeps it. Returns whether
-    /// the demand changed.
+    /// the governor must decide again: the demand changed, or the session was
+    /// not seen for `lease`, so the governor stopped counting it.
     pub(super) fn admit(
         &mut self,
         id: String,
@@ -96,14 +105,19 @@ impl Sessions {
         }
         let session = self.active.entry(id).or_insert(Session {
             last_seen: now,
+            lease,
             demand: None,
         });
+        let unseen = now.duration_since(session.last_seen);
+        let lapsed = unseen >= lease;
         session.last_seen = now;
+        // A details request must not end the lease before the poll it is for.
+        session.lease = lease.max(session.lease - unseen);
         let changed = demand.is_some() && session.demand != demand;
         if changed {
             session.demand = demand;
         }
-        Ok(changed)
+        Ok(changed || lapsed)
     }
 
     /// Frees the slot of session `id`. Does nothing if it holds none.
@@ -113,11 +127,14 @@ impl Sessions {
         }
     }
 
-    /// Frees the slots of the sessions not seen for `lease`.
+    /// Frees the slots of the sessions not seen for their lease, which is at
+    /// least `lease` from now on.
     pub(super) fn expire(&mut self, now: Timestamp, lease: SignedDuration) {
         let before = self.active.len();
-        self.active
-            .retain(|_, session| now.duration_since(session.last_seen) < lease);
+        self.active.retain(|_, session| {
+            session.lease = session.lease.max(lease);
+            now.duration_since(session.last_seen) < session.lease
+        });
         self.expired += (before - self.active.len()) as u64;
     }
 
@@ -218,6 +235,21 @@ mod tests {
         assert_eq!(sessions.stats().active, 1);
         sessions.expire(at(149 + 90), LEASE);
         assert_eq!(sessions.stats().expired, 1);
+    }
+
+    #[test]
+    fn a_renewal_does_not_bring_the_end_forward() {
+        // Told to poll in 120 s; the tier rises; a details request at 5 s.
+        let mut sessions = Sessions::new(DEFAULT_MAX_SESSIONS);
+        let start = Timestamp::UNIX_EPOCH;
+        let at = |secs| start + SignedDuration::from_secs(secs);
+        let slow = SignedDuration::from_secs(150);
+        sessions.admit("a".into(), None, start, slow).unwrap();
+        sessions.admit("a".into(), None, at(5), LEASE).unwrap();
+        sessions.expire(at(149), LEASE);
+        assert_eq!(sessions.stats().active, 1);
+        sessions.expire(at(150), LEASE);
+        assert_eq!(sessions.stats().active, 0);
     }
 
     #[test]

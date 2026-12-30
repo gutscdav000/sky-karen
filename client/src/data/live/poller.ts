@@ -15,7 +15,8 @@
 //
 // While the page is hidden, between `hide()` and `show()`, no request starts
 // (F-25). A request under way may finish, but nothing is scheduled after it.
-// `show()` polls at once, or when a backoff or `Retry-After` ends.
+// `show()` polls at once, or when a backoff or `Retry-After` ends; if a
+// request from before the hide is still under way, right after it.
 //
 // A full server (`at_capacity`) is asked again after `Retry-After` or the
 // backoff, plus a random part of up to half of it: at most 90 s. The jitter
@@ -133,6 +134,8 @@ export class LivePoller {
   private inFlight = false;
   /** `refresh()` was called during the request under way. */
   private refreshPending = false;
+  /** `show()` was called during the request under way, which is from before the hide. */
+  private shownPending = false;
   /** `snapshot()` was called: the next request sends no `since` and no ETag. */
   private wantFull = false;
   /** Wall-clock second of the poll the last response scheduled. */
@@ -180,12 +183,14 @@ export class LivePoller {
 
   /**
    * The page is visible again: poll at once, or when a backoff or
-   * `Retry-After` ends. A request under way schedules the next one itself.
-   * Does nothing if the page was not hidden.
+   * `Retry-After` ends. A request under way is followed by that poll: it
+   * named the session given back at the hide, so it holds no slot for the
+   * page now. Does nothing if the page was not hidden.
    */
   show(): void {
     if (!this.hidden) return;
     this.hidden = false;
+    if (this.inFlight) this.shownPending = true;
     if (!this.running || this.inFlight) return;
     this.schedule(Math.max(0, this.notBeforeS - this.now()));
   }
@@ -239,6 +244,7 @@ export class LivePoller {
     this.handle = undefined;
     this.inFlight = true;
     this.refreshPending = false;
+    this.shownPending = false;
     let waitS: number;
     try {
       waitS = await this.pollOnce();
@@ -255,9 +261,10 @@ export class LivePoller {
       return;
     }
     this.schedule(waitS);
-    if (this.wantFull) {
-      // `snapshot()` was asked during the request, hidden or not: the
-      // snapshot follows at once, or when a backoff or `Retry-After` ends.
+    if (this.wantFull || this.shownPending) {
+      // `snapshot()` was asked during the request, hidden or not, or the page
+      // was hidden and shown: the next poll follows at once, or when a
+      // backoff or `Retry-After` ends.
       this.refreshPending = false;
       this.schedule(Math.max(0, this.notBeforeS - this.now()));
     } else if (this.refreshPending) {

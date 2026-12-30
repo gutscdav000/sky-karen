@@ -200,8 +200,8 @@ describe("the slot is held only while the page is in the foreground", () => {
     expect(ids).toHaveLength(3);
     expect(ids[1]).toBe(ids[0]);
     expect(ids[2]).not.toBe(ids[0]);
-    // Once only: then the normal interval again.
-    await h.advance(full.next_poll_s - 1);
+    // Once only: then the normal schedule again (here a catch-up after 4 s).
+    await h.advance(3);
     expect(h.polls()).toHaveLength(3);
   });
 

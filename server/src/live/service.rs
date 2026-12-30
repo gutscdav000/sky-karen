@@ -5,8 +5,9 @@
 //!
 //! - the **session registry**: the active pages, at most
 //!   [`LiveConfig::max_sessions`], each dropped when it is released or not
-//!   seen for its lease, the governor's idle timeout. The governor polls for
-//!   what they look at;
+//!   seen for its lease, the governor's idle timeout (a shorter timeout
+//!   never brings the end of a lease forward). The governor polls for what
+//!   they look at;
 //! - the **governor**, which decides what to poll and when;
 //! - the **live data** ([`LiveData`]): the store, which the HTTP layer
 //!   reads, and the trails: the samples each ingest accepted, thinned and
@@ -258,8 +259,9 @@ impl<S: StatesSource> LiveService<S> {
     /// Records that viewer `id` looks at `view`, with `selected` the position
     /// of its selected aircraft, now. This admits the viewer's session, or
     /// renews its lease: it counts until it is released or not seen for the
-    /// governor's idle timeout. A new or changed viewer wakes the loop, so a
-    /// first viewer gets its cold-start poll at once.
+    /// governor's idle timeout. A new or changed viewer, or one the governor
+    /// had stopped counting, wakes the loop, so a first viewer gets its
+    /// cold-start poll at once.
     ///
     /// A view that crosses the antimeridian must be cut to one side first.
     ///
@@ -291,12 +293,12 @@ impl<S: StatesSource> LiveService<S> {
 
     fn admit(&self, id: String, demand: Option<Demand>) -> Result<(), AtCapacity> {
         let now = self.now();
-        let changed = {
+        let wake = {
             let mut control = self.lock_control();
             let lease = control.governor.idle_timeout(now);
             control.sessions.admit(id, demand, now, lease)?
         };
-        if changed {
+        if wake {
             self.wake.notify_one();
         }
         Ok(())

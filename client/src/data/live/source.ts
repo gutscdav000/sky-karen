@@ -300,6 +300,8 @@ export class LiveSource implements FlightSource {
   /** Inside `frame`: tell listeners later; see `emit`. */
   private inFrame = false;
   private emitQueued = false;
+  /** While paused: settles at `resume()`. */
+  private paused: { until: Promise<void>; end: () => void } | undefined;
 
   constructor(options: LiveSourceOptions) {
     this.label = options.label;
@@ -441,9 +443,15 @@ export class LiveSource implements FlightSource {
 
   /**
    * The page is hidden or left: no request starts until `resume()` (F-25),
-   * and the server can give the session's slot to another page.
+   * and the server can give the session's slot to another page. Details and
+   * history asked for meanwhile wait: any request would take a slot again.
    */
   pause(): void {
+    if (!this.paused) {
+      let end = () => {};
+      const until = new Promise<void>((resolve) => (end = resolve));
+      this.paused = { until, end };
+    }
     this.poller.hide();
     this.client.release();
   }
@@ -473,6 +481,8 @@ export class LiveSource implements FlightSource {
       this.poller.snapshot();
     }
     this.poller.show();
+    this.paused?.end();
+    this.paused = undefined;
   }
 
   subscribe(listener: () => void): () => void {
@@ -487,12 +497,15 @@ export class LiveSource implements FlightSource {
   }
 
   details(icao24: string): Promise<DetailsResult> {
+    // Asks again after the wait: the page can be hidden once more by then.
+    if (this.paused) return this.paused.until.then(() => this.details(icao24));
     // With the callsign the feed reports now, so details fetched for an
     // earlier flight of this aircraft are looked up again.
     return this.aircraft.get(icao24, this.callsignNow(icao24));
   }
 
   trace(icao24: string): Promise<TraceResult> {
+    if (this.paused) return this.paused.until.then(() => this.trace(icao24));
     return loadTrace(this.client, icao24);
   }
 
