@@ -20,7 +20,7 @@ function harness(random = () => 0) {
   let nowS = full.server_time;
   let next = 0;
   const pending = new Map<number, { at: number; fn: () => void }>();
-  const server = { full: false };
+  const server: { full: boolean; wait?: Promise<void> } = { full: false };
   const calls: {
     method: string;
     url: string;
@@ -37,6 +37,7 @@ function harness(random = () => 0) {
       atS: nowS,
     });
     if (init?.method === "DELETE") return new Response(null, { status: 204 });
+    await server.wait;
     if (server.full)
       return new Response(
         JSON.stringify({
@@ -155,6 +156,53 @@ describe("the slot is held only while the page is in the foreground", () => {
     const h = harness();
     h.source.pause();
     expect(h.calls).toEqual([]);
+  });
+
+  test("a hidden page asks for no details or history until it is shown", async () => {
+    const h = await opened();
+    h.page.set("hidden");
+    // The refresh timer of an open history fires in the background too.
+    const history = h.source.trace("3c6444");
+    const details = h.source.details("3c6444");
+    await h.advance(600);
+    expect(h.calls.at(-1)?.method).toBe("DELETE");
+    expect(h.releases()).toHaveLength(1);
+
+    h.page.set("visible");
+    h.page.set("hidden");
+    await h.advance(600);
+    expect(h.calls.at(-1)?.method).toBe("DELETE");
+
+    h.page.set("visible");
+    await h.advance(0);
+    await Promise.all([history, details]);
+    const last = h.calls.slice(-3);
+    expect(last.map((c) => c.url.split("?")[0]).sort()).toEqual([
+      "/api/v1/aircraft/3c6444",
+      "/api/v1/aircraft/3c6444/trace",
+      "/api/v1/live",
+    ]);
+    expect(new Set(last.map((c) => c.id)).size).toBe(1);
+  });
+
+  test("hiding and showing during a poll asks for the new slot as soon as it ends", async () => {
+    const h = await opened();
+    let answer = () => {};
+    h.server.wait = new Promise((done) => (answer = done));
+    await h.advance(full.next_poll_s); // the second poll is under way
+    h.page.set("hidden");
+    h.page.set("visible");
+    h.server.wait = undefined;
+    answer();
+    await settle();
+    await h.advance(0);
+    const ids = h.polls().map((c) => c.id);
+    expect(ids).toHaveLength(3);
+    expect(ids[1]).toBe(ids[0]);
+    expect(ids[2]).not.toBe(ids[0]);
+    // Once only: then the normal interval again.
+    await h.advance(full.next_poll_s - 1);
+    expect(h.polls()).toHaveLength(3);
   });
 
   test("the details and history requests name the same session", async () => {

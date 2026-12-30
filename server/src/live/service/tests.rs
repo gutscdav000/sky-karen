@@ -183,18 +183,17 @@ impl Drop for Harness {
 }
 
 fn start(replies: &[Reply]) -> Harness {
+    start_with(LiveConfig::default(), replies)
+}
+
+fn start_with(config: LiveConfig, replies: &[Reply]) -> Harness {
     let clock = Arc::new(TokioClock {
         origin: "2026-12-16T12:00:00Z".parse().unwrap(),
         start: tokio::time::Instant::now(),
     });
     let fake = Fake::new(Arc::clone(&clock), replies);
-    let service = LiveService::with_clock(
-        fake.clone(),
-        LiveConfig::default(),
-        7,
-        ArcClock(Arc::clone(&clock)),
-    )
-    .unwrap();
+    let service =
+        LiveService::with_clock(fake.clone(), config, 7, ArcClock(Arc::clone(&clock))).unwrap();
     let service = Arc::new(service);
     let task = service.spawn();
     Harness {
@@ -333,6 +332,37 @@ async fn a_viewer_polling_every_next_poll_s_stays_counted_in_the_low_tier() {
         sleep_s(1).await;
     }
     assert_eq!(h.fake.call_times(), [0, 120, 240, 360]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_faster_tier_does_not_take_the_slot_of_a_page_told_to_wait() {
+    // The low tier (one poll per 120 s), then the full tier from 120 s on.
+    let [low, full] = [500, 3_000].map(|remaining| Reply::Ok {
+        remaining: Some(remaining),
+        delay_s: 0,
+    });
+    let config = LiveConfig {
+        max_sessions: NonZeroUsize::MIN,
+        ..LiveConfig::default()
+    };
+    let h = start_with(config, &[low, full]);
+    h.service.register_viewer("a", europe(), None).unwrap();
+    sleep_s(60).await;
+    h.service.register_viewer("a", europe(), None).unwrap();
+    assert_eq!(h.service.status().next_poll_s, 120);
+
+    // 119 s later: past the full tier's 90 s, before the page's next poll.
+    sleep_s(119).await;
+    assert_eq!(h.service.status().tier, Tier::Full);
+    let rival = h.service.register_viewer("b", europe(), None);
+    assert_eq!(rival, Err(AtCapacity));
+
+    // The page comes back on time, and polling goes on for it.
+    sleep_s(1).await;
+    h.service.register_viewer("a", europe(), None).unwrap();
+    settle().await;
+    assert_eq!(h.fake.call_times(), [0, 120, 180]);
+    assert_eq!(h.service.status().sessions.admitted, 1);
 }
 
 #[tokio::test(start_paused = true)]

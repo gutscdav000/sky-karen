@@ -203,6 +203,38 @@ mod tests {
     }
 
     #[test]
+    fn a_shorter_lease_does_not_shorten_one_already_granted() {
+        let mut sessions = Sessions::new(NonZeroUsize::new(1).unwrap());
+        let start = Timestamp::UNIX_EPOCH;
+        let at = |secs| start + SignedDuration::from_secs(secs);
+        let slow = SignedDuration::from_secs(150);
+        sessions.admit("a".into(), None, start, slow).unwrap();
+        let rival = sessions.admit("b".into(), None, at(149), LEASE);
+        assert_eq!(rival, Err(AtCapacity));
+
+        // The renewal grants the lease of its own time.
+        sessions.admit("a".into(), None, at(149), LEASE).unwrap();
+        sessions.expire(at(149 + 89), LEASE);
+        assert_eq!(sessions.stats().active, 1);
+        sessions.expire(at(149 + 90), LEASE);
+        assert_eq!(sessions.stats().expired, 1);
+    }
+
+    #[test]
+    fn a_longer_lease_extends_the_active_ones_for_good() {
+        // A page can be told a longer poll interval after its admission.
+        let mut sessions = Sessions::new(DEFAULT_MAX_SESSIONS);
+        let start = Timestamp::UNIX_EPOCH;
+        let at = |secs| start + SignedDuration::from_secs(secs);
+        sessions.admit("a".into(), None, start, LEASE).unwrap();
+        sessions.expire(at(1), SignedDuration::from_secs(150));
+        sessions.expire(at(149), LEASE);
+        assert_eq!(sessions.stats().active, 1);
+        sessions.expire(at(150), LEASE);
+        assert_eq!(sessions.stats().active, 0);
+    }
+
+    #[test]
     fn a_session_without_live_requests_is_no_demand() {
         let mut sessions = Sessions::new(DEFAULT_MAX_SESSIONS);
         let now = Timestamp::UNIX_EPOCH;
