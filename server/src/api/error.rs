@@ -8,6 +8,8 @@ use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use thiserror::Error;
 
+use crate::live::AtCapacity;
+
 /// An error that a handler returns. It renders as the contract's `Error`
 /// (400, 404) or `ErrorUnavailable` (503) body.
 ///
@@ -43,6 +45,24 @@ pub enum ApiError {
         /// Seconds before a retry can succeed.
         retry_after_s: NonZeroU32,
     },
+
+    /// `503 at_capacity`: every session slot is taken, and the request's
+    /// session holds none.
+    #[error("at capacity")]
+    AtCapacity,
+}
+
+/// Seconds a rejected client waits before it asks again. Slots free up at
+/// any time, when a page is hidden or a lease ends; a retry costs the server
+/// one map lookup. Clients add their own backoff and jitter.
+const AT_CAPACITY_RETRY_S: NonZeroU32 = NonZeroU32::new(15).unwrap();
+
+const AT_CAPACITY_MESSAGE: &str = "Sky Karen is at capacity right now. Please try again shortly.";
+
+impl From<AtCapacity> for ApiError {
+    fn from(_: AtCapacity) -> Self {
+        Self::AtCapacity
+    }
 }
 
 impl ApiError {
@@ -52,7 +72,7 @@ impl ApiError {
         match self {
             Self::BadRequest(_) => StatusCode::BAD_REQUEST,
             Self::NotFound(_) => StatusCode::NOT_FOUND,
-            Self::UpstreamUnavailable { .. } | Self::BudgetExhausted { .. } => {
+            Self::UpstreamUnavailable { .. } | Self::BudgetExhausted { .. } | Self::AtCapacity => {
                 StatusCode::SERVICE_UNAVAILABLE
             }
         }
@@ -66,6 +86,7 @@ impl ApiError {
             Self::NotFound(_) => "not_found",
             Self::UpstreamUnavailable { .. } => "upstream_unavailable",
             Self::BudgetExhausted { .. } => "budget_exhausted",
+            Self::AtCapacity => "at_capacity",
         }
     }
 
@@ -80,6 +101,7 @@ impl ApiError {
                 message,
                 retry_after_s,
             } => (message, Some(*retry_after_s)),
+            Self::AtCapacity => (AT_CAPACITY_MESSAGE, Some(AT_CAPACITY_RETRY_S)),
         }
     }
 }
@@ -180,11 +202,13 @@ mod tests {
                 "budget_exhausted",
                 3600,
             ),
+            (ApiError::AtCapacity, "at_capacity", 15),
         ];
         for (error, code, seconds) in cases {
             let message = match &error {
                 ApiError::UpstreamUnavailable { message, .. }
                 | ApiError::BudgetExhausted { message, .. } => message.clone(),
+                ApiError::AtCapacity => AT_CAPACITY_MESSAGE.into(),
                 _ => unreachable!(),
             };
             let (status, retry, body) = render(error).await;

@@ -55,7 +55,7 @@ function harness(random = () => 0) {
     label: "test",
     client,
     now: () => nowS,
-    poller: { random } as object,
+    poller: { random },
     timer: {
       set: (fn, ms) => {
         pending.set(++next, { at: nowS + ms / 1000, fn });
@@ -108,9 +108,7 @@ function fakePage() {
 async function opened(random?: () => number) {
   const h = harness(random);
   const page = fakePage();
-  // The third argument is new: the window, for pagehide and pageshow.
-  const follow = followVisibility as (...args: unknown[]) => () => void;
-  follow(page.doc, h.source, page.win);
+  followVisibility(page.doc, h.source, page.win);
   const close = h.source.subscribe(() => {});
   await settle();
   return { ...h, page, close };

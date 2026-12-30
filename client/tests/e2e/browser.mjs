@@ -3,6 +3,7 @@ import { airport } from "./airport.mjs";
 import { mobile } from "./mobile.mjs";
 import { pick, pickNothing } from "./pick.mjs";
 import { live } from "./live.mjs";
+import { capacity } from "./capacity.mjs";
 import {
   mockLive,
   mockLiveChase,
@@ -23,6 +24,7 @@ const groups = {
   live: [
     mobile,
     live,
+    capacity,
     mockLiveRouteFallback,
     mockLive,
     mockLiveChase,

@@ -2,10 +2,13 @@
   import type { Explorer } from "../../state/explorer.svelte";
   import { loadingText } from "./loading.ts";
   let { app }: { app: Explorer } = $props();
-  // Live mode only, until the source draws up-to-date aircraft. It never
+  // Live mode only, until the source draws up-to-date aircraft, and while the
+  // server is full, even over older aircraft: also in flight mode. It never
   // takes input: the globe keeps rendering and reacting behind it.
+  const full = $derived(app.feed?.status === "capacity");
   const shown = $derived(
-    app.mode.kind === "live" && !!app.feed && app.feed.ready === false,
+    (app.mode.kind === "live" && app.feed?.ready === false) ||
+      (app.mode.kind !== "sim" && full),
   );
   const text = $derived(app.feed ? loadingText(app.feed) : undefined);
   let since = $state(0);
@@ -63,6 +66,7 @@
     color: var(--muted);
     font-size: 12px;
     line-height: 1.35;
+    text-wrap: balance;
   }
   time {
     color: var(--muted);
@@ -82,7 +86,8 @@
     background: #ff8a80;
     animation: none;
   }
-  [data-state="stale"] .pulse {
+  [data-state="stale"] .pulse,
+  [data-state="capacity"] .pulse {
     background: #ffc16a;
   }
   @keyframes pulse {

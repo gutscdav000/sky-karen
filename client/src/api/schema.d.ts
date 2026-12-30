@@ -132,6 +132,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Give the session's slot back.
+         * @description Ends the session that `X-Viewer-Id` names, so another one can be
+         *     admitted at once. A page sends it when it is hidden, closed or left.
+         *     It is safe to repeat: a session that is not active is no error. A
+         *     page that comes back should use a new id, so that a release that
+         *     arrives late cannot end the new session.
+         */
+        delete: operations["releaseSession"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/status": {
         parameters: {
             query?: never;
@@ -547,6 +571,25 @@ export interface components {
                 /** @description Seconds between fetches of the selected aircraft (`sel`). */
                 focus_s: number;
             };
+            /**
+             * @description Active sessions and what happened to sessions since the server
+             *     started. Counts only, never an id. Missing while the server has
+             *     no live service.
+             */
+            sessions?: {
+                /** @description The most sessions active at once. */
+                limit: number;
+                /** @description Sessions active now, `admitted - released - expired`. */
+                active: number;
+                /** @description Sessions given a slot. One that comes back counts again. */
+                admitted: number;
+                /** @description Sessions that gave their slot back. */
+                released: number;
+                /** @description Sessions whose lease ended without a release. */
+                expired: number;
+                /** @description Requests answered `503 at_capacity`. A page that retries counts each time. */
+                rejected: number;
+            };
             /** @description Server build. */
             build: {
                 /** @description Server version, for example `0.3.0`. */
@@ -561,9 +604,10 @@ export interface components {
          *     - `not_found` (HTTP 404): the resource does not exist.
          *     - `upstream_unavailable` (HTTP 503): the upstream provider failed.
          *     - `budget_exhausted` (HTTP 503): the upstream credit budget is spent.
+         *     - `at_capacity` (HTTP 503): no slot is free for a new session.
          * @enum {string}
          */
-        ErrorCode: "bad_request" | "not_found" | "upstream_unavailable" | "budget_exhausted";
+        ErrorCode: "bad_request" | "not_found" | "upstream_unavailable" | "budget_exhausted" | "at_capacity";
         /** @description Error body for HTTP 400 and 404. */
         Error: {
             error: {
@@ -581,7 +625,7 @@ export interface components {
                  * @description One of the 503 codes of `ErrorCode`.
                  * @enum {string}
                  */
-                code: "upstream_unavailable" | "budget_exhausted";
+                code: "upstream_unavailable" | "budget_exhausted" | "at_capacity";
                 /** @description Description for a human. Do not parse it. */
                 message: string;
                 /** @description Seconds before a retry can succeed. Same value as the `Retry-After` header. */
@@ -612,11 +656,14 @@ export interface components {
             };
         };
         /**
-         * @description The server cannot answer now. Two codes:
+         * @description The server cannot answer now. Three codes:
          *     - `upstream_unavailable`: the upstream provider failed and the server
          *       has no usable data.
          *     - `budget_exhausted`: the upstream credit budget is spent and the
          *       server has no usable data.
+         *     - `at_capacity`: the server already serves its maximum number of
+         *       active sessions, and this session is not one of them. This is not a
+         *       rate limit: fewer requests do not help, a free slot does.
          *     The `Retry-After` header and `error.retry_after_s` are always present.
          */
         Unavailable: {
@@ -629,7 +676,19 @@ export interface components {
             };
         };
     };
-    parameters: never;
+    parameters: {
+        /**
+         * @description The opaque id of the session: 1 to 64 characters of
+         *     `[A-Za-z0-9_-]`. The client picks a random one per page, sends it
+         *     with every request, and picks a new one after it releases the
+         *     session. Each browser tab is a session of its own. Without this
+         *     header, or with an invalid value, the server uses a hash of the
+         *     client IP and `User-Agent` instead, so such clients can share one
+         *     session. `DELETE /api/v1/session` needs a valid id.
+         * @example 9f2c4e1a7b3d4c5e8f60a1b2c3d4e5f6
+         */
+        ViewerId: string;
+    };
     requestBodies: never;
     headers: {
         /** @description Opaque strong validator of the response body. */
@@ -675,15 +734,16 @@ export interface operations {
             };
             header?: {
                 /**
-                 * @description An opaque id that the client picks once per page and sends with
-                 *     every request: 1 to 64 characters of `[A-Za-z0-9_-]`. The server
-                 *     counts viewers to decide when to poll upstream. Without this
+                 * @description The opaque id of the session: 1 to 64 characters of
+                 *     `[A-Za-z0-9_-]`. The client picks a random one per page, sends it
+                 *     with every request, and picks a new one after it releases the
+                 *     session. Each browser tab is a session of its own. Without this
                  *     header, or with an invalid value, the server uses a hash of the
-                 *     client IP and `User-Agent` instead. All clients behind one proxy
-                 *     then share an IP, so they should send this header.
+                 *     client IP and `User-Agent` instead, so such clients can share one
+                 *     session. `DELETE /api/v1/session` needs a valid id.
                  * @example 9f2c4e1a7b3d4c5e8f60a1b2c3d4e5f6
                  */
-                "X-Viewer-Id"?: string;
+                "X-Viewer-Id"?: components["parameters"]["ViewerId"];
                 /** @description The `ETag` value of the last 200 response. */
                 "If-None-Match"?: string;
             };
@@ -723,7 +783,19 @@ export interface operations {
     getAircraft: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /**
+                 * @description The opaque id of the session: 1 to 64 characters of
+                 *     `[A-Za-z0-9_-]`. The client picks a random one per page, sends it
+                 *     with every request, and picks a new one after it releases the
+                 *     session. Each browser tab is a session of its own. Without this
+                 *     header, or with an invalid value, the server uses a hash of the
+                 *     client IP and `User-Agent` instead, so such clients can share one
+                 *     session. `DELETE /api/v1/session` needs a valid id.
+                 * @example 9f2c4e1a7b3d4c5e8f60a1b2c3d4e5f6
+                 */
+                "X-Viewer-Id"?: components["parameters"]["ViewerId"];
+            };
             path: {
                 /**
                  * @description ICAO 24-bit address, 6 lowercase hexadecimal digits.
@@ -754,7 +826,19 @@ export interface operations {
     getAircraftTrace: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /**
+                 * @description The opaque id of the session: 1 to 64 characters of
+                 *     `[A-Za-z0-9_-]`. The client picks a random one per page, sends it
+                 *     with every request, and picks a new one after it releases the
+                 *     session. Each browser tab is a session of its own. Without this
+                 *     header, or with an invalid value, the server uses a hash of the
+                 *     client IP and `User-Agent` instead, so such clients can share one
+                 *     session. `DELETE /api/v1/session` needs a valid id.
+                 * @example 9f2c4e1a7b3d4c5e8f60a1b2c3d4e5f6
+                 */
+                "X-Viewer-Id"?: components["parameters"]["ViewerId"];
+            };
             path: {
                 /**
                  * @description ICAO 24-bit address, 6 lowercase hexadecimal digits.
@@ -798,9 +882,10 @@ export interface operations {
             };
             /**
              * @description The server cannot refresh the trace and has no cached copy of
-             *     it. Two codes:
+             *     it, or does not admit the session. Three codes:
              *     - `upstream_unavailable`: ADSB.lol failed.
              *     - `budget_exhausted`: the daily ADSB.lol request budget is spent.
+             *     - `at_capacity`: the server is full; see **Sessions** above.
              *     With a cached copy, however old, the server answers 200 instead
              *     and sets `stale_reason` to the same code.
              *     The `Retry-After` header and `error.retry_after_s` are always
@@ -813,6 +898,45 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorUnavailable"];
+                };
+            };
+        };
+    };
+    releaseSession: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description The opaque id of the session: 1 to 64 characters of
+                 *     `[A-Za-z0-9_-]`. The client picks a random one per page, sends it
+                 *     with every request, and picks a new one after it releases the
+                 *     session. Each browser tab is a session of its own. Without this
+                 *     header, or with an invalid value, the server uses a hash of the
+                 *     client IP and `User-Agent` instead, so such clients can share one
+                 *     session. `DELETE /api/v1/session` needs a valid id.
+                 * @example 9f2c4e1a7b3d4c5e8f60a1b2c3d4e5f6
+                 */
+                "X-Viewer-Id"?: components["parameters"]["ViewerId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session is not active (any more). */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `bad_request`: `X-Viewer-Id` is missing or invalid. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
                 };
             };
         };

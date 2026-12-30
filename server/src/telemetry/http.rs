@@ -1,12 +1,11 @@
 //! The request span: one per HTTP request, a child of the caller's span when
 //! the request carries a W3C `traceparent` header.
 
-use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use axum::Router;
-use axum::extract::{ConnectInfo, MatchedPath};
-use axum::http::{HeaderMap, Request, Response};
+use axum::extract::MatchedPath;
+use axum::http::{Request, Response};
 use opentelemetry::propagation::TextMapPropagator;
 use opentelemetry_http::HeaderExtractor;
 use opentelemetry_sdk::propagation::TraceContextPropagator;
@@ -17,7 +16,7 @@ use tracing_opentelemetry::OpenTelemetrySpanExt;
 
 use super::int;
 use super::relay::RELAY_PATH;
-use crate::api::LiveResponse;
+use crate::api::{LiveResponse, client_address};
 
 /// Wraps `routes` (see [`crate::api::routes`]) in the traced request span
 /// layer. The layer also logs each response, as the plain one does.
@@ -63,22 +62,6 @@ fn request_span<B>(request: &Request<B>) -> Span {
     let _ = span.set_parent(parent);
     span
 }
-
-/// Behind Cloudflare, the visitor's address is the one Cloudflare's
-/// `CF-Connecting-IP` header names: the connection itself comes from the
-/// proxy. Without the header (a local run), the connection's address.
-pub(super) fn client_address(
-    headers: &HeaderMap,
-    peer: Option<&ConnectInfo<SocketAddr>>,
-) -> Option<IpAddr> {
-    headers
-        .get(CF_CONNECTING_IP)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|ip| ip.trim().parse().ok())
-        .or_else(|| peer.map(|ConnectInfo(addr)| addr.ip()))
-}
-
-const CF_CONNECTING_IP: &str = "cf-connecting-ip";
 
 /// Records the status, and for `/live` what the response was.
 fn record_response<B>(response: &Response<B>, latency: Duration, span: &Span) {

@@ -3,7 +3,8 @@ import type { FeedState } from "../../domain/source.ts";
 /** The feed badge beside LIVE: a style name, a short text and a tooltip. */
 export interface FeedBadge {
   /** For styling; `conserving` has the neutral style, the others warn. */
-  kind: "connecting" | "conserving" | "degraded" | "stale" | "error";
+  kind:
+    "connecting" | "conserving" | "degraded" | "stale" | "error" | "capacity";
   text: string;
   help: string;
 }
@@ -31,6 +32,12 @@ export function feedBadge(feed: FeedState): FeedBadge | null {
         help:
           feed.message ??
           "Live data requests fail. Aircraft fade out as their data ages.",
+      };
+    case "capacity":
+      return {
+        kind: "capacity",
+        text: "At capacity",
+        help: `Sky Karen is at capacity right now. ${feed.message ?? "Please try again shortly."}`,
       };
     case "stale":
       return {

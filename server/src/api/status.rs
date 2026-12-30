@@ -15,6 +15,7 @@ use jiff::Timestamp;
 use serde::Serialize;
 
 use super::AppState;
+use crate::live::SessionStats;
 
 /// Something that knows the current server status, such as the governor.
 ///
@@ -39,6 +40,9 @@ pub struct ServerStatus {
     pub last_fetch: LastFetch,
     /// Current upstream poll intervals.
     pub intervals: PollIntervals,
+    /// The active sessions and the session counts; `None` without a live
+    /// service.
+    pub sessions: Option<SessionStats>,
 }
 
 /// Quality of the live data (the contract's `LiveStatus`).
@@ -135,6 +139,7 @@ impl StatusSource for NotStarted {
                 overview_s: NonZeroU32::new(Self::OVERVIEW_S).expect("non-zero constant"),
                 focus_s: NonZeroU32::new(Self::FOCUS_S).expect("non-zero constant"),
             },
+            sessions: None,
         }
     }
 }
@@ -160,6 +165,8 @@ struct StatusBody<'a> {
     budgets: Vec<BudgetBody<'a>>,
     last_fetch: LastFetchBody,
     intervals: IntervalsBody,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sessions: Option<SessionsBody>,
     build: BuildBody<'a>,
 }
 
@@ -189,6 +196,29 @@ struct LastFetchBody {
 struct IntervalsBody {
     overview_s: NonZeroU32,
     focus_s: NonZeroU32,
+}
+
+#[derive(Debug, Serialize)]
+struct SessionsBody {
+    limit: usize,
+    active: usize,
+    admitted: u64,
+    released: u64,
+    expired: u64,
+    rejected: u64,
+}
+
+impl From<SessionStats> for SessionsBody {
+    fn from(stats: SessionStats) -> Self {
+        Self {
+            limit: stats.limit,
+            active: stats.active,
+            admitted: stats.admitted,
+            released: stats.released,
+            expired: stats.expired,
+            rejected: stats.rejected,
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -228,6 +258,7 @@ impl<'a> StatusBody<'a> {
                 overview_s: status.intervals.overview_s,
                 focus_s: status.intervals.focus_s,
             },
+            sessions: status.sessions.map(SessionsBody::from),
             build: BuildBody {
                 version: &build.version,
                 commit: build.commit.as_deref(),
@@ -302,6 +333,14 @@ mod tests {
                 overview_s: secs(60),
                 focus_s: secs(15),
             },
+            sessions: Some(SessionStats {
+                limit: 100,
+                active: 12,
+                admitted: 45,
+                released: 28,
+                expired: 5,
+                rejected: 3,
+            }),
         };
         let build = BuildInfo {
             version: "0.1.0".into(),
@@ -320,6 +359,11 @@ mod tests {
             json!({"at": 1_797_432_601.2, "ok": false, "success_at": 1_797_432_601.2})
         );
         assert_eq!(body["intervals"], json!({"overview_s": 60, "focus_s": 15}));
+        assert_eq!(
+            body["sessions"],
+            json!({"limit": 100, "active": 12, "admitted": 45,
+                    "released": 28, "expired": 5, "rejected": 3})
+        );
         assert_eq!(body["build"]["commit"], "efc4736");
     }
 

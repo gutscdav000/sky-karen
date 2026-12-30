@@ -57,7 +57,7 @@ function buildServer() {
 }
 
 /** Starts the server against the stubs. No real credential reaches it. */
-function startServer(binary, port, stubUrl, adsbUrl, log) {
+function startServer(binary, port, stubUrl, adsbUrl, log, extra = {}) {
   const env = {
     PATH: process.env.PATH,
     HOME: process.env.HOME,
@@ -74,6 +74,7 @@ function startServer(binary, port, stubUrl, adsbUrl, log) {
     HTTP_BIND_ADDR: `127.0.0.1:${port}`,
     ENRICHMENT_DATA_DIR: path.join(SERVER_DIR, "tests/fixtures/enrichment"),
     RUST_LOG: "warn",
+    ...extra,
   };
   const child = spawn(binary, [], { cwd: SERVER_DIR, env });
   child.stdout.on("data", (d) => log.push(String(d)));
@@ -414,6 +415,82 @@ async function checkAirportBoard(browser, url, errors) {
   );
 }
 
+/**
+ * A server with one session slot and two tabs. The second page is told that
+ * the server is full, and gets the slot once the first is closed: the browser
+ * releases it, long before the lease would end.
+ */
+async function checkCapacity(browser, binary, errors) {
+  const port = await freePort();
+  const api = `http://127.0.0.1:${port}`;
+  const oneSlot = startServer(binary, port, stub.url, adsb.url, log, {
+    LIVE_MAX_SESSIONS: "1",
+    LIVE_IDLE_TIMEOUT_SECS: "600",
+  });
+  const sessions = async () =>
+    (await (await fetch(`${api}/api/v1/status`)).json()).sessions;
+  const activeIs = async (n) => {
+    const end = Date.now() + 10_000;
+    while ((await sessions()).active !== n) {
+      assert.ok(Date.now() < end, `active sessions never became ${n}`);
+      await sleep(50);
+    }
+  };
+  let oneSlotSite;
+  let context;
+  try {
+    await waitForStatus(api, oneSlot);
+    oneSlotSite = await preview({
+      logLevel: "warn",
+      preview: { host: "127.0.0.1", port: 0, proxy: { "/api": api } },
+    });
+    const url = `${oneSlotSite.resolvedUrls.local[0]}?source=live`;
+    // Two tabs of one context. A page from browser.newPage() takes its context
+    // down when it closes, and with it the release request.
+    context = await browser.newContext();
+    const { page: first } = await testPage(context, url);
+    const { page: second } = await testPage(context, url);
+    for (const page of [first, second])
+      page.on("pageerror", (error) => errors.push(error.message));
+    await first.goto(url);
+    await activeIs(1);
+    await second.goto(url);
+    const notice = second.locator('#live-loading[data-state="capacity"]');
+    await notice.waitFor();
+    assert.equal(await first.locator("#feed.capacity").count(), 0);
+
+    // Chrome kills a closing tab that does not answer within 500 ms, and then
+    // no release is sent. Software rendering can block longer than that, so
+    // stop drawing first.
+    await first.evaluate(async () => {
+      globalThis.requestAnimationFrame = () => 0;
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    });
+    const closedAt = Date.now();
+    await first.close();
+    await activeIs(0);
+    const freedMs = Date.now() - closedAt;
+    await notice.waitFor({ state: "detached" });
+    const { rejected, ...counts } = await sessions();
+    assert.deepEqual(counts, {
+      limit: 1,
+      active: 1,
+      admitted: 2,
+      released: 1,
+      expired: 0,
+    });
+    assert.ok(rejected >= 1 && rejected <= 3, `${rejected} rejected requests`);
+    step(
+      `capacity: the slot was free ${freedMs} ms after the first page ` +
+        `closed, then the second got it; ${rejected} rejected requests`,
+    );
+  } finally {
+    await context?.close();
+    await oneSlotSite?.close();
+    oneSlot.kill("SIGKILL");
+  }
+}
+
 const stub = await startOpenSkyStub();
 const adsb = await startAdsbLolStub();
 const statesAt = () =>
@@ -577,6 +654,9 @@ try {
   assert.deepEqual(errors, []);
 
   await checkAirportBoard(browser, url, errors);
+  assert.deepEqual(errors, []);
+
+  await checkCapacity(browser, binary, errors);
   assert.deepEqual(errors, []);
 
   const other = [...stub.requests, ...adsb.requests].filter(

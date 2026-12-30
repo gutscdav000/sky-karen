@@ -34,6 +34,7 @@ import {
 import type { MotionEngine, MotionMode } from "../../motion/engine.ts";
 import { WorkerMotion, type WorkerLike } from "../../motion/worker/client.ts";
 import {
+  atCapacity,
   LivePoller,
   type PollEvent,
   type PollerTiming,
@@ -438,9 +439,13 @@ export class LiveSource implements FlightSource {
     this.poller.refresh();
   }
 
-  /** The page is hidden: no request starts until `resume()` (F-25). */
+  /**
+   * The page is hidden or left: no request starts until `resume()` (F-25),
+   * and the server can give the session's slot to another page.
+   */
   pause(): void {
     this.poller.hide();
+    this.client.release();
   }
 
   /**
@@ -475,7 +480,9 @@ export class LiveSource implements FlightSource {
     if (this.listeners.size === 1) this.poller.start();
     return () => {
       this.listeners.delete(listener);
-      if (this.listeners.size === 0) this.poller.stop();
+      if (this.listeners.size > 0) return;
+      this.poller.stop();
+      this.client.release();
     };
   }
 
@@ -503,7 +510,7 @@ export class LiveSource implements FlightSource {
   onPoll(e: PollEvent): void {
     if (e.kind === "not-modified") {
       // Same data as before: restore its status after a failure.
-      if (this.state.status === "error")
+      if (this.state.status === "error" || this.state.status === "capacity")
         this.publish({
           status: this.serverStatus,
           tier: this.state.tier,
@@ -514,6 +521,15 @@ export class LiveSource implements FlightSource {
     }
     if (e.kind === "failure") {
       const r = e.result;
+      const retry = `${Math.round(e.retryInS)} s`;
+      if (atCapacity(r)) {
+        this.publish({
+          ...this.state,
+          status: "capacity",
+          message: `Please try again shortly. This page retries in ${retry}.`,
+        });
+        return;
+      }
       const what =
         r.kind === "network"
           ? `Network error: ${r.message}`
@@ -523,7 +539,7 @@ export class LiveSource implements FlightSource {
       this.publish({
         ...this.state,
         status: "error",
-        message: `${what}. Retry in ${Math.round(e.retryInS)} s.`,
+        message: `${what}. Retry in ${retry}.`,
       });
       return;
     }

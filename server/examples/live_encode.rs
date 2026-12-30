@@ -28,7 +28,9 @@ use sky_karen::enrichment::{
     AircraftDb, AirportDb, RouteDb, RoutePlausibility, StaticData, layout,
 };
 use sky_karen::live::governor::{Status, Tier};
-use sky_karen::live::{AircraftStore, Intervals, LastFetch, LiveStatus, StoreConfig};
+use sky_karen::live::{
+    AircraftStore, AtCapacity, Intervals, LastFetch, LiveStatus, SessionStats, StoreConfig,
+};
 
 struct Feed {
     store: RwLock<AircraftStore>,
@@ -36,7 +38,20 @@ struct Feed {
 }
 
 impl LiveFeed for Feed {
-    fn register(&self, _id: String, _view: BoundingBox, _selected: Option<Position>) {}
+    fn register(
+        &self,
+        _id: String,
+        _view: BoundingBox,
+        _selected: Option<Position>,
+    ) -> Result<(), AtCapacity> {
+        Ok(())
+    }
+
+    fn admit(&self, _id: String) -> Result<(), AtCapacity> {
+        Ok(())
+    }
+
+    fn release(&self, _id: &str) {}
 
     fn live_status(&self) -> LiveStatus {
         LiveStatus {
@@ -52,7 +67,7 @@ impl LiveFeed for Feed {
             },
             next_poll_s: 30,
             epoch: 0,
-            viewers: 0,
+            sessions: SessionStats::default(),
         }
     }
 

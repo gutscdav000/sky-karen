@@ -31,9 +31,10 @@ export interface Focus {
 export interface FeedState {
   /**
    * `connecting` until the first response; `ok`, `degraded` and `stale` as the
-   * server reports; `error` while requests fail (old aircraft fade out).
+   * server reports; `error` while requests fail, and `capacity` while the
+   * server is full and has no slot for this page (old aircraft fade out).
    */
-  status: "connecting" | "ok" | "degraded" | "stale" | "error";
+  status: "connecting" | "ok" | "degraded" | "stale" | "error" | "capacity";
   /**
    * The server's credit governor tier from the last response. `reduced` and
    * `low` mean slower polling to save credits, which is not a failure.
@@ -42,7 +43,7 @@ export interface FeedState {
   tier?: "full" | "reduced" | "low" | "exhausted" | "not_started";
   /** Data sources that the app must credit while it shows this data. */
   attribution: readonly string[];
-  /** A short text for the last failure, if status is `error`. */
+  /** A short text for the last failure, if status is `error` or `capacity`. */
   message?: string;
   /**
    * Live sources: true while up-to-date aircraft are drawn, or the server

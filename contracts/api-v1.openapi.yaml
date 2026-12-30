@@ -48,6 +48,16 @@ info:
     (`Accept-Encoding: gzip`).
 
     Every error response has the body described by the `Error` schema.
+
+    **Sessions.** The server serves a limited number of active sessions at
+    once (100 by default). A session is one open page, named by its
+    `X-Viewer-Id`. The first `/live` or `/aircraft` request admits it, and
+    each later one renews its lease: 90 s by default, and always at least
+    1.25 poll intervals. While the server is full, a request of a session
+    that is not admitted gets `503 at_capacity` and causes no upstream
+    request; admitted sessions continue. A page that is hidden or left
+    gives its slot back with `DELETE /api/v1/session`; without that, the
+    slot is free when the lease ends. `/status` needs no session.
   license:
     name: Proprietary (hobby project, not licensed for reuse)
     identifier: LicenseRef-sky-karen-private
@@ -134,20 +144,7 @@ paths:
           schema:
             $ref: '#/components/schemas/Icao24'
           example: '3c6444'
-        - name: X-Viewer-Id
-          in: header
-          required: false
-          description: |
-            An opaque id that the client picks once per page and sends with
-            every request: 1 to 64 characters of `[A-Za-z0-9_-]`. The server
-            counts viewers to decide when to poll upstream. Without this
-            header, or with an invalid value, the server uses a hash of the
-            client IP and `User-Agent` instead. All clients behind one proxy
-            then share an IP, so they should send this header.
-          schema:
-            type: string
-            pattern: '^[A-Za-z0-9_-]{1,64}$'
-          example: 9f2c4e1a7b3d4c5e8f60a1b2c3d4e5f6
+        - $ref: '#/components/parameters/ViewerId'
         - name: If-None-Match
           in: header
           required: false
@@ -214,6 +211,7 @@ paths:
           schema:
             $ref: '#/components/schemas/Icao24'
           example: '3c6444'
+        - $ref: '#/components/parameters/ViewerId'
       responses:
         '200':
           description: Aircraft details.
@@ -294,6 +292,7 @@ paths:
           schema:
             $ref: '#/components/schemas/Icao24'
           example: '3c6444'
+        - $ref: '#/components/parameters/ViewerId'
       responses:
         '200':
           description: The trace, with at least one leg.
@@ -341,9 +340,10 @@ paths:
         '503':
           description: |
             The server cannot refresh the trace and has no cached copy of
-            it. Two codes:
+            it, or does not admit the session. Three codes:
             - `upstream_unavailable`: ADSB.lol failed.
             - `budget_exhausted`: the daily ADSB.lol request budget is spent.
+            - `at_capacity`: the server is full; see **Sessions** above.
             With a cached copy, however old, the server answers 200 instead
             and sets `stale_reason` to the same code.
             The `Retry-After` header and `error.retry_after_s` are always
@@ -360,6 +360,33 @@ paths:
                   externalValue: fixtures/v1/error-upstream_unavailable.json
                 budgetExhausted:
                   externalValue: fixtures/v1/error-budget_exhausted.json
+                atCapacity:
+                  externalValue: fixtures/v1/error-at_capacity.json
+  /api/v1/session:
+    delete:
+      tags: [live]
+      operationId: releaseSession
+      summary: Give the session's slot back.
+      description: |
+        Ends the session that `X-Viewer-Id` names, so another one can be
+        admitted at once. A page sends it when it is hidden, closed or left.
+        It is safe to repeat: a session that is not active is no error. A
+        page that comes back should use a new id, so that a release that
+        arrives late cannot end the new session.
+      parameters:
+        - $ref: '#/components/parameters/ViewerId'
+      responses:
+        '204':
+          description: The session is not active (any more).
+        '400':
+          description: '`bad_request`: `X-Viewer-Id` is missing or invalid.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                badRequest:
+                  externalValue: fixtures/v1/error-bad_request.json
   /api/v1/status:
     get:
       tags: [status]
@@ -387,6 +414,23 @@ paths:
                   summary: Normal operation
                   externalValue: fixtures/v1/status.json
 components:
+  parameters:
+    ViewerId:
+      name: X-Viewer-Id
+      in: header
+      required: false
+      description: |
+        The opaque id of the session: 1 to 64 characters of
+        `[A-Za-z0-9_-]`. The client picks a random one per page, sends it
+        with every request, and picks a new one after it releases the
+        session. Each browser tab is a session of its own. Without this
+        header, or with an invalid value, the server uses a hash of the
+        client IP and `User-Agent` instead, so such clients can share one
+        session. `DELETE /api/v1/session` needs a valid id.
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9_-]{1,64}$'
+      example: 9f2c4e1a7b3d4c5e8f60a1b2c3d4e5f6
   headers:
     ETag:
       description: Opaque strong validator of the response body.
@@ -422,11 +466,14 @@ components:
               externalValue: fixtures/v1/error-not_found.json
     Unavailable:
       description: |
-        The server cannot answer now. Two codes:
+        The server cannot answer now. Three codes:
         - `upstream_unavailable`: the upstream provider failed and the server
           has no usable data.
         - `budget_exhausted`: the upstream credit budget is spent and the
           server has no usable data.
+        - `at_capacity`: the server already serves its maximum number of
+          active sessions, and this session is not one of them. This is not a
+          rate limit: fewer requests do not help, a free slot does.
         The `Retry-After` header and `error.retry_after_s` are always present.
       headers:
         Retry-After:
@@ -440,6 +487,8 @@ components:
               externalValue: fixtures/v1/error-upstream_unavailable.json
             budgetExhausted:
               externalValue: fixtures/v1/error-budget_exhausted.json
+            atCapacity:
+              externalValue: fixtures/v1/error-at_capacity.json
   schemas:
     Icao24:
       type: string
@@ -1003,6 +1052,38 @@ components:
               type: integer
               minimum: 1
               description: Seconds between fetches of the selected aircraft (`sel`).
+        sessions:
+          type: object
+          description: |
+            Active sessions and what happened to sessions since the server
+            started. Counts only, never an id. Missing while the server has
+            no live service.
+          required: [limit, active, admitted, released, expired, rejected]
+          properties:
+            limit:
+              type: integer
+              minimum: 1
+              description: The most sessions active at once.
+            active:
+              type: integer
+              minimum: 0
+              description: Sessions active now, `admitted - released - expired`.
+            admitted:
+              type: integer
+              minimum: 0
+              description: Sessions given a slot. One that comes back counts again.
+            released:
+              type: integer
+              minimum: 0
+              description: Sessions that gave their slot back.
+            expired:
+              type: integer
+              minimum: 0
+              description: Sessions whose lease ended without a release.
+            rejected:
+              type: integer
+              minimum: 0
+              description: Requests answered `503 at_capacity`. A page that retries counts each time.
         build:
           type: object
           description: Server build.
@@ -1022,7 +1103,8 @@ components:
         - `not_found` (HTTP 404): the resource does not exist.
         - `upstream_unavailable` (HTTP 503): the upstream provider failed.
         - `budget_exhausted` (HTTP 503): the upstream credit budget is spent.
-      enum: [bad_request, not_found, upstream_unavailable, budget_exhausted]
+        - `at_capacity` (HTTP 503): no slot is free for a new session.
+      enum: [bad_request, not_found, upstream_unavailable, budget_exhausted, at_capacity]
     Error:
       type: object
       description: Error body for HTTP 400 and 404.
@@ -1054,7 +1136,7 @@ components:
             code:
               type: string
               description: One of the 503 codes of `ErrorCode`.
-              enum: [upstream_unavailable, budget_exhausted]
+              enum: [upstream_unavailable, budget_exhausted, at_capacity]
             message:
               type: string
               minLength: 1

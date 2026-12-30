@@ -206,6 +206,9 @@ export function mockLiveFetch(
   const served = new Map<number, number>();
   return async (url, init) => {
     const u = new URL(url, "http://mock.invalid");
+    // The mock is never full, so a page that leaves frees nothing.
+    if (u.pathname.endsWith("/session"))
+      return new Response(null, { status: 204 });
     const history = /\/aircraft\/([^/]+)\/trace$/.exec(u.pathname);
     if (history) {
       options.onTrace?.();

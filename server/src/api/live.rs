@@ -4,8 +4,9 @@
 //!
 //! 1. The query is checked strictly: only `bbox`, `since` and `sel`, each at
 //!    most once. Anything else, including a time parameter, is `400`.
-//! 2. The request's viewer is registered with the [`LiveFeed`], so the
-//!    governor keeps polling while someone watches. When the overview data
+//! 2. The request's viewer is registered with the [`LiveFeed`], which admits
+//!    its session or answers that every slot is taken (`503 at_capacity`), so
+//!    the governor keeps polling while someone watches. When the overview data
 //!    is older than one poll interval, as after idle time, the registration
 //!    has just started an overview poll: the request waits for it, at most
 //!    4 s, so that a returning viewer gets current data instead of the
@@ -28,11 +29,12 @@
 //!
 //! # Viewer id
 //!
-//! The governor counts viewers. A viewer is the `X-Viewer-Id` header when it
+//! Sessions are counted by viewer id. It is the `X-Viewer-Id` header when it
 //! is 1 to 64 characters of `A-Z a-z 0-9 - _`. Otherwise it is a keyed hash
 //! of the client IP address and `User-Agent`; the key is random per process,
-//! and neither value is stored. Behind a reverse proxy every client has the
-//! proxy's address, so clients there should send `X-Viewer-Id`.
+//! and neither value is stored. Clients without the header that share both
+//! values share one session. The id names a page, not a person: nothing stops
+//! one person from holding several slots with several tabs or made-up ids.
 //!
 //! # Deltas with a `bbox`
 //!
@@ -55,18 +57,20 @@
 
 use std::collections::HashMap;
 use std::collections::hash_map::RandomState;
+use std::convert::Infallible;
 use std::fmt::Write as _;
 use std::hash::{BuildHasher, Hash, Hasher};
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::num::NonZeroU32;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use axum::extract::{ConnectInfo, RawQuery, State};
+use axum::body::Body;
+use axum::extract::{ConnectInfo, FromRequestParts, RawQuery, State};
+use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::{Extension, body::Body};
 use jiff::Timestamp;
 
 use super::aircraft::{AircraftSources, LiveFlight, LiveLookup, source};
@@ -77,7 +81,9 @@ use super::status::{
 use super::{ApiError, AppState};
 use crate::domain::{BoundingBox, Callsign, Icao24, Position, PositionSource};
 use crate::live::governor::{Status, Tier};
-use crate::live::{AircraftStore, LiveService, LiveStatus, StatesSource, TrackedAircraft};
+use crate::live::{
+    AircraftStore, AtCapacity, LiveService, LiveStatus, StatesSource, TrackedAircraft,
+};
 
 /// The header a client can send to name itself as a viewer.
 pub const VIEWER_ID_HEADER: &str = "x-viewer-id";
@@ -116,9 +122,26 @@ pub struct LiveResponse {
 /// What `/live` needs from the live service. [`LiveService`] implements it;
 /// tests use a store they fill themselves.
 pub trait LiveFeed: Send + Sync + 'static {
-    /// Records that viewer `id` looks at `view`, with its selected aircraft
-    /// at `selected`.
-    fn register(&self, id: String, view: BoundingBox, selected: Option<Position>);
+    /// Admits the session of viewer `id`, or renews it, and records that it
+    /// looks at `view`, with its selected aircraft at `selected`.
+    ///
+    /// # Errors
+    /// [`AtCapacity`] if it is not active and every slot is taken.
+    fn register(
+        &self,
+        id: String,
+        view: BoundingBox,
+        selected: Option<Position>,
+    ) -> Result<(), AtCapacity>;
+
+    /// Like [`register`](Self::register), for a request without a view.
+    ///
+    /// # Errors
+    /// [`AtCapacity`] if it is not active and every slot is taken.
+    fn admit(&self, id: String) -> Result<(), AtCapacity>;
+
+    /// Ends the session of viewer `id`, if it is active.
+    fn release(&self, id: &str);
 
     /// The current live status: health, intervals and the server time.
     fn live_status(&self) -> LiveStatus;
@@ -136,8 +159,21 @@ pub trait LiveFeed: Send + Sync + 'static {
 }
 
 impl<S: StatesSource> LiveFeed for LiveService<S> {
-    fn register(&self, id: String, view: BoundingBox, selected: Option<Position>) {
-        self.register_viewer(id, view, selected);
+    fn register(
+        &self,
+        id: String,
+        view: BoundingBox,
+        selected: Option<Position>,
+    ) -> Result<(), AtCapacity> {
+        self.register_viewer(id, view, selected)
+    }
+
+    fn admit(&self, id: String) -> Result<(), AtCapacity> {
+        self.admit_session(id)
+    }
+
+    fn release(&self, id: &str) {
+        self.release_session(id);
     }
 
     fn live_status(&self) -> LiveStatus {
@@ -197,6 +233,7 @@ pub fn server_status(live: &LiveStatus) -> ServerStatus {
             overview_s,
             focus_s,
         },
+        sessions: Some(live.sessions),
     }
 }
 
@@ -603,16 +640,12 @@ impl LiveEndpoint {
         }
     }
 
-    fn viewer_id(&self, headers: &HeaderMap, client: Option<SocketAddr>) -> String {
-        if let Some(id) = headers
-            .get(VIEWER_ID_HEADER)
-            .and_then(|v| v.to_str().ok())
-            .filter(|id| is_viewer_id(id))
-        {
-            return format!("v:{id}");
+    fn viewer_id(&self, headers: &HeaderMap, client: Option<&ConnectInfo<SocketAddr>>) -> String {
+        if let Some(id) = named_viewer(headers) {
+            return id;
         }
         let mut hasher = self.viewer_key.build_hasher();
-        client.map(|addr| addr.ip()).hash(&mut hasher);
+        client_address(headers, client).hash(&mut hasher);
         headers
             .get(header::USER_AGENT)
             .map(HeaderValue::as_bytes)
@@ -621,12 +654,83 @@ impl LiveEndpoint {
     }
 }
 
+/// The registry key of the `X-Viewer-Id` header, if it is valid. The prefix
+/// keeps it apart from the hashes.
+fn named_viewer(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get(VIEWER_ID_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .filter(|id| is_viewer_id(id))
+        .map(|id| format!("v:{id}"))
+}
+
+/// The request's viewer id, or `None` on a server without live data, which
+/// has no sessions.
+pub(super) struct RequestViewer(Option<String>);
+
+impl FromRequestParts<AppState> for RequestViewer {
+    type Rejection = Infallible;
+
+    fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> impl Future<Output = Result<Self, Self::Rejection>> + Send {
+        let id = state
+            .live
+            .as_deref()
+            .map(|live| live.viewer_id(&parts.headers, parts.extensions.get()));
+        std::future::ready(Ok(Self(id)))
+    }
+}
+
+impl RequestViewer {
+    /// Admits the viewer's session or renews it, before a handler does work
+    /// or calls upstream for it.
+    pub(super) fn admit(self, state: &AppState) -> Result<(), ApiError> {
+        match (state.live.as_deref(), self.0) {
+            (Some(live), Some(id)) => Ok(live.feed.admit(id)?),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// `DELETE /api/v1/session`: frees the slot of the session that
+/// `X-Viewer-Id` names. Repeating it is no error.
+pub(super) async fn delete_session(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<StatusCode, ApiError> {
+    let id = named_viewer(&headers).ok_or_else(|| {
+        bad("X-Viewer-Id must name the session: 1 to 64 characters of A-Z a-z 0-9 - _".into())
+    })?;
+    if let Some(live) = state.live.as_deref() {
+        live.feed.release(&id);
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
 fn is_viewer_id(id: &str) -> bool {
     (1..=64).contains(&id.len())
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
+
+/// Behind Cloudflare, the visitor's address is the one Cloudflare's
+/// `CF-Connecting-IP` header names: the connection itself comes from the
+/// proxy. Without the header (a local run), the connection's address.
+pub(crate) fn client_address(
+    headers: &HeaderMap,
+    peer: Option<&ConnectInfo<SocketAddr>>,
+) -> Option<IpAddr> {
+    headers
+        .get(CF_CONNECTING_IP)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|ip| ip.trim().parse().ok())
+        .or_else(|| peer.map(|ConnectInfo(addr)| addr.ip()))
+}
+
+const CF_CONNECTING_IP: &str = "cf-connecting-ip";
 
 /// Renders every aircraft of the store's epoch and updates the metadata
 /// change epochs.
@@ -870,16 +974,15 @@ pub(super) async fn get_live(
     State(state): State<AppState>,
     RawQuery(raw): RawQuery,
     headers: HeaderMap,
-    client: Option<Extension<ConnectInfo<SocketAddr>>>,
+    RequestViewer(viewer): RequestViewer,
 ) -> Result<Response, ApiError> {
     let query = parse_query(raw.as_deref())?;
-    let Some(endpoint) = state.live.as_deref() else {
+    let (Some(endpoint), Some(viewer)) = (state.live.as_deref(), viewer) else {
         return Err(ApiError::UpstreamUnavailable {
             message: "live data is not enabled on this server".into(),
             retry_after_s: NonZeroU32::new(60).unwrap_or(NonZeroU32::MIN),
         });
     };
-    let viewer = endpoint.viewer_id(&headers, client.map(|Extension(ConnectInfo(a))| a));
     let view = query.bbox.unwrap_or_else(whole_world);
 
     let selected = query.sel.and_then(|sel| {
@@ -889,7 +992,7 @@ pub(super) async fn get_live(
             .get(sel)
             .map(Row::position)
     });
-    endpoint.feed.register(viewer, view, selected);
+    endpoint.feed.register(viewer, view, selected)?;
     // A viewer after idle time (or the first one) has just woken the poll
     // loop: answer with the data that poll brings, not the old snapshot.
     endpoint.feed.wait_for_current(CURRENT_WAIT).await;
@@ -1084,7 +1187,9 @@ mod tests {
         use super::super::*;
         use crate::domain::{AircraftState, Latitude, Longitude, Snapshot};
         use crate::live::governor::Poll;
-        use crate::live::{Budget, Intervals, LastFetch as ServiceLastFetch, LiveConfig};
+        use crate::live::{
+            Budget, Intervals, LastFetch as ServiceLastFetch, LiveConfig, SessionStats,
+        };
         use crate::opensky::{self, Bucket};
 
         /// Answers every poll with one fresh aircraft, `3c6444` flying `DLH4AB`.
@@ -1134,7 +1239,7 @@ mod tests {
             let service =
                 Arc::new(LiveService::new(OneAircraft, LiveConfig::default(), 7).unwrap());
             let polling = service.spawn();
-            LiveFeed::register(&*service, "test".into(), whole_world(), None);
+            LiveFeed::register(&*service, "test".into(), whole_world(), None).unwrap();
             tokio::time::timeout(Duration::from_secs(5), async {
                 while service.epoch() == 0 {
                     tokio::time::sleep(Duration::from_millis(5)).await;
@@ -1189,7 +1294,7 @@ mod tests {
                 },
                 next_poll_s: 120,
                 epoch: 9,
-                viewers: 1,
+                sessions: SessionStats::default(),
             };
             let status = server_status(&live);
             assert_eq!(status.health, LiveHealth::Degraded);

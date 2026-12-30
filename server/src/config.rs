@@ -22,7 +22,8 @@
 //! | `LIVE_OVERVIEW_INTERVAL_SECS` | no | Seconds between global polls at the full rate, at least 5 (default 30) |
 //! | `LIVE_FOCUS_INTERVAL_SECS` | no | Seconds between focus-box polls at the full rate, at least 5 (default 10) |
 //! | `LIVE_CREDIT_RESERVE` | no | OpenSky states credits that scheduled polls never use, below the daily budget (default 400) |
-//! | `LIVE_IDLE_TIMEOUT_SECS` | no | Seconds after which an unseen viewer stops counting, a positive integer (default 90); never less than 1.25 times the current overview interval |
+//! | `LIVE_IDLE_TIMEOUT_SECS` | no | A session's lease: seconds after which an unseen page stops counting, a positive integer (default 90); never less than 1.25 times the current overview interval |
+//! | `LIVE_MAX_SESSIONS` | no | Active sessions served at once, a positive integer (default 100); a further one gets `503 at_capacity` |
 //! | `LIVE_MAX_POSITION_AGE_SECS` | no | Oldest position the store accepts, in seconds, a positive integer (default 60) |
 //! | `HTTP_BIND_ADDR` | no | Address the HTTP server listens on (default `127.0.0.1:8080`) |
 //! | `ENRICHMENT_DATA_DIR` | no | Folder of static enrichment data from `just enrichment-data` (default `data`, relative to the working directory, so `server/data` under `just serve`) |
@@ -337,6 +338,9 @@ fn read_live<F: Fn(&str) -> Result<String, VarError>>(reader: &mut Reader<F>) ->
     }
     if let Some(age) = reader.optional_parsed("LIVE_MAX_POSITION_AGE_SECS", parse_positive_secs) {
         live.store.max_position_age = age;
+    }
+    if let Some(limit) = reader.optional_parsed("LIVE_MAX_SESSIONS", parse_capacity) {
+        live.max_sessions = limit;
     }
     // The checks above cover every variable; this catches a combination
     // the governor still rejects.
@@ -684,6 +688,7 @@ mod tests {
             ("LIVE_FOCUS_INTERVAL_SECS", "15"),
             ("LIVE_CREDIT_RESERVE", "800"),
             ("LIVE_IDLE_TIMEOUT_SECS", "120"),
+            ("LIVE_MAX_SESSIONS", "25"),
             ("LIVE_MAX_POSITION_AGE_SECS", "45"),
         ]);
         let live = load(&vars).unwrap().live;
@@ -696,11 +701,14 @@ mod tests {
         assert_eq!(live.governor.reserve, 800);
         assert_eq!(live.governor.idle_timeout, SignedDuration::from_secs(120));
         assert_eq!(live.store.max_position_age, SignedDuration::from_secs(45));
+        assert_eq!(live.max_sessions.get(), 25);
     }
 
     #[test]
     fn live_settings_default_to_the_library_defaults() {
-        assert_eq!(load(&required()).unwrap().live, LiveConfig::default());
+        let live = load(&required()).unwrap().live;
+        assert_eq!(live, LiveConfig::default());
+        assert_eq!(live.max_sessions.get(), 100);
     }
 
     #[test]
@@ -712,6 +720,7 @@ mod tests {
             ("LIVE_CREDIT_RESERVE", "4000"),
             ("LIVE_IDLE_TIMEOUT_SECS", "0"),
             ("LIVE_MAX_POSITION_AGE_SECS", "-1"),
+            ("LIVE_MAX_SESSIONS", "0"),
         ]);
         let error = load(&vars).unwrap_err();
 
@@ -723,6 +732,7 @@ mod tests {
                 "LIVE_CREDIT_RESERVE",
                 "LIVE_IDLE_TIMEOUT_SECS",
                 "LIVE_MAX_POSITION_AGE_SECS",
+                "LIVE_MAX_SESSIONS",
             ]
         );
     }

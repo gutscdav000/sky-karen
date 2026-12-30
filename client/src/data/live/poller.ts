@@ -17,6 +17,10 @@
 // (F-25). A request under way may finish, but nothing is scheduled after it.
 // `show()` polls at once, or when a backoff or `Retry-After` ends.
 //
+// A full server (`at_capacity`) is asked again after `Retry-After` or the
+// backoff, plus a random part of up to half of it: at most 90 s. The jitter
+// keeps pages that were rejected together from coming back together.
+//
 // Nothing ends the loop but `stop()` (B-6): a request without an answer is
 // aborted after `requestTimeoutS`, and an `onEvent` that throws counts as a
 // failed poll. Both wait out the backoff, then poll again.
@@ -43,7 +47,12 @@ export interface PollerTiming {
   refreshDebounceS: number;
   /** Give up on a request without an answer after this long, seconds. Default 15. */
   requestTimeoutS: number;
+  /** A number from 0 to 1 for the jitter of capacity retries. Default Math.random. */
+  random: () => number;
 }
+
+/** The longest random part of a capacity retry, as a share of its wait. */
+const CAPACITY_JITTER = 0.5;
 
 export const DEFAULT_POLLER_TIMING: Readonly<PollerTiming> = Object.freeze({
   backoffBaseS: 2,
@@ -52,6 +61,7 @@ export const DEFAULT_POLLER_TIMING: Readonly<PollerTiming> = Object.freeze({
   catchUpS: 2,
   refreshDebounceS: 0.4,
   requestTimeoutS: 15,
+  random: Math.random,
 });
 
 /** Seconds to wait after `failures` failed requests in a row (1 or more). */
@@ -71,6 +81,10 @@ function parseBBox(sent: string): BBox {
 
 /** Why a poll failed. Status 0 with code `unknown`: `onEvent` threw. */
 export type PollFailure = Extract<LiveResult, { kind: "error" | "network" }>;
+
+/** The server is full: no failure, and no rate limit. */
+export const atCapacity = (r: PollFailure): boolean =>
+  r.kind === "error" && r.code === "at_capacity";
 
 export type PollEvent =
   | {
@@ -277,10 +291,12 @@ export class LivePoller {
   private failed(result: PollFailure): number {
     this.failures++;
     this.behind = 0;
-    const retryInS = Math.max(
+    let retryInS = Math.max(
       backoffS(this.failures, this.timing),
       result.kind === "error" ? (result.retryAfterS ?? 0) : 0,
     );
+    if (atCapacity(result))
+      retryInS *= 1 + CAPACITY_JITTER * this.timing.random();
     this.notBeforeS = this.now() + retryInS;
     this.onEvent({ kind: "failure", result, retryInS });
     return retryInS;

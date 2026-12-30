@@ -3,8 +3,10 @@
 //!
 //! [`LiveService`] owns three things:
 //!
-//! - the **demand registry**: one [`Viewer`] per client id, dropped after the
-//!   governor's idle timeout;
+//! - the **session registry**: the active pages, at most
+//!   [`LiveConfig::max_sessions`], each dropped when it is released or not
+//!   seen for its lease, the governor's idle timeout. The governor polls for
+//!   what they look at;
 //! - the **governor**, which decides what to poll and when;
 //! - the **live data** ([`LiveData`]): the store, which the HTTP layer
 //!   reads, and the trails: the samples each ingest accepted, thinned and
@@ -28,6 +30,7 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
+use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
@@ -38,8 +41,8 @@ use tokio::task::{self, JoinHandle, JoinSet};
 use super::data::{LiveData, LockedData};
 use super::governor::{
     Governor, GovernorConfig, InvalidConfig, Lane, Outcome, Poll, SeededJitter, Status, Tier,
-    Viewer,
 };
+use super::sessions::{AtCapacity, DEFAULT_MAX_SESSIONS, Demand, SessionStats, Sessions};
 use super::store::{AircraftStore, Changes, StoreConfig};
 use super::trail::{TrailConfig, TrailPoint};
 use crate::domain::{BoundingBox, Icao24, Position, Snapshot};
@@ -83,7 +86,7 @@ impl Clock for SystemClock {
 }
 
 /// The settings of a [`LiveService`].
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct LiveConfig {
     /// Polling and budget settings.
     pub governor: GovernorConfig,
@@ -91,6 +94,19 @@ pub struct LiveConfig {
     pub store: StoreConfig,
     /// Live trail thinning, window and caps.
     pub trail: TrailConfig,
+    /// The most sessions served at once.
+    pub max_sessions: NonZeroUsize,
+}
+
+impl Default for LiveConfig {
+    fn default() -> Self {
+        Self {
+            governor: GovernorConfig::default(),
+            store: StoreConfig::default(),
+            trail: TrailConfig::default(),
+            max_sessions: DEFAULT_MAX_SESSIONS,
+        }
+    }
 }
 
 /// What [`LiveService::status`] reports: the fields of the `/status` contract.
@@ -120,8 +136,8 @@ pub struct LiveStatus {
     pub next_poll_s: u32,
     /// The store's epoch.
     pub epoch: u64,
-    /// Viewers seen within the idle timeout.
-    pub viewers: usize,
+    /// The active sessions and the session counts.
+    pub sessions: SessionStats,
 }
 
 /// The credit budget of one bucket.
@@ -160,19 +176,17 @@ pub struct Intervals {
     pub focus: Option<SignedDuration>,
 }
 
-/// Demand registry, governor and poll records, under one lock.
+/// Session registry, governor and poll records, under one lock.
 struct Control {
     governor: Governor,
-    viewers: HashMap<String, Viewer>,
+    sessions: Sessions,
     last_fetch: LastFetch,
     last_overview_success: Option<Timestamp>,
 }
 
 impl Control {
-    fn drop_idle_viewers(&mut self, now: Timestamp) {
-        let idle_timeout = self.governor.idle_timeout(now);
-        self.viewers
-            .retain(|_, viewer| now.duration_since(viewer.last_seen) < idle_timeout);
+    fn expire_sessions(&mut self, now: Timestamp) {
+        self.sessions.expire(now, self.governor.idle_timeout(now));
     }
 }
 
@@ -217,7 +231,7 @@ impl<S: StatesSource> LiveService<S> {
             clock: Box::new(clock),
             control: Mutex::new(Control {
                 governor,
-                viewers: HashMap::new(),
+                sessions: Sessions::new(config.max_sessions),
                 last_fetch: LastFetch::default(),
                 last_overview_success: None,
             }),
@@ -242,34 +256,50 @@ impl<S: StatesSource> LiveService<S> {
     }
 
     /// Records that viewer `id` looks at `view`, with `selected` the position
-    /// of its selected aircraft, now. A viewer counts until it is not seen for
-    /// the governor's idle timeout. A new or changed viewer wakes the loop,
-    /// so a first viewer gets its cold-start poll at once.
+    /// of its selected aircraft, now. This admits the viewer's session, or
+    /// renews its lease: it counts until it is released or not seen for the
+    /// governor's idle timeout. A new or changed viewer wakes the loop, so a
+    /// first viewer gets its cold-start poll at once.
     ///
     /// A view that crosses the antimeridian must be cut to one side first.
+    ///
+    /// # Errors
+    /// [`AtCapacity`] if the session is not active and every slot is taken.
+    /// The viewer is then not recorded and causes no poll.
     pub fn register_viewer(
         &self,
         id: impl Into<String>,
         view: BoundingBox,
         selected: Option<Position>,
-    ) {
+    ) -> Result<(), AtCapacity> {
+        self.admit(id.into(), Some((view, selected)))
+    }
+
+    /// Admits session `id`, or renews its lease, for a request that asks for
+    /// no live positions. What the session looks at stays as it is.
+    ///
+    /// # Errors
+    /// [`AtCapacity`] if the session is not active and every slot is taken.
+    pub fn admit_session(&self, id: impl Into<String>) -> Result<(), AtCapacity> {
+        self.admit(id.into(), None)
+    }
+
+    /// Frees the slot of session `id` at once. Does nothing if it has none.
+    pub fn release_session(&self, id: &str) {
+        self.lock_control().sessions.release(id);
+    }
+
+    fn admit(&self, id: String, demand: Option<Demand>) -> Result<(), AtCapacity> {
         let now = self.now();
-        let viewer = Viewer {
-            view,
-            selected,
-            last_seen: now,
-        };
         let changed = {
             let mut control = self.lock_control();
-            control.drop_idle_viewers(now);
-            match control.viewers.insert(id.into(), viewer) {
-                None => true,
-                Some(old) => old.view != view || old.selected != selected,
-            }
+            let lease = control.governor.idle_timeout(now);
+            control.sessions.admit(id, demand, now, lease)?
         };
         if changed {
             self.wake.notify_one();
         }
+        Ok(())
     }
 
     /// Waits, at most `limit`, for the overview data to become current: no
@@ -355,7 +385,7 @@ impl<S: StatesSource> LiveService<S> {
         let now = self.now();
         let epoch = self.epoch();
         let mut control = self.lock_control();
-        control.drop_idle_viewers(now);
+        control.expire_sessions(now);
         let governor = &control.governor;
         let config = governor.config();
         let governor_status = governor.status(now);
@@ -387,7 +417,7 @@ impl<S: StatesSource> LiveService<S> {
             },
             next_poll_s: whole_seconds_up(overview),
             epoch,
-            viewers: control.viewers.len(),
+            sessions: control.sessions.stats(),
         }
     }
 
@@ -405,8 +435,8 @@ impl<S: StatesSource> LiveService<S> {
             let now = self.now();
             let decision = {
                 let mut control = self.lock_control();
-                control.drop_idle_viewers(now);
-                let viewers: Vec<Viewer> = control.viewers.values().copied().collect();
+                control.expire_sessions(now);
+                let viewers = control.sessions.viewers();
                 control.governor.decide(now, &viewers)
             };
             for poll in decision.polls() {
