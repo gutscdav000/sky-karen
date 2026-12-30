@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::http::Uri;
-use axum::routing::get;
+use axum::routing::{delete, get};
 use tokio::net::TcpListener;
 use tower_http::compression::CompressionLayer;
 use tower_http::trace::TraceLayer;
@@ -25,6 +25,7 @@ use crate::enrichment::{RoutePlausibility, StaticData};
 
 pub use aircraft::{LiveFlight, LiveLookup, NoLiveData, source};
 pub use error::ApiError;
+pub(crate) use live::client_address;
 pub use live::{LiveFeed, LiveResponse, VIEWER_ID_HEADER, server_status};
 pub use meta::{LiveMeta, live_meta};
 pub use routeset::{RouteSource, RoutesetCacheSettings};
@@ -145,6 +146,7 @@ pub fn router(state: AppState) -> Router {
 pub fn routes(state: AppState) -> Router {
     Router::new()
         .route("/api/v1/live", get(live::get_live))
+        .route("/api/v1/session", delete(live::delete_session))
         .route("/api/v1/status", get(status::get_status))
         .route("/api/v1/aircraft/{icao24}", get(aircraft::get_aircraft))
         .route("/api/v1/aircraft/{icao24}/trace", get(trace::get_trace))

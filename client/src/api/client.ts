@@ -60,15 +60,42 @@ export type TraceApiResult =
 export class ApiClient {
   private readonly fetch: Fetch;
   /**
-   * Sent as X-Viewer-Id on /live requests, so the server counts this page as
-   * one viewer even behind a proxy. Random per client, so per page load.
+   * Sent as X-Viewer-Id, so the server counts this page as one session. Random
+   * per client, so per page load, and new after each `release()`.
    */
-  private readonly viewerId = randomViewerId();
+  private viewerId = randomViewerId();
+  /** A request named `viewerId`, so the server may hold a slot for it. */
+  private admitted = false;
   constructor(
     private readonly base = "/api/v1",
     fetchFn?: Fetch,
   ) {
     this.fetch = fetchFn ?? ((url, init) => globalThis.fetch(url, init));
+  }
+
+  private sessionHeaders(): Record<string, string> {
+    this.admitted = true;
+    return { Accept: "application/json", "X-Viewer-Id": this.viewerId };
+  }
+
+  /**
+   * Gives this page's session slot back, at best effort: `keepalive` lets the
+   * request outlive the page, and if it is lost the server ends the session
+   * when its lease does. Repeated calls send nothing. The next request opens
+   * a new session under a new id, so a release that arrives late cannot end
+   * it. The server answers `session_released` to a request of the old id that
+   * arrives after the release.
+   */
+  release(): void {
+    if (!this.admitted) return;
+    const headers = { "X-Viewer-Id": this.viewerId };
+    this.admitted = false;
+    this.viewerId = randomViewerId();
+    this.fetch(`${this.base}/session`, {
+      method: "DELETE",
+      headers,
+      keepalive: true,
+    }).catch(() => {});
   }
 
   async live(request: LiveRequest = {}): Promise<LiveResult> {
@@ -77,10 +104,7 @@ export class ApiClient {
     if (request.since !== undefined) q.set("since", String(request.since));
     if (request.sel !== undefined) q.set("sel", request.sel);
     const query = q.toString();
-    const headers: Record<string, string> = {
-      Accept: "application/json",
-      "X-Viewer-Id": this.viewerId,
-    };
+    const headers = this.sessionHeaders();
     if (request.etag) headers["If-None-Match"] = request.etag;
     let response: Response;
     try {
@@ -125,7 +149,7 @@ export class ApiClient {
     try {
       response = await this.fetch(
         `${this.base}/aircraft/${encodeURIComponent(icao24)}`,
-        { headers: { Accept: "application/json" } },
+        { headers: this.sessionHeaders() },
       );
     } catch (e) {
       return { kind: "network", message: String((e as Error)?.message ?? e) };
@@ -157,7 +181,7 @@ export class ApiClient {
     try {
       response = await this.fetch(
         `${this.base}/aircraft/${encodeURIComponent(icao24)}/trace`,
-        { headers: { Accept: "application/json" } },
+        { headers: this.sessionHeaders() },
       );
     } catch (e) {
       return { kind: "network", message: String((e as Error)?.message ?? e) };
@@ -284,8 +308,10 @@ function randomViewerId(): string {
 const ERROR_CODES: readonly string[] = [
   "bad_request",
   "not_found",
+  "session_released",
   "upstream_unavailable",
   "budget_exhausted",
+  "at_capacity",
 ];
 
 /** The `Retry-After` header as a positive number of seconds, if present. */

@@ -8,8 +8,10 @@ use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use thiserror::Error;
 
+use crate::live::NotAdmitted;
+
 /// An error that a handler returns. It renders as the contract's `Error`
-/// (400, 404) or `ErrorUnavailable` (503) body.
+/// (400, 404, 409) or `ErrorUnavailable` (503) body.
 ///
 /// The 503 variants always carry a retry delay, so the `Retry-After` header
 /// and `error.retry_after_s` are always present on a 503, as the contract
@@ -23,6 +25,10 @@ pub enum ApiError {
     /// `404 not_found`: the resource or route does not exist.
     #[error("not found: {0}")]
     NotFound(String),
+
+    /// `409 session_released`: the request's session has given its slot back.
+    #[error("session released")]
+    SessionReleased,
 
     /// `503 upstream_unavailable`: the upstream provider failed and the
     /// server has no usable data.
@@ -43,6 +49,29 @@ pub enum ApiError {
         /// Seconds before a retry can succeed.
         retry_after_s: NonZeroU32,
     },
+
+    /// `503 at_capacity`: every session slot is taken, and the request's
+    /// session holds none.
+    #[error("at capacity")]
+    AtCapacity,
+}
+
+/// Seconds a rejected client waits before it asks again. Slots free up at
+/// any time, when a page is hidden or a lease ends; a retry costs the server
+/// one map lookup. Clients add their own backoff and jitter.
+const AT_CAPACITY_RETRY_S: NonZeroU32 = NonZeroU32::new(15).unwrap();
+
+const AT_CAPACITY_MESSAGE: &str = "Sky Karen is at capacity right now. Please try again shortly.";
+
+const SESSION_RELEASED_MESSAGE: &str = "This session was released. Use a new X-Viewer-Id.";
+
+impl From<NotAdmitted> for ApiError {
+    fn from(reason: NotAdmitted) -> Self {
+        match reason {
+            NotAdmitted::AtCapacity => Self::AtCapacity,
+            NotAdmitted::Released => Self::SessionReleased,
+        }
+    }
 }
 
 impl ApiError {
@@ -52,7 +81,8 @@ impl ApiError {
         match self {
             Self::BadRequest(_) => StatusCode::BAD_REQUEST,
             Self::NotFound(_) => StatusCode::NOT_FOUND,
-            Self::UpstreamUnavailable { .. } | Self::BudgetExhausted { .. } => {
+            Self::SessionReleased => StatusCode::CONFLICT,
+            Self::UpstreamUnavailable { .. } | Self::BudgetExhausted { .. } | Self::AtCapacity => {
                 StatusCode::SERVICE_UNAVAILABLE
             }
         }
@@ -64,14 +94,17 @@ impl ApiError {
         match self {
             Self::BadRequest(_) => "bad_request",
             Self::NotFound(_) => "not_found",
+            Self::SessionReleased => "session_released",
             Self::UpstreamUnavailable { .. } => "upstream_unavailable",
             Self::BudgetExhausted { .. } => "budget_exhausted",
+            Self::AtCapacity => "at_capacity",
         }
     }
 
     fn parts(&self) -> (&str, Option<NonZeroU32>) {
         match self {
             Self::BadRequest(message) | Self::NotFound(message) => (message, None),
+            Self::SessionReleased => (SESSION_RELEASED_MESSAGE, None),
             Self::UpstreamUnavailable {
                 message,
                 retry_after_s,
@@ -80,6 +113,7 @@ impl ApiError {
                 message,
                 retry_after_s,
             } => (message, Some(*retry_after_s)),
+            Self::AtCapacity => (AT_CAPACITY_MESSAGE, Some(AT_CAPACITY_RETRY_S)),
         }
     }
 }
@@ -180,11 +214,13 @@ mod tests {
                 "budget_exhausted",
                 3600,
             ),
+            (ApiError::AtCapacity, "at_capacity", 15),
         ];
         for (error, code, seconds) in cases {
             let message = match &error {
                 ApiError::UpstreamUnavailable { message, .. }
                 | ApiError::BudgetExhausted { message, .. } => message.clone(),
+                ApiError::AtCapacity => AT_CAPACITY_MESSAGE.into(),
                 _ => unreachable!(),
             };
             let (status, retry, body) = render(error).await;

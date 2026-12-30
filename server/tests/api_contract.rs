@@ -248,6 +248,7 @@ fn the_validator_accepts_the_fixtures_and_rejects_a_broken_one() {
     );
     assert_valid(&contract, "Error", &fixture("error-not_found.json"));
     assert_valid(&contract, "Error", &fixture("error-bad_request.json"));
+    assert_valid(&contract, "Error", &fixture("error-session_released.json"));
     let trace = fixture("trace.json");
     assert_valid(&contract, "TraceResponse", &trace);
     for name in [
@@ -260,6 +261,7 @@ fn the_validator_accepts_the_fixtures_and_rejects_a_broken_one() {
     for name in [
         "error-upstream_unavailable.json",
         "error-budget_exhausted.json",
+        "error-at_capacity.json",
     ] {
         assert_valid(&contract, "ErrorUnavailable", &fixture(name));
     }
@@ -359,9 +361,12 @@ async fn status_matches_the_contract() {
 
     let Some(contract) = contract() else { return };
     assert_valid(&contract, "StatusResponse", &body);
+    // No live service here, so no sessions; `capacity.rs` checks them.
+    let mut expected = fixture("status.json");
+    expected.as_object_mut().unwrap().remove("sessions");
     assert_eq!(
         top_and_nested_keys(&body),
-        top_and_nested_keys(&fixture("status.json")),
+        top_and_nested_keys(&expected),
         "the status body has the same fields as the fixture"
     );
 }

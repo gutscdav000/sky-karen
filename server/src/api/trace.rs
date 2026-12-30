@@ -50,7 +50,7 @@ use serde::Serialize;
 use tokio::sync::OnceCell;
 
 use super::aircraft::{parse_icao24, source};
-use super::live::whole_seconds_up;
+use super::live::{RequestViewer, whole_seconds_up};
 use super::status::{BudgetStatus, unix_seconds};
 use super::{ApiError, AppState};
 use crate::adsblol::{self, Altitude, Trace, TracePoint, TraceSpan};
@@ -364,6 +364,7 @@ pub(super) async fn get_trace(
     State(state): State<AppState>,
     Path(raw): Path<String>,
     RawQuery(query): RawQuery,
+    viewer: RequestViewer,
 ) -> Result<Response, ApiError> {
     if query.is_some_and(|q| !q.is_empty()) {
         return Err(ApiError::BadRequest(
@@ -371,6 +372,7 @@ pub(super) async fn get_trace(
         ));
     }
     let icao24 = parse_icao24(&raw)?;
+    viewer.admit(&state)?;
     let Some(lookup) = state.trace.as_deref() else {
         return Err(ApiError::UpstreamUnavailable {
             message: "the trace endpoint is not configured".into(),

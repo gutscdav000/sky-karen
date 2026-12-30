@@ -79,7 +79,9 @@ async fn a_first_viewer_gets_a_global_poll_whose_rows_reach_the_store() {
     mount_states(&server, ok, 1).await;
     let (service, task) = start(&server);
 
-    service.register_viewer("viewer-1", north_america(), None);
+    service
+        .register_viewer("viewer-1", north_america(), None)
+        .unwrap();
     let status = wait_for(&service, |status| status.epoch == 1).await;
 
     assert_eq!(service.read_store(sky_karen::live::AircraftStore::len), 3);
@@ -108,7 +110,9 @@ async fn a_429_pauses_the_lane_and_degrades_the_status() {
     mount_states(&server, limited, 1).await;
     let (service, task) = start(&server);
 
-    service.register_viewer("viewer-1", north_america(), None);
+    service
+        .register_viewer("viewer-1", north_america(), None)
+        .unwrap();
     let status = wait_for(&service, |status| status.last_fetch.ok == Some(false)).await;
 
     assert_eq!(status.governor_status, Status::Degraded);
@@ -160,7 +164,9 @@ async fn a_poll_that_never_reached_opensky_is_not_charged() {
     );
     let task = service.spawn();
 
-    service.register_viewer("viewer-1", north_america(), None);
+    service
+        .register_viewer("viewer-1", north_america(), None)
+        .unwrap();
     let status = wait_for(&service, |status| status.last_fetch.ok == Some(false)).await;
 
     assert_eq!(status.budgets[0].ledger_spent, 0);
@@ -176,7 +182,9 @@ async fn a_poll_that_opensky_answered_with_a_server_error_is_charged() {
     mount_states(&server, ResponseTemplate::new(503), 1).await;
     let (service, task) = start(&server);
 
-    service.register_viewer("viewer-1", north_america(), None);
+    service
+        .register_viewer("viewer-1", north_america(), None)
+        .unwrap();
     let status = wait_for(&service, |status| status.last_fetch.ok == Some(false)).await;
 
     assert_eq!(status.budgets[0].ledger_spent, 4, "the global poll's cost");

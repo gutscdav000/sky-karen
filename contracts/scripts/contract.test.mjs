@@ -39,7 +39,7 @@ test('the spec references one fixture per required case', () => {
   for (const name of [
     'live-full', 'live-delta', 'live-stale', 'live-degraded', 'live-emergency', 'aircraft', 'aircraft-no-route',
     'status', 'trace', 'trace-stale-budget', 'trace-stale-upstream', 'error-bad_request', 'error-not_found', 'error-upstream_unavailable',
-    'error-budget_exhausted',
+    'error-budget_exhausted', 'error-at_capacity', 'error-session_released',
   ]) {
     assert.ok(files.includes(`fixtures/v1/${name}.json`), `missing ${name}`);
   }

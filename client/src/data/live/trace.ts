@@ -36,7 +36,7 @@ export function toTrace(body: TraceResponse): Trace {
 
 /** Request one trace and map every answer to a TraceResult. */
 export async function loadTrace(
-  client: ApiClient,
+  client: Pick<ApiClient, "trace">,
   icao24: string,
 ): Promise<TraceResult> {
   const r = await client.trace(icao24);

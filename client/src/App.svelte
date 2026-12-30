@@ -77,8 +77,9 @@
   let controls = $state<HTMLDivElement>();
   // No polling while the tab is hidden (F-25); back from sleep or a
   // background tab, the source gets fresh data (B-4). Before connect(), so a
-  // page that loads hidden makes no request.
-  onMount(() => followVisibility(document, app.source));
+  // page that loads hidden makes no request. A hidden page also gives its
+  // session slot back.
+  onMount(() => followVisibility(document, app.source, window));
   onMount(() => app.connect());
   // Emergency squawks (F-22): live sources only, and no sound in a benchmark.
   const emergencies =

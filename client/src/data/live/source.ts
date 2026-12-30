@@ -34,7 +34,9 @@ import {
 import type { MotionEngine, MotionMode } from "../../motion/engine.ts";
 import { WorkerMotion, type WorkerLike } from "../../motion/worker/client.ts";
 import {
+  atCapacity,
   LivePoller,
+  sessionReleased,
   type PollEvent,
   type PollerTiming,
   type Timer,
@@ -299,13 +301,17 @@ export class LiveSource implements FlightSource {
   /** Inside `frame`: tell listeners later; see `emit`. */
   private inFrame = false;
   private emitQueued = false;
+  /** While paused: settles at `resume()`. */
+  private paused: { until: Promise<void>; end: () => void } | undefined;
 
   constructor(options: LiveSourceOptions) {
     this.label = options.label;
     this.fixedPollS = options.fixedPollS ?? false;
     this.client = options.client;
     this.now = options.now ?? (() => Date.now() / 1000);
-    this.aircraft = new AircraftDetailsCache(options.client);
+    this.aircraft = new AircraftDetailsCache({
+      aircraft: (icao24) => this.whileShown(() => this.client.aircraft(icao24)),
+    });
     const ports = (options.wrap ?? ((p) => p))({
       api: options.client,
       onPoll: (e) => this.onPoll(e),
@@ -438,9 +444,19 @@ export class LiveSource implements FlightSource {
     this.poller.refresh();
   }
 
-  /** The page is hidden: no request starts until `resume()` (F-25). */
+  /**
+   * The page is hidden or left: no request starts until `resume()` (F-25),
+   * and the server can give the session's slot to another page. Details and
+   * history asked for meanwhile wait: any request would take a slot again.
+   */
   pause(): void {
+    if (!this.paused) {
+      let end = () => {};
+      const until = new Promise<void>((resolve) => (end = resolve));
+      this.paused = { until, end };
+    }
     this.poller.hide();
+    this.client.release();
   }
 
   /**
@@ -468,6 +484,8 @@ export class LiveSource implements FlightSource {
       this.poller.snapshot();
     }
     this.poller.show();
+    this.paused?.end();
+    this.paused = undefined;
   }
 
   subscribe(listener: () => void): () => void {
@@ -475,18 +493,40 @@ export class LiveSource implements FlightSource {
     if (this.listeners.size === 1) this.poller.start();
     return () => {
       this.listeners.delete(listener);
-      if (this.listeners.size === 0) this.poller.stop();
+      if (this.listeners.size > 0) return;
+      this.poller.stop();
+      this.client.release();
     };
   }
 
   details(icao24: string): Promise<DetailsResult> {
+    // Asks again after the wait: the page can be hidden once more by then.
+    if (this.paused) return this.paused.until.then(() => this.details(icao24));
     // With the callsign the feed reports now, so details fetched for an
     // earlier flight of this aircraft are looked up again.
     return this.aircraft.get(icao24, this.callsignNow(icao24));
   }
 
   trace(icao24: string): Promise<TraceResult> {
-    return loadTrace(this.client, icao24);
+    return loadTrace(
+      { trace: (id) => this.whileShown(() => this.client.trace(id)) },
+      icao24,
+    );
+  }
+
+  /**
+   * Asks once the page is shown. If the page was hidden before the request
+   * reached the server, asks again for the new session, twice at most.
+   */
+  private async whileShown<R extends { kind: string; code?: string }>(
+    ask: () => Promise<R>,
+  ): Promise<R> {
+    for (let retries = 2; ; retries--) {
+      while (this.paused) await this.paused.until;
+      const result = await ask();
+      const closed = this.listeners.size === 0;
+      if (!sessionReleased(result) || closed || retries === 0) return result;
+    }
   }
 
   loadedDetails(icao24: string): AircraftDetails | undefined {
@@ -503,7 +543,7 @@ export class LiveSource implements FlightSource {
   onPoll(e: PollEvent): void {
     if (e.kind === "not-modified") {
       // Same data as before: restore its status after a failure.
-      if (this.state.status === "error")
+      if (this.state.status === "error" || this.state.status === "capacity")
         this.publish({
           status: this.serverStatus,
           tier: this.state.tier,
@@ -514,6 +554,15 @@ export class LiveSource implements FlightSource {
     }
     if (e.kind === "failure") {
       const r = e.result;
+      const retry = `${Math.round(e.retryInS)} s`;
+      if (atCapacity(r)) {
+        this.publish({
+          ...this.state,
+          status: "capacity",
+          message: `Please try again shortly. This page retries in ${retry}.`,
+        });
+        return;
+      }
       const what =
         r.kind === "network"
           ? `Network error: ${r.message}`
@@ -523,7 +572,7 @@ export class LiveSource implements FlightSource {
       this.publish({
         ...this.state,
         status: "error",
-        message: `${what}. Retry in ${Math.round(e.retryInS)} s.`,
+        message: `${what}. Retry in ${retry}.`,
       });
       return;
     }

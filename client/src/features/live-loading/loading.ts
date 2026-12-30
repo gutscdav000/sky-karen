@@ -3,12 +3,12 @@ import type { FeedState } from "../../domain/source.ts";
 /** What the live loading overlay says. */
 export interface LoadingText {
   /** For styling: the feed's situation. */
-  state: "connecting" | "fetching" | "stale" | "error";
+  state: "connecting" | "fetching" | "stale" | "error" | "capacity";
   title: string;
   detail: string;
 }
 
-/** The overlay text for a feed that has no up-to-date aircraft to draw yet. */
+/** The overlay text for a feed that has nothing up to date, or no slot. */
 export function loadingText(feed: FeedState): LoadingText {
   switch (feed.status) {
     case "connecting":
@@ -22,6 +22,12 @@ export function loadingText(feed: FeedState): LoadingText {
         state: "error",
         title: "Live data unavailable",
         detail: feed.message ?? "The server did not answer. Retrying.",
+      };
+    case "capacity":
+      return {
+        state: "capacity",
+        title: "Sky Karen is at capacity right now.",
+        detail: feed.message ?? "Please try again shortly.",
       };
     case "stale":
       return {

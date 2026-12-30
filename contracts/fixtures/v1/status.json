@@ -9,5 +9,6 @@
   ],
   "last_fetch": { "at": 1797432601.2, "ok": true, "success_at": 1797432601.2 },
   "intervals": { "overview_s": 30, "focus_s": 10 },
+  "sessions": { "limit": 100, "active": 12, "admitted": 45, "released": 28, "expired": 5, "rejected": 0 },
   "build": { "version": "0.1.0", "commit": "efc4736" }
 }

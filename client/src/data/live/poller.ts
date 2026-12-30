@@ -15,7 +15,15 @@
 //
 // While the page is hidden, between `hide()` and `show()`, no request starts
 // (F-25). A request under way may finish, but nothing is scheduled after it.
-// `show()` polls at once, or when a backoff or `Retry-After` ends.
+// `show()` polls at once, or when a backoff or `Retry-After` ends; if a
+// request from before the hide is still under way, right after it.
+//
+// A full server (`at_capacity`) is asked again after `Retry-After` or the
+// backoff, plus a random part of up to half of it: at most 90 s. The jitter
+// keeps pages that were rejected together from coming back together.
+//
+// A poll that arrives after its page gave the session back (`session_released`)
+// is no failure: the next one names the page's new session.
 //
 // Nothing ends the loop but `stop()` (B-6): a request without an answer is
 // aborted after `requestTimeoutS`, and an `onEvent` that throws counts as a
@@ -43,7 +51,12 @@ export interface PollerTiming {
   refreshDebounceS: number;
   /** Give up on a request without an answer after this long, seconds. Default 15. */
   requestTimeoutS: number;
+  /** A number from 0 to 1 for the jitter of capacity retries. Default Math.random. */
+  random: () => number;
 }
+
+/** The longest random part of a capacity retry, as a share of its wait. */
+const CAPACITY_JITTER = 0.5;
 
 export const DEFAULT_POLLER_TIMING: Readonly<PollerTiming> = Object.freeze({
   backoffBaseS: 2,
@@ -52,6 +65,7 @@ export const DEFAULT_POLLER_TIMING: Readonly<PollerTiming> = Object.freeze({
   catchUpS: 2,
   refreshDebounceS: 0.4,
   requestTimeoutS: 15,
+  random: Math.random,
 });
 
 /** Seconds to wait after `failures` failed requests in a row (1 or more). */
@@ -71,6 +85,14 @@ function parseBBox(sent: string): BBox {
 
 /** Why a poll failed. Status 0 with code `unknown`: `onEvent` threw. */
 export type PollFailure = Extract<LiveResult, { kind: "error" | "network" }>;
+
+/** The server is full: no failure, and no rate limit. */
+export const atCapacity = (r: PollFailure): boolean =>
+  r.kind === "error" && r.code === "at_capacity";
+
+/** The request's session was given back before the server saw the request. */
+export const sessionReleased = (r: { kind: string; code?: string }): boolean =>
+  r.code === "session_released";
 
 export type PollEvent =
   | {
@@ -119,6 +141,8 @@ export class LivePoller {
   private inFlight = false;
   /** `refresh()` was called during the request under way. */
   private refreshPending = false;
+  /** `show()` was called during the request under way, which is from before the hide. */
+  private shownPending = false;
   /** `snapshot()` was called: the next request sends no `since` and no ETag. */
   private wantFull = false;
   /** Wall-clock second of the poll the last response scheduled. */
@@ -166,12 +190,14 @@ export class LivePoller {
 
   /**
    * The page is visible again: poll at once, or when a backoff or
-   * `Retry-After` ends. A request under way schedules the next one itself.
-   * Does nothing if the page was not hidden.
+   * `Retry-After` ends. A request under way is followed by that poll: it
+   * named the session given back at the hide, so it holds no slot for the
+   * page now. Does nothing if the page was not hidden.
    */
   show(): void {
     if (!this.hidden) return;
     this.hidden = false;
+    if (this.inFlight) this.shownPending = true;
     if (!this.running || this.inFlight) return;
     this.schedule(Math.max(0, this.notBeforeS - this.now()));
   }
@@ -225,6 +251,7 @@ export class LivePoller {
     this.handle = undefined;
     this.inFlight = true;
     this.refreshPending = false;
+    this.shownPending = false;
     let waitS: number;
     try {
       waitS = await this.pollOnce();
@@ -241,9 +268,10 @@ export class LivePoller {
       return;
     }
     this.schedule(waitS);
-    if (this.wantFull) {
-      // `snapshot()` was asked during the request, hidden or not: the
-      // snapshot follows at once, or when a backoff or `Retry-After` ends.
+    if (this.wantFull || this.shownPending) {
+      // `snapshot()` was asked during the request, hidden or not, or the page
+      // was hidden and shown: the next poll follows at once, or when a
+      // backoff or `Retry-After` ends.
       this.refreshPending = false;
       this.schedule(Math.max(0, this.notBeforeS - this.now()));
     } else if (this.refreshPending) {
@@ -277,10 +305,12 @@ export class LivePoller {
   private failed(result: PollFailure): number {
     this.failures++;
     this.behind = 0;
-    const retryInS = Math.max(
+    let retryInS = Math.max(
       backoffS(this.failures, this.timing),
       result.kind === "error" ? (result.retryAfterS ?? 0) : 0,
     );
+    if (atCapacity(result))
+      retryInS *= 1 + CAPACITY_JITTER * this.timing.random();
     this.notBeforeS = this.now() + retryInS;
     this.onEvent({ kind: "failure", result, retryInS });
     return retryInS;
@@ -362,6 +392,8 @@ export class LivePoller {
         // Same epoch and status: still as far behind as before, or not.
         return this.nextWaitS(this.behind > 0, result.retryAfterS);
       default:
+        // `show()` asks at once; the wait is for a page that was not hidden.
+        if (sessionReleased(result)) return this.timing.backoffBaseS;
         if (result.kind === "error" && result.status === 400) {
           // The server rejected the request; do not repeat a since or ETag.
           this.since = undefined;

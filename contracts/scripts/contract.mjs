@@ -28,7 +28,8 @@ const MAX_DECIMALS = 5;
 const CODES_BY_STATUS = {
   400: ['bad_request'],
   404: ['not_found'],
-  503: ['upstream_unavailable', 'budget_exhausted'],
+  409: ['session_released'],
+  503: ['upstream_unavailable', 'budget_exhausted', 'at_capacity'],
 };
 
 // Rewrites component references to $defs and closes every object schema that

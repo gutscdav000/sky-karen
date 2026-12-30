@@ -22,7 +22,7 @@ use secrecy::ExposeSecret;
 use url::Url;
 
 use super::ExportSettings;
-use super::http::client_address;
+use crate::api::client_address;
 
 /// Where the browser posts its spans. Same origin as the API, outside the
 /// versioned `/api/v1` contract. A neutral name on purpose: ad and tracker

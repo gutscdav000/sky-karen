@@ -18,6 +18,7 @@ use axum::http::{HeaderValue, header};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 
+use super::live::RequestViewer;
 use super::{ApiError, AppState};
 use crate::adsblol::{FlightRoute, RouteAirport};
 use crate::domain::{Callsign, Icao24, Position};
@@ -91,8 +92,10 @@ impl Default for AircraftSources {
 pub(super) async fn get_aircraft(
     State(state): State<AppState>,
     Path(raw): Path<String>,
+    viewer: RequestViewer,
 ) -> Result<Response, ApiError> {
     let icao24 = parse_icao24(&raw)?;
+    viewer.admit(&state)?;
     let sources = &state.aircraft;
     let live = sources.live.current(icao24);
     let refined = match (&state.routeset, live.as_ref()) {

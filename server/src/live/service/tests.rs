@@ -183,18 +183,17 @@ impl Drop for Harness {
 }
 
 fn start(replies: &[Reply]) -> Harness {
+    start_with(LiveConfig::default(), replies)
+}
+
+fn start_with(config: LiveConfig, replies: &[Reply]) -> Harness {
     let clock = Arc::new(TokioClock {
         origin: "2026-12-16T12:00:00Z".parse().unwrap(),
         start: tokio::time::Instant::now(),
     });
     let fake = Fake::new(Arc::clone(&clock), replies);
-    let service = LiveService::with_clock(
-        fake.clone(),
-        LiveConfig::default(),
-        7,
-        ArcClock(Arc::clone(&clock)),
-    )
-    .unwrap();
+    let service =
+        LiveService::with_clock(fake.clone(), config, 7, ArcClock(Arc::clone(&clock))).unwrap();
     let service = Arc::new(service);
     let task = service.spawn();
     Harness {
@@ -224,7 +223,7 @@ async fn settle() {
 /// Keeps viewer "a" on `view` for `secs` seconds, seen every 10 s.
 async fn watch(service: &LiveService<Fake>, view: BoundingBox, secs: u64) {
     for _ in 0..secs / 10 {
-        service.register_viewer("a", view, None);
+        service.register_viewer("a", view, None).unwrap();
         sleep_s(10).await;
     }
 }
@@ -236,7 +235,7 @@ async fn without_viewers_nothing_is_requested() {
 
     assert!(h.fake.calls().is_empty());
     let status = h.service.status();
-    assert_eq!(status.viewers, 0);
+    assert_eq!(status.sessions.active, 0);
     assert_eq!(status.last_fetch, LastFetch::default());
     assert_eq!(status.status, Status::Stale, "no data yet");
 }
@@ -248,7 +247,7 @@ async fn the_first_viewer_gets_a_global_poll_at_once_and_it_is_ingested() {
         delay_s: 0,
     }]);
     sleep_s(600).await; // the loop sleeps with nothing to do
-    h.service.register_viewer("a", europe(), None);
+    h.service.register_viewer("a", europe(), None).unwrap();
     settle().await;
 
     let calls = h.fake.calls();
@@ -303,12 +302,12 @@ async fn each_ingest_feeds_the_thinned_trail() {
 #[tokio::test(start_paused = true)]
 async fn polls_follow_the_interval_and_stop_when_the_viewer_goes_idle() {
     let h = start(&[]);
-    h.service.register_viewer("a", europe(), None);
+    h.service.register_viewer("a", europe(), None).unwrap();
     sleep_s(3600).await;
 
     // Seen once at 0 s; the 90 s idle timeout ends it before the 90 s poll.
     assert_eq!(h.fake.call_times(), [0, 30, 60]);
-    assert_eq!(h.service.status().viewers, 0);
+    assert_eq!(h.service.status().sessions.active, 0);
 }
 
 #[tokio::test(start_paused = true)]
@@ -319,12 +318,15 @@ async fn a_viewer_polling_every_next_poll_s_stays_counted_in_the_low_tier() {
         delay_s: 0,
     }]);
     for _ in 0..4 {
-        h.service.register_viewer("a", europe(), None);
+        h.service.register_viewer("a", europe(), None).unwrap();
         sleep_s(119).await;
         let status = h.service.status();
         assert_eq!(status.tier, Tier::Low);
         assert_eq!(status.next_poll_s, 120);
-        assert_eq!(status.viewers, 1, "the viewer is not idle between polls");
+        assert_eq!(
+            status.sessions.active, 1,
+            "the viewer is not idle between polls"
+        );
         // Saving credits is not a failure.
         assert_eq!(status.status, Status::Ok);
         sleep_s(1).await;
@@ -333,9 +335,42 @@ async fn a_viewer_polling_every_next_poll_s_stays_counted_in_the_low_tier() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_faster_tier_does_not_take_the_slot_of_a_page_told_to_wait() {
+    // The low tier (one poll per 120 s), then the full tier from 120 s on.
+    let [low, full] = [500, 3_000].map(|remaining| Reply::Ok {
+        remaining: Some(remaining),
+        delay_s: 0,
+    });
+    let config = LiveConfig {
+        max_sessions: NonZeroUsize::MIN,
+        ..LiveConfig::default()
+    };
+    let h = start_with(config, &[low, full]);
+    h.service.register_viewer("a", europe(), None).unwrap();
+    sleep_s(60).await;
+    h.service.register_viewer("a", europe(), None).unwrap();
+    assert_eq!(h.service.status().next_poll_s, 120);
+
+    // 119 s later: past the full tier's 90 s, before the page's next poll.
+    sleep_s(119).await;
+    assert_eq!(h.service.status().tier, Tier::Full);
+    let rival = h.service.register_viewer("b", europe(), None);
+    assert_eq!(rival, Err(NotAdmitted::AtCapacity));
+
+    // The page comes back on time, and polling goes on for it.
+    sleep_s(1).await;
+    h.service.register_viewer("a", europe(), None).unwrap();
+    settle().await;
+    assert_eq!(h.fake.call_times(), [0, 120, 180]);
+    assert_eq!(h.service.status().sessions.admitted, 1);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_selection_runs_the_focus_lane_beside_the_overview() {
     let h = start(&[]);
-    h.service.register_viewer("a", europe(), Some(frankfurt()));
+    h.service
+        .register_viewer("a", europe(), Some(frankfurt()))
+        .unwrap();
     settle().await;
     sleep_s(25).await;
 
@@ -475,11 +510,11 @@ async fn a_viewer_after_idle_time_waits_for_the_fresh_overview_poll() {
             delay_s: 2,
         },
     ]);
-    h.service.register_viewer("a", europe(), None);
+    h.service.register_viewer("a", europe(), None).unwrap();
     sleep_s(900).await; // idle: the viewer is long gone
     let epoch = h.service.epoch();
 
-    h.service.register_viewer("b", europe(), None);
+    h.service.register_viewer("b", europe(), None).unwrap();
     let started = tokio::time::Instant::now();
     assert!(h.service.wait_for_current(WAIT).await, "no poll finished");
 
@@ -492,7 +527,7 @@ async fn a_viewer_after_idle_time_waits_for_the_fresh_overview_poll() {
 #[tokio::test(start_paused = true)]
 async fn current_data_needs_no_wait() {
     let h = start(&[]);
-    h.service.register_viewer("a", europe(), None);
+    h.service.register_viewer("a", europe(), None).unwrap();
     settle().await;
     sleep_s(20).await; // within the 30 s overview interval
 
@@ -507,7 +542,7 @@ async fn a_slow_poll_is_waited_for_at_most_the_limit() {
         remaining: None,
         delay_s: 30,
     }]);
-    h.service.register_viewer("a", europe(), None);
+    h.service.register_viewer("a", europe(), None).unwrap();
     let started = tokio::time::Instant::now();
     assert!(!h.service.wait_for_current(WAIT).await);
     assert_eq!(started.elapsed(), WAIT);
@@ -518,7 +553,7 @@ async fn no_wait_while_the_overview_lane_is_paused() {
     let h = start(&[Reply::RateLimited {
         retry_after_s: Some(120),
     }]);
-    h.service.register_viewer("a", europe(), None);
+    h.service.register_viewer("a", europe(), None).unwrap();
     settle().await;
     let started = tokio::time::Instant::now();
     assert!(!h.service.wait_for_current(WAIT).await);

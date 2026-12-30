@@ -416,8 +416,8 @@ function oneAircraft(
   const source = new LiveSource({
     label: "test",
     motionWorker,
-    client: new ApiClient("/api/v1", async () => {
-      requests++;
+    client: new ApiClient("/api/v1", async (url) => {
+      if (!url.endsWith("/session")) requests++;
       return new Promise<never>(() => {});
     }),
     now: () => nowS,

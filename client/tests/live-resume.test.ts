@@ -59,6 +59,7 @@ function harness() {
     client: new ApiClient("/api/v1", async (url) => {
       if (url.endsWith("/trace")) return json(traceJson);
       if (url.includes("/aircraft/")) return json(aircraftJson);
+      if (url.endsWith("/session")) return new Response(null, { status: 204 });
       requests.push(url);
       if (net.offline) throw new TypeError("offline");
       return json(answer(url));
