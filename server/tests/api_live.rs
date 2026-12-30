@@ -27,7 +27,7 @@ use sky_karen::domain::{
 use sky_karen::enrichment::{AircraftDb, AirportDb, RouteDbBuilder, RoutePlausibility, StaticData};
 use sky_karen::live::governor::{Status, Tier};
 use sky_karen::live::{
-    AircraftStore, AtCapacity, Intervals, LastFetch, LiveStatus, SessionStats, StoreConfig,
+    AircraftStore, Intervals, LastFetch, LiveStatus, NotAdmitted, SessionStats, StoreConfig,
 };
 
 // ---- Contract helpers --------------------------------------------------------
@@ -273,12 +273,12 @@ impl LiveFeed for TestFeed {
         id: String,
         view: BoundingBox,
         selected: Option<Position>,
-    ) -> Result<(), AtCapacity> {
+    ) -> Result<(), NotAdmitted> {
         self.viewers.lock().unwrap().push((id, view, selected));
         Ok(())
     }
 
-    fn admit(&self, _id: String) -> Result<(), AtCapacity> {
+    fn admit(&self, _id: String) -> Result<(), NotAdmitted> {
         Ok(())
     }
 

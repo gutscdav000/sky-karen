@@ -22,6 +22,9 @@
 // backoff, plus a random part of up to half of it: at most 90 s. The jitter
 // keeps pages that were rejected together from coming back together.
 //
+// A poll that arrives after its page gave the session back (`session_released`)
+// is no failure: the next one names the page's new session.
+//
 // Nothing ends the loop but `stop()` (B-6): a request without an answer is
 // aborted after `requestTimeoutS`, and an `onEvent` that throws counts as a
 // failed poll. Both wait out the backoff, then poll again.
@@ -86,6 +89,10 @@ export type PollFailure = Extract<LiveResult, { kind: "error" | "network" }>;
 /** The server is full: no failure, and no rate limit. */
 export const atCapacity = (r: PollFailure): boolean =>
   r.kind === "error" && r.code === "at_capacity";
+
+/** The request's session was given back before the server saw the request. */
+export const sessionReleased = (r: { kind: string; code?: string }): boolean =>
+  r.code === "session_released";
 
 export type PollEvent =
   | {
@@ -385,6 +392,8 @@ export class LivePoller {
         // Same epoch and status: still as far behind as before, or not.
         return this.nextWaitS(this.behind > 0, result.retryAfterS);
       default:
+        // `show()` asks at once; the wait is for a page that was not hidden.
+        if (sessionReleased(result)) return this.timing.backoffBaseS;
         if (result.kind === "error" && result.status === 400) {
           // The server rejected the request; do not repeat a since or ETag.
           this.since = undefined;

@@ -21,7 +21,7 @@ At most 100 sessions are active at once (`LIVE_MAX_SESSIONS`). A session is one 
 |---|---|
 | First `/live`, `/aircraft` or `/trace` request | Takes a slot, or gets `503 at_capacity` with `Retry-After: 15`. Two requests cannot take the last slot together. |
 | Any later such request (a page polls every 30 s at the full rate) | Renews the lease. A full server never turns away an active session. |
-| The tab hides, closes or leaves the page | `DELETE /api/v1/session` frees the slot. The tab takes a new one when it is shown again. |
+| The tab hides, closes or leaves the page | `DELETE /api/v1/session` frees the slot. The tab takes a new one, under a new id, when it is shown again. A request of the old id that arrives late gets `409 session_released` and no slot (the server remembers released ids for 10 minutes, at most 10,000). |
 | No request for the lease time (crash, lost network, or a tab so busy that the browser killed it before it could release) | The slot is freed: 90 s (`LIVE_IDLE_TIMEOUT_SECS`), or 1.25 × the global poll interval if that is longer. When polling speeds up, a lease already granted does not get shorter. |
 
 There is no login, so the server counts tabs, not people: two visible tabs take two slots, and made-up ids can take more. A client that sends no id is known by a keyed hash of its address and `User-Agent`, so such clients can share a slot.

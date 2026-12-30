@@ -58,7 +58,7 @@ export class AircraftDetailsCache {
   /** In request order: the first key is the oldest. */
   private readonly entries = new Map<string, Entry>();
   constructor(
-    private readonly client: ApiClient,
+    private readonly client: Pick<ApiClient, "aircraft">,
     /** Milliseconds; tests move it. */
     private readonly now: () => number = Date.now,
   ) {}

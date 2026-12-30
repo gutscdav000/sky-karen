@@ -17,7 +17,7 @@ use super::{PollSpans, int};
 use crate::adsblol::{self, FlightRoute, RouteQuery, Trace, TraceSpan};
 use crate::api::{LiveFeed, LiveFlight, LiveLookup, LiveTrail, RouteSource, TraceSource};
 use crate::domain::{BoundingBox, Icao24, Position};
-use crate::live::{AircraftStore, AtCapacity, LiveStatus, TrailPoint};
+use crate::live::{AircraftStore, LiveStatus, NotAdmitted, TrailPoint};
 
 /// A [`LiveFeed`] that traces the store reads and the wait for current data
 /// of each `/live` request. A store read links to the poll that made the
@@ -41,11 +41,11 @@ impl LiveFeed for TracedLiveFeed {
         id: String,
         view: BoundingBox,
         selected: Option<Position>,
-    ) -> Result<(), AtCapacity> {
+    ) -> Result<(), NotAdmitted> {
         self.inner.register(id, view, selected)
     }
 
-    fn admit(&self, id: String) -> Result<(), AtCapacity> {
+    fn admit(&self, id: String) -> Result<(), NotAdmitted> {
         self.inner.admit(id)
     }
 

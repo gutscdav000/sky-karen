@@ -5,7 +5,8 @@
 //! 1. The query is checked strictly: only `bbox`, `since` and `sel`, each at
 //!    most once. Anything else, including a time parameter, is `400`.
 //! 2. The request's viewer is registered with the [`LiveFeed`], which admits
-//!    its session or answers that every slot is taken (`503 at_capacity`), so
+//!    its session or answers that every slot is taken (`503 at_capacity`) or
+//!    that the session was released (`409 session_released`), so
 //!    the governor keeps polling while someone watches. When the overview data
 //!    is older than one poll interval, as after idle time, the registration
 //!    has just started an overview poll: the request waits for it, at most
@@ -82,7 +83,7 @@ use super::{ApiError, AppState};
 use crate::domain::{BoundingBox, Callsign, Icao24, Position, PositionSource};
 use crate::live::governor::{Status, Tier};
 use crate::live::{
-    AircraftStore, AtCapacity, LiveService, LiveStatus, StatesSource, TrackedAircraft,
+    AircraftStore, LiveService, LiveStatus, NotAdmitted, StatesSource, TrackedAircraft,
 };
 
 /// The header a client can send to name itself as a viewer.
@@ -126,21 +127,23 @@ pub trait LiveFeed: Send + Sync + 'static {
     /// looks at `view`, with its selected aircraft at `selected`.
     ///
     /// # Errors
-    /// [`AtCapacity`] if it is not active and every slot is taken.
+    /// [`NotAdmitted`] if it was released, or is not active and every slot is
+    /// taken.
     fn register(
         &self,
         id: String,
         view: BoundingBox,
         selected: Option<Position>,
-    ) -> Result<(), AtCapacity>;
+    ) -> Result<(), NotAdmitted>;
 
     /// Like [`register`](Self::register), for a request without a view.
     ///
     /// # Errors
-    /// [`AtCapacity`] if it is not active and every slot is taken.
-    fn admit(&self, id: String) -> Result<(), AtCapacity>;
+    /// [`NotAdmitted`] if it was released, or is not active and every slot is
+    /// taken.
+    fn admit(&self, id: String) -> Result<(), NotAdmitted>;
 
-    /// Ends the session of viewer `id`, if it is active.
+    /// Ends the session of viewer `id` for good.
     fn release(&self, id: &str);
 
     /// The current live status: health, intervals and the server time.
@@ -164,11 +167,11 @@ impl<S: StatesSource> LiveFeed for LiveService<S> {
         id: String,
         view: BoundingBox,
         selected: Option<Position>,
-    ) -> Result<(), AtCapacity> {
+    ) -> Result<(), NotAdmitted> {
         self.register_viewer(id, view, selected)
     }
 
-    fn admit(&self, id: String) -> Result<(), AtCapacity> {
+    fn admit(&self, id: String) -> Result<(), NotAdmitted> {
         self.admit_session(id)
     }
 
@@ -695,7 +698,8 @@ impl RequestViewer {
 }
 
 /// `DELETE /api/v1/session`: frees the slot of the session that
-/// `X-Viewer-Id` names. Repeating it is no error.
+/// `X-Viewer-Id` names, and ends that id for good: a request for it that
+/// arrives later gets `409 session_released`. Repeating it is no error.
 pub(super) async fn delete_session(
     State(state): State<AppState>,
     headers: HeaderMap,

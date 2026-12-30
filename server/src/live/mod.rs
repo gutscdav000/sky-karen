@@ -26,7 +26,7 @@ pub use service::{
     Budget, Clock, Intervals, LastFetch, LiveConfig, LiveService, LiveStatus, StatesSource,
     SystemClock,
 };
-pub use sessions::{AtCapacity, DEFAULT_MAX_SESSIONS, SessionStats};
+pub use sessions::{DEFAULT_MAX_SESSIONS, NotAdmitted, SessionStats};
 pub use store::{
     AircraftStore, Changes, Counts, IngestReport, Sample, StoreConfig, TrackedAircraft, Update,
 };

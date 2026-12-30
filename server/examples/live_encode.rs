@@ -29,7 +29,7 @@ use sky_karen::enrichment::{
 };
 use sky_karen::live::governor::{Status, Tier};
 use sky_karen::live::{
-    AircraftStore, AtCapacity, Intervals, LastFetch, LiveStatus, SessionStats, StoreConfig,
+    AircraftStore, Intervals, LastFetch, LiveStatus, NotAdmitted, SessionStats, StoreConfig,
 };
 
 struct Feed {
@@ -43,11 +43,11 @@ impl LiveFeed for Feed {
         _id: String,
         _view: BoundingBox,
         _selected: Option<Position>,
-    ) -> Result<(), AtCapacity> {
+    ) -> Result<(), NotAdmitted> {
         Ok(())
     }
 
-    fn admit(&self, _id: String) -> Result<(), AtCapacity> {
+    fn admit(&self, _id: String) -> Result<(), NotAdmitted> {
         Ok(())
     }
 

@@ -11,12 +11,18 @@
 //! brings the end of a session forward: a page told to come back in 120 s
 //! keeps its slot until then.
 //!
+//! A released id is over for good: a page that comes back uses a new one. The
+//! registry remembers the id for [`REMEMBER_RELEASED`], so a request sent
+//! before the release that arrives after it cannot take the slot again.
+//!
 //! Every count is derived from the map or only ever goes up, so a repeated
 //! release cannot free a second slot. A rejected session is not stored: the
-//! registry never holds more than `limit` ids.
+//! registry never holds more than `limit` active and [`MAX_RELEASED`]
+//! released ids.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::num::NonZeroUsize;
+use std::sync::Arc;
 
 use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
@@ -27,10 +33,25 @@ use crate::domain::{BoundingBox, Position};
 /// The default of [`LiveConfig::max_sessions`](super::LiveConfig).
 pub const DEFAULT_MAX_SESSIONS: NonZeroUsize = NonZeroUsize::new(100).unwrap();
 
-/// Every slot is taken, and the session holds none of them.
+/// How long a released id is remembered: far longer than a request can be on
+/// its way.
+const REMEMBER_RELEASED: SignedDuration = SignedDuration::from_mins(10);
+
+/// The most released ids remembered, about 2 MB. Beyond it (16 releases a
+/// second for 10 minutes) the oldest is forgotten early. Made-up releases can
+/// cause that, but made-up ids can take the slots themselves anyway.
+const MAX_RELEASED: usize = 10_000;
+
+/// Why a session gets no slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-#[error("every session slot is taken")]
-pub struct AtCapacity;
+pub enum NotAdmitted {
+    /// Every slot is taken, and the session holds none of them.
+    #[error("every session slot is taken")]
+    AtCapacity,
+    /// The session was released. Only a new id can be admitted.
+    #[error("the session was released")]
+    Released,
+}
 
 /// The active sessions, and what happened to sessions since the start.
 /// Counts only: no ids.
@@ -46,7 +67,8 @@ pub struct SessionStats {
     pub released: u64,
     /// Sessions whose lease ended without a release.
     pub expired: u64,
-    /// Requests turned away. A page that retries counts each time.
+    /// Requests turned away because every slot was taken. A page that
+    /// retries counts each time.
     pub rejected: u64,
 }
 
@@ -62,10 +84,51 @@ struct Session {
     demand: Option<Demand>,
 }
 
-/// The sessions that hold a slot.
+/// The ids released in the last [`REMEMBER_RELEASED`], at most
+/// [`MAX_RELEASED`].
+#[derive(Default)]
+struct ReleasedIds {
+    ids: HashSet<Arc<str>>,
+    /// The same ids, oldest release first.
+    order: VecDeque<(Timestamp, Arc<str>)>,
+}
+
+impl ReleasedIds {
+    fn contains(&self, id: &str) -> bool {
+        self.ids.contains(id)
+    }
+
+    fn insert(&mut self, id: &str, now: Timestamp) {
+        self.forget_old(now);
+        let id: Arc<str> = id.into();
+        if self.ids.insert(id.clone()) {
+            self.order.push_back((now, id));
+        }
+        if self.order.len() > MAX_RELEASED {
+            self.forget_oldest();
+        }
+    }
+
+    fn forget_old(&mut self, now: Timestamp) {
+        while let Some((at, _)) = self.order.front()
+            && now.duration_since(*at) >= REMEMBER_RELEASED
+        {
+            self.forget_oldest();
+        }
+    }
+
+    fn forget_oldest(&mut self) {
+        if let Some((_, id)) = self.order.pop_front() {
+            self.ids.remove(&id);
+        }
+    }
+}
+
+/// The sessions that hold a slot, and the ids that no longer may.
 pub(super) struct Sessions {
     limit: NonZeroUsize,
     active: HashMap<String, Session>,
+    released_ids: ReleasedIds,
     admitted: u64,
     released: u64,
     expired: u64,
@@ -77,6 +140,7 @@ impl Sessions {
         Self {
             limit,
             active: HashMap::new(),
+            released_ids: ReleasedIds::default(),
             admitted: 0,
             released: 0,
             expired: 0,
@@ -94,12 +158,15 @@ impl Sessions {
         demand: Option<Demand>,
         now: Timestamp,
         lease: SignedDuration,
-    ) -> Result<bool, AtCapacity> {
+    ) -> Result<bool, NotAdmitted> {
         self.expire(now, lease);
+        if self.released_ids.contains(&id) {
+            return Err(NotAdmitted::Released);
+        }
         if !self.active.contains_key(&id) {
             if self.active.len() >= self.limit.get() {
                 self.rejected += 1;
-                return Err(AtCapacity);
+                return Err(NotAdmitted::AtCapacity);
             }
             self.admitted += 1;
         }
@@ -120,16 +187,19 @@ impl Sessions {
         Ok(changed || lapsed)
     }
 
-    /// Frees the slot of session `id`. Does nothing if it holds none.
-    pub(super) fn release(&mut self, id: &str) {
+    /// Ends session `id` for good and frees its slot, if it holds one. An id
+    /// never seen is remembered too: its first request can still be on its way.
+    pub(super) fn release(&mut self, id: &str, now: Timestamp) {
+        self.released_ids.insert(id, now);
         if self.active.remove(id).is_some() {
             self.released += 1;
         }
     }
 
     /// Frees the slots of the sessions not seen for their lease, which is at
-    /// least `lease` from now on.
+    /// least `lease` from now on. Forgets the ids released long ago.
     pub(super) fn expire(&mut self, now: Timestamp, lease: SignedDuration) {
+        self.released_ids.forget_old(now);
         let before = self.active.len();
         self.active.retain(|_, session| {
             session.lease = session.lease.max(lease);
@@ -190,13 +260,15 @@ mod tests {
 
     proptest! {
         /// Whatever order admissions, repeated releases and pauses come in:
-        /// never over the limit, never a rejection of an admitted session or
-        /// while a slot is free, and the counts always add up.
+        /// never over the limit, never a slot for a released session, never a
+        /// rejection of an admitted one or while a slot is free, and the
+        /// counts always add up.
         #[test]
         fn the_counts_hold_for_any_sequence(steps in prop::collection::vec(step(), 0..200)) {
             let limit = 5;
             let mut sessions = Sessions::new(NonZeroUsize::new(limit).unwrap());
             let mut now = Timestamp::UNIX_EPOCH;
+            let mut released: HashMap<u8, Timestamp> = HashMap::new();
             for step in steps {
                 match step {
                     Step::Admit(id) => {
@@ -204,10 +276,23 @@ mod tests {
                         let held = sessions.active.contains_key(&id.to_string());
                         let free = sessions.active.len() < limit;
                         let result = sessions.admit(id.to_string(), None, now, LEASE);
-                        prop_assert_eq!(result.is_ok(), held || free);
+                        let expected = if released.contains_key(&id) {
+                            Err(NotAdmitted::Released)
+                        } else if held || free {
+                            Ok(())
+                        } else {
+                            Err(NotAdmitted::AtCapacity)
+                        };
+                        prop_assert_eq!(result.map(|_| ()), expected);
                     }
-                    Step::Release(id) => sessions.release(&id.to_string()),
-                    Step::Wait(secs) => now += SignedDuration::from_secs(secs),
+                    Step::Release(id) => {
+                        sessions.release(&id.to_string(), now);
+                        released.entry(id).or_insert(now);
+                    }
+                    Step::Wait(secs) => {
+                        now += SignedDuration::from_secs(secs);
+                        released.retain(|_, at| now.duration_since(*at).as_secs() < 600);
+                    }
                 }
                 let stats = sessions.stats();
                 prop_assert!(stats.active <= limit);
@@ -220,6 +305,36 @@ mod tests {
     }
 
     #[test]
+    fn released_ids_are_forgotten_after_ten_minutes() {
+        let mut sessions = Sessions::new(DEFAULT_MAX_SESSIONS);
+        let start = Timestamp::UNIX_EPOCH;
+        let at = |secs| start + SignedDuration::from_secs(secs);
+        sessions.release("a", start);
+        sessions.release("a", at(300));
+        let late = sessions.admit("a".into(), None, at(599), LEASE);
+        assert_eq!(late, Err(NotAdmitted::Released));
+        sessions.expire(at(600), LEASE);
+        assert!(sessions.released_ids.ids.is_empty());
+        assert!(sessions.released_ids.order.is_empty());
+    }
+
+    #[test]
+    fn a_flood_of_releases_stays_bounded_and_keeps_the_newest() {
+        let mut sessions = Sessions::new(DEFAULT_MAX_SESSIONS);
+        let now = Timestamp::UNIX_EPOCH;
+        for i in 0..=MAX_RELEASED {
+            sessions.release(&i.to_string(), now);
+        }
+        assert_eq!(sessions.released_ids.ids.len(), MAX_RELEASED);
+        assert_eq!(sessions.released_ids.order.len(), MAX_RELEASED);
+        for id in ["1".to_owned(), MAX_RELEASED.to_string()] {
+            let late = sessions.admit(id, None, now, LEASE);
+            assert_eq!(late, Err(NotAdmitted::Released));
+        }
+        assert!(sessions.admit("0".into(), None, now, LEASE).is_ok());
+    }
+
+    #[test]
     fn a_shorter_lease_does_not_shorten_one_already_granted() {
         let mut sessions = Sessions::new(NonZeroUsize::new(1).unwrap());
         let start = Timestamp::UNIX_EPOCH;
@@ -227,7 +342,7 @@ mod tests {
         let slow = SignedDuration::from_secs(150);
         sessions.admit("a".into(), None, start, slow).unwrap();
         let rival = sessions.admit("b".into(), None, at(149), LEASE);
-        assert_eq!(rival, Err(AtCapacity));
+        assert_eq!(rival, Err(NotAdmitted::AtCapacity));
 
         // The renewal grants the lease of its own time.
         sessions.admit("a".into(), None, at(149), LEASE).unwrap();

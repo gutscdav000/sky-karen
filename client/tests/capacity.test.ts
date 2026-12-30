@@ -224,8 +224,8 @@ describe("the slot is held only while the page is in the foreground", () => {
     expect(ids[2]).not.toBe(ids[0]);
     // The refused request was the old session's: nothing failed for this one.
     expect(h.statuses).not.toContain("error");
-    // Once only: then the normal schedule again (here a catch-up after 4 s).
-    await h.advance(3);
+    // Once only: then the normal schedule again (here a catch-up after 2 s).
+    await h.advance(1);
     expect(h.polls()).toHaveLength(3);
   });
 

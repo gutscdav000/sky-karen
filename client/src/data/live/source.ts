@@ -36,6 +36,7 @@ import { WorkerMotion, type WorkerLike } from "../../motion/worker/client.ts";
 import {
   atCapacity,
   LivePoller,
+  sessionReleased,
   type PollEvent,
   type PollerTiming,
   type Timer,
@@ -308,7 +309,9 @@ export class LiveSource implements FlightSource {
     this.fixedPollS = options.fixedPollS ?? false;
     this.client = options.client;
     this.now = options.now ?? (() => Date.now() / 1000);
-    this.aircraft = new AircraftDetailsCache(options.client);
+    this.aircraft = new AircraftDetailsCache({
+      aircraft: (icao24) => this.whileShown(() => this.client.aircraft(icao24)),
+    });
     const ports = (options.wrap ?? ((p) => p))({
       api: options.client,
       onPoll: (e) => this.onPoll(e),
@@ -505,8 +508,25 @@ export class LiveSource implements FlightSource {
   }
 
   trace(icao24: string): Promise<TraceResult> {
-    if (this.paused) return this.paused.until.then(() => this.trace(icao24));
-    return loadTrace(this.client, icao24);
+    return loadTrace(
+      { trace: (id) => this.whileShown(() => this.client.trace(id)) },
+      icao24,
+    );
+  }
+
+  /**
+   * Asks once the page is shown. If the page was hidden before the request
+   * reached the server, asks again for the new session, twice at most.
+   */
+  private async whileShown<R extends { kind: string; code?: string }>(
+    ask: () => Promise<R>,
+  ): Promise<R> {
+    for (let retries = 2; ; retries--) {
+      while (this.paused) await this.paused.until;
+      const result = await ask();
+      const closed = this.listeners.size === 0;
+      if (!sessionReleased(result) || closed || retries === 0) return result;
+    }
   }
 
   loadedDetails(icao24: string): AircraftDetails | undefined {

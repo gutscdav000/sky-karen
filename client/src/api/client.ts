@@ -83,7 +83,8 @@ export class ApiClient {
    * request outlive the page, and if it is lost the server ends the session
    * when its lease does. Repeated calls send nothing. The next request opens
    * a new session under a new id, so a release that arrives late cannot end
-   * it.
+   * it. The server answers `session_released` to a request of the old id that
+   * arrives after the release.
    */
   release(): void {
     if (!this.admitted) return;
@@ -307,6 +308,7 @@ function randomViewerId(): string {
 const ERROR_CODES: readonly string[] = [
   "bad_request",
   "not_found",
+  "session_released",
   "upstream_unavailable",
   "budget_exhausted",
   "at_capacity",

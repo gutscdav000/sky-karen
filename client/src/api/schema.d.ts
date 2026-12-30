@@ -147,8 +147,10 @@ export interface paths {
          * @description Ends the session that `X-Viewer-Id` names, so another one can be
          *     admitted at once. A page sends it when it is hidden, closed or left.
          *     It is safe to repeat: a session that is not active is no error. A
-         *     page that comes back should use a new id, so that a release that
-         *     arrives late cannot end the new session.
+         *     page that comes back must use a new id: for 10 minutes the server
+         *     answers `409 session_released` to every request of a released id. So a
+         *     late request cannot take the slot again, and a late release cannot
+         *     end the new session. (Only the last 10,000 released ids are kept.)
          */
         delete: operations["releaseSession"];
         options?: never;
@@ -602,19 +604,20 @@ export interface components {
          * @description Machine-readable error code:
          *     - `bad_request` (HTTP 400): a parameter is malformed, out of range or unknown.
          *     - `not_found` (HTTP 404): the resource does not exist.
+         *     - `session_released` (HTTP 409): the session gave its slot back; use a new id.
          *     - `upstream_unavailable` (HTTP 503): the upstream provider failed.
          *     - `budget_exhausted` (HTTP 503): the upstream credit budget is spent.
          *     - `at_capacity` (HTTP 503): no slot is free for a new session.
          * @enum {string}
          */
-        ErrorCode: "bad_request" | "not_found" | "upstream_unavailable" | "budget_exhausted" | "at_capacity";
-        /** @description Error body for HTTP 400 and 404. */
+        ErrorCode: "bad_request" | "not_found" | "session_released" | "upstream_unavailable" | "budget_exhausted" | "at_capacity";
+        /** @description Error body for HTTP 400, 404 and 409. */
         Error: {
             error: {
                 code: components["schemas"]["ErrorCode"];
                 /** @description Description for a human. Do not parse it. */
                 message: string;
-                /** @description Seconds before a retry can succeed. Optional for 400 and 404. */
+                /** @description Seconds before a retry can succeed. Optional for 400, 404 and 409. */
                 retry_after_s?: number;
             };
         };
@@ -648,6 +651,19 @@ export interface components {
         };
         /** @description `not_found`: the server knows no aircraft with this address. */
         NotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /**
+         * @description `session_released`: this session gave its slot back with
+         *     `DELETE /api/v1/session`. A page that is still open asks again with a
+         *     new `X-Viewer-Id`.
+         */
+        SessionReleased: {
             headers: {
                 [name: string]: unknown;
             };
@@ -777,6 +793,7 @@ export interface operations {
                 content?: never;
             };
             400: components["responses"]["BadRequest"];
+            409: components["responses"]["SessionReleased"];
             503: components["responses"]["Unavailable"];
         };
     };
@@ -820,6 +837,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["SessionReleased"];
             503: components["responses"]["Unavailable"];
         };
     };
@@ -880,6 +898,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            409: components["responses"]["SessionReleased"];
             /**
              * @description The server cannot refresh the trace and has no cached copy of
              *     it, or does not admit the session. Three codes:

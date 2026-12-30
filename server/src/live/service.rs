@@ -43,7 +43,7 @@ use super::data::{LiveData, LockedData};
 use super::governor::{
     Governor, GovernorConfig, InvalidConfig, Lane, Outcome, Poll, SeededJitter, Status, Tier,
 };
-use super::sessions::{AtCapacity, DEFAULT_MAX_SESSIONS, Demand, SessionStats, Sessions};
+use super::sessions::{DEFAULT_MAX_SESSIONS, Demand, NotAdmitted, SessionStats, Sessions};
 use super::store::{AircraftStore, Changes, StoreConfig};
 use super::trail::{TrailConfig, TrailPoint};
 use crate::domain::{BoundingBox, Icao24, Position, Snapshot};
@@ -266,14 +266,14 @@ impl<S: StatesSource> LiveService<S> {
     /// A view that crosses the antimeridian must be cut to one side first.
     ///
     /// # Errors
-    /// [`AtCapacity`] if the session is not active and every slot is taken.
-    /// The viewer is then not recorded and causes no poll.
+    /// [`NotAdmitted`] if the session was released, or is not active and every
+    /// slot is taken. The viewer is then not recorded and causes no poll.
     pub fn register_viewer(
         &self,
         id: impl Into<String>,
         view: BoundingBox,
         selected: Option<Position>,
-    ) -> Result<(), AtCapacity> {
+    ) -> Result<(), NotAdmitted> {
         self.admit(id.into(), Some((view, selected)))
     }
 
@@ -281,17 +281,20 @@ impl<S: StatesSource> LiveService<S> {
     /// no live positions. What the session looks at stays as it is.
     ///
     /// # Errors
-    /// [`AtCapacity`] if the session is not active and every slot is taken.
-    pub fn admit_session(&self, id: impl Into<String>) -> Result<(), AtCapacity> {
+    /// [`NotAdmitted`] if the session was released, or is not active and every
+    /// slot is taken.
+    pub fn admit_session(&self, id: impl Into<String>) -> Result<(), NotAdmitted> {
         self.admit(id.into(), None)
     }
 
-    /// Frees the slot of session `id` at once. Does nothing if it has none.
+    /// Ends session `id` for good and frees its slot at once, if it has one.
+    /// Requests that still arrive for it are not admitted.
     pub fn release_session(&self, id: &str) {
-        self.lock_control().sessions.release(id);
+        let now = self.now();
+        self.lock_control().sessions.release(id, now);
     }
 
-    fn admit(&self, id: String, demand: Option<Demand>) -> Result<(), AtCapacity> {
+    fn admit(&self, id: String, demand: Option<Demand>) -> Result<(), NotAdmitted> {
         let now = self.now();
         let wake = {
             let mut control = self.lock_control();

@@ -355,7 +355,7 @@ async fn a_faster_tier_does_not_take_the_slot_of_a_page_told_to_wait() {
     sleep_s(119).await;
     assert_eq!(h.service.status().tier, Tier::Full);
     let rival = h.service.register_viewer("b", europe(), None);
-    assert_eq!(rival, Err(AtCapacity));
+    assert_eq!(rival, Err(NotAdmitted::AtCapacity));
 
     // The page comes back on time, and polling goes on for it.
     sleep_s(1).await;
