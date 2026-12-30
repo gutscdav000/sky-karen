@@ -139,6 +139,13 @@ impl Reply {
         assert!(retry >= 5, "a retry after {retry} s is a tight loop");
         assert_eq!(self.body["error"]["retry_after_s"], json!(retry));
     }
+
+    /// Not a capacity answer: waiting does not help this session.
+    fn assert_session_released(&self) {
+        assert_eq!(self.status, StatusCode::CONFLICT, "{}", self.body);
+        assert_eq!(self.code(), "session_released", "{}", self.body);
+        assert_eq!(self.retry_after, None);
+    }
 }
 
 impl Server {
@@ -279,10 +286,47 @@ async fn a_release_frees_one_slot_however_often_it_is_sent() {
     assert_eq!(server.sessions().await["active"], LIMIT - 1);
 
     assert_eq!(server.live("next").await.status, StatusCode::OK);
-    // Back in the foreground, the released session must be admitted again.
-    server.live("s0").await.assert_at_capacity();
+    // Back in the foreground, the page must be admitted again, as a new session.
+    server.live("s0-again").await.assert_at_capacity();
     server.release("next").await;
-    assert_eq!(server.live("s0").await.status, StatusCode::OK);
+    assert_eq!(server.live("s0-again").await.status, StatusCode::OK);
+}
+
+/// A request can be overtaken by the release its page sends later. It must
+/// not take a slot for the page that has gone.
+#[tokio::test(start_paused = true)]
+async fn a_request_that_arrives_after_its_release_takes_no_slot() {
+    let server = Server::start();
+    server.admit(LIMIT).await;
+    server.release("s0").await;
+    let polls = server.polls.load(Ordering::SeqCst);
+    for path in ["/api/v1/live", "/api/v1/aircraft/3c6444", TRACE] {
+        server
+            .send("GET", path, Some("s0"))
+            .await
+            .assert_session_released();
+    }
+    assert_eq!(server.traces.load(Ordering::SeqCst), 0);
+    assert_eq!(server.polls.load(Ordering::SeqCst), polls);
+    let sessions = server.sessions().await;
+    assert_eq!(sessions["active"], LIMIT - 1);
+    assert_eq!(sessions["rejected"], 0, "it was not turned away for room");
+
+    // The slot is there for the page's new session.
+    assert_eq!(server.live("s0-again").await.status, StatusCode::OK);
+    // On a full server too, the old session is over, not waiting for a slot.
+    server.live("s0").await.assert_session_released();
+}
+
+/// The delayed request can be the page's first one.
+#[tokio::test(start_paused = true)]
+async fn a_first_request_that_arrives_after_its_release_takes_no_slot() {
+    let server = Server::start();
+    server.release("s0").await;
+    server.live("s0").await.assert_session_released();
+    let sessions = server.sessions().await;
+    assert_eq!(sessions["active"], 0);
+    assert_eq!(sessions["released"], 0, "no slot was given back");
 }
 
 #[tokio::test(start_paused = true)]

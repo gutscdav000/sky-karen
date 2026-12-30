@@ -21,6 +21,8 @@ function harness(random = () => 0) {
   let next = 0;
   const pending = new Map<number, { at: number; fn: () => void }>();
   const server: { full: boolean; wait?: Promise<void> } = { full: false };
+  /** The ids the server has seen a release for: it serves them no more. */
+  const released = new Set<string | null>();
   const calls: {
     method: string;
     url: string;
@@ -29,15 +31,32 @@ function harness(random = () => 0) {
     atS: number;
   }[] = [];
   const client = new ApiClient("/api/v1", async (url, init) => {
+    const id = new Headers(init?.headers).get("X-Viewer-Id");
     calls.push({
       method: init?.method ?? "GET",
       url,
-      id: new Headers(init?.headers).get("X-Viewer-Id"),
+      id,
       keepalive: init?.keepalive,
       atS: nowS,
     });
-    if (init?.method === "DELETE") return new Response(null, { status: 204 });
+    if (init?.method === "DELETE") {
+      released.add(id);
+      return new Response(null, { status: 204 });
+    }
+    // The request reaches the server only now, maybe after a release.
     await server.wait;
+    if (released.has(id))
+      return new Response(
+        JSON.stringify({
+          error: { code: "session_released", message: "The session is over." },
+        }),
+        { status: 409 },
+      );
+    if (url.endsWith("/trace"))
+      return new Response(
+        JSON.stringify({ error: { code: "not_found", message: "No trace." } }),
+        { status: 404 },
+      );
     if (server.full)
       return new Response(
         JSON.stringify({
@@ -110,9 +129,12 @@ async function opened(random?: () => number) {
   const h = harness(random);
   const page = fakePage();
   followVisibility(page.doc, h.source, page.win);
-  const close = h.source.subscribe(() => {});
+  const statuses: FeedState["status"][] = [];
+  const close = h.source.subscribe(() => {
+    statuses.push(h.source.feed().status);
+  });
   await settle();
-  return { ...h, page, close };
+  return { ...h, page, close, statuses };
 }
 
 describe("the slot is held only while the page is in the foreground", () => {
@@ -200,9 +222,30 @@ describe("the slot is held only while the page is in the foreground", () => {
     expect(ids).toHaveLength(3);
     expect(ids[1]).toBe(ids[0]);
     expect(ids[2]).not.toBe(ids[0]);
+    // The refused request was the old session's: nothing failed for this one.
+    expect(h.statuses).not.toContain("error");
     // Once only: then the normal schedule again (here a catch-up after 4 s).
     await h.advance(3);
     expect(h.polls()).toHaveLength(3);
+  });
+
+  test("history asked before a hide that overtakes it is asked again when shown", async () => {
+    const h = await opened();
+    const traces = () => h.calls.filter((c) => c.url.endsWith("/trace"));
+    let arrive = () => {};
+    h.server.wait = new Promise((done) => (arrive = done));
+    const history = h.source.trace("3c6444");
+    h.page.set("hidden");
+    h.server.wait = undefined;
+    arrive();
+    await h.advance(600);
+    expect(traces()).toHaveLength(1); // not again while hidden
+
+    h.page.set("visible");
+    expect(await history).toEqual({ kind: "none" });
+    const [before, after] = traces();
+    expect(after.id).not.toBe(before.id);
+    expect(traces()).toHaveLength(2);
   });
 
   test("the details and history requests name the same session", async () => {
