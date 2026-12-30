@@ -356,6 +356,37 @@ async fn a_silent_session_loses_its_slot_when_its_lease_ends() {
     assert_eq!(server.live("next").await.status, StatusCode::OK);
 }
 
+/// The totals depend on when the release arrives, not on who read them
+/// before. A session that only asked for details is no viewer, so nothing
+/// else wakes the server when its lease ends.
+#[tokio::test(start_paused = true)]
+async fn a_release_after_the_lease_ended_counts_as_expired() {
+    let details = "/api/v1/aircraft/3c6444";
+    let just_after = LEASE + Duration::from_secs(1);
+    for (wait, status_first, released, expired) in [
+        (LEASE / 2, false, 1, 0),
+        (LEASE / 2, true, 1, 0),
+        (just_after, false, 0, 1),
+        (just_after, true, 0, 1),
+    ] {
+        let server = Server::start();
+        server.send("GET", details, Some("s0")).await;
+        tokio::time::sleep(wait).await;
+        if status_first {
+            server.sessions().await;
+        }
+        server.release("s0").await;
+        assert_eq!(
+            server.sessions().await,
+            json!({
+                "limit": LIMIT, "active": 0, "admitted": 1,
+                "released": released, "expired": expired, "rejected": 0,
+            }),
+            "released after {wait:?}, status read first: {status_first}"
+        );
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn requests_of_one_tab_share_a_slot_and_tabs_do_not() {
     let server = Server::start();
