@@ -547,6 +547,7 @@ export interface components {
                 /** @description Seconds between fetches of the selected aircraft (`sel`). */
                 focus_s: number;
             };
+            rate_limit?: components["schemas"]["RateLimitStats"];
             /** @description Server build. */
             build: {
                 /** @description Server version, for example `0.3.0`. */
@@ -556,14 +557,33 @@ export interface components {
             };
         };
         /**
+         * @description The request limits' counts since the server started. Counts only: no
+         *     address and no id. Absent where nothing is limited.
+         */
+        RateLimitStats: {
+            /** @description Requests within every limit. */
+            allowed: number;
+            /** @description Requests that got 429 because their client address was over its limit. */
+            throttled_client: number;
+            /** @description Requests that got 429 because all clients together were over the total. */
+            throttled_total: number;
+            /** @description Client addresses tracked now. A client at rest is dropped within about two minutes. */
+            clients: number;
+            /** @description Most client addresses tracked at once. */
+            clients_limit: number;
+            /** @description Clients dropped early because the table was full. Rises only under a flood of addresses. */
+            evicted: number;
+        };
+        /**
          * @description Machine-readable error code:
          *     - `bad_request` (HTTP 400): a parameter is malformed, out of range or unknown.
          *     - `not_found` (HTTP 404): the resource does not exist.
+         *     - `rate_limited` (HTTP 429): too many requests; nothing is wrong upstream.
          *     - `upstream_unavailable` (HTTP 503): the upstream provider failed.
          *     - `budget_exhausted` (HTTP 503): the upstream credit budget is spent.
          * @enum {string}
          */
-        ErrorCode: "bad_request" | "not_found" | "upstream_unavailable" | "budget_exhausted";
+        ErrorCode: "bad_request" | "not_found" | "rate_limited" | "upstream_unavailable" | "budget_exhausted";
         /** @description Error body for HTTP 400 and 404. */
         Error: {
             error: {
@@ -572,6 +592,17 @@ export interface components {
                 message: string;
                 /** @description Seconds before a retry can succeed. Optional for 400 and 404. */
                 retry_after_s?: number;
+            };
+        };
+        /** @description Error body for HTTP 429. `retry_after_s` is always present. */
+        ErrorRateLimited: {
+            error: {
+                /** @constant */
+                code: "rate_limited";
+                /** @description Description for a human. Do not parse it. */
+                message: string;
+                /** @description Seconds before a retry can succeed. Same value as the `Retry-After` header. */
+                retry_after_s: number;
             };
         };
         /** @description Error body for HTTP 503. `retry_after_s` is always present. */
@@ -609,6 +640,23 @@ export interface components {
             };
             content: {
                 "application/json": components["schemas"]["Error"];
+            };
+        };
+        /**
+         * @description `rate_limited`: this client address, or all clients together, sent
+         *     too many requests. The server did no other work for the request. The
+         *     client waits at least `Retry-After`, and longer after each further
+         *     429. The limits leave room for normal polling, map movement and
+         *     selection in several pages.
+         *     The `Retry-After` header and `error.retry_after_s` are always present.
+         */
+        RateLimited: {
+            headers: {
+                "Retry-After": components["headers"]["RetryAfter"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorRateLimited"];
             };
         };
         /**
@@ -717,6 +765,7 @@ export interface operations {
                 content?: never;
             };
             400: components["responses"]["BadRequest"];
+            429: components["responses"]["RateLimited"];
             503: components["responses"]["Unavailable"];
         };
     };
@@ -748,6 +797,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
             503: components["responses"]["Unavailable"];
         };
     };
@@ -796,6 +846,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            429: components["responses"]["RateLimited"];
             /**
              * @description The server cannot refresh the trace and has no cached copy of
              *     it. Two codes:
@@ -837,6 +888,7 @@ export interface operations {
                     "application/json": components["schemas"]["StatusResponse"];
                 };
             };
+            429: components["responses"]["RateLimited"];
         };
     };
 }

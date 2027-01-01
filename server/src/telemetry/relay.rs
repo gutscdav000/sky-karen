@@ -22,7 +22,7 @@ use secrecy::ExposeSecret;
 use url::Url;
 
 use super::ExportSettings;
-use super::http::client_address;
+use crate::api::client_ip;
 
 /// Where the browser posts its spans. Same origin as the API, outside the
 /// versioned `/api/v1` contract. A neutral name on purpose: ad and tracker
@@ -193,7 +193,7 @@ async fn forward(State(relay): State<Arc<Relay>>, request: Request) -> Response 
         return StatusCode::PAYLOAD_TOO_LARGE.into_response();
     }
     let peer = request.extensions().get::<ConnectInfo<SocketAddr>>();
-    if !relay.admit(client_address(headers, peer)) {
+    if !relay.admit(client_ip(headers, peer)) {
         return StatusCode::TOO_MANY_REQUESTS.into_response();
     }
     // Fails when the body is over the cap whatever it declared, or when the

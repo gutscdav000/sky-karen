@@ -1,5 +1,6 @@
 // Polls GET /api/v1/live: one request at a time, the next one after the
-// server's `next_poll_s`, with exponential backoff while requests fail.
+// server's `next_poll_s`, with exponential backoff while requests fail. The
+// backoff has jitter, so pages that failed together do not return together.
 //
 // While the data is behind (the server says `stale`, or the newest position
 // is older than one poll interval), the next request comes soon instead: 2 s,
@@ -43,6 +44,8 @@ export interface PollerTiming {
   refreshDebounceS: number;
   /** Give up on a request without an answer after this long, seconds. Default 15. */
   requestTimeoutS: number;
+  /** A number from 0 to 1 for the jitter of retries. Default Math.random. */
+  random: () => number;
 }
 
 export const DEFAULT_POLLER_TIMING: Readonly<PollerTiming> = Object.freeze({
@@ -52,11 +55,26 @@ export const DEFAULT_POLLER_TIMING: Readonly<PollerTiming> = Object.freeze({
   catchUpS: 2,
   refreshDebounceS: 0.4,
   requestTimeoutS: 15,
+  random: Math.random,
 });
 
 /** Seconds to wait after `failures` failed requests in a row (1 or more). */
 export function backoffS(failures: number, t: PollerTiming): number {
   return Math.min(t.backoffMaxS, t.backoffBaseS * 2 ** (failures - 1));
+}
+
+/**
+ * Seconds to wait after `failures` failures in a row, the last of which said
+ * `retryAfterS`: the backoff, its upper half random. Never less than
+ * `retryAfterS`; that wait gets the random half on top.
+ */
+export function retryWaitS(
+  failures: number,
+  retryAfterS: number | undefined,
+  t: PollerTiming,
+): number {
+  const half = backoffS(failures, t) / 2;
+  return Math.max(half, retryAfterS ?? 0) + half * t.random();
 }
 
 /** The `bbox` query value: w,s,e,n with two decimals, as the contract's pattern needs. */
@@ -94,7 +112,7 @@ export interface Timer {
   clear(handle: unknown): void;
 }
 
-const browserTimer: Timer = {
+export const browserTimer: Timer = {
   set: (fn, ms) => setTimeout(fn, ms),
   clear: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
 };
@@ -146,11 +164,17 @@ export class LivePoller {
     this.now = options.now ?? (() => Date.now() / 1000);
   }
 
-  /** Polls now, then keeps polling until stop(). While hidden, waits for show(). */
+  /**
+   * Polls now, or when a backoff or `Retry-After` from before a stop() ends,
+   * then keeps polling until stop(). While hidden, waits for show().
+   */
   start(): void {
     if (this.running) return;
     this.running = true;
-    if (!this.hidden) void this.loop();
+    if (this.hidden) return;
+    const waitS = this.notBeforeS - this.now();
+    if (waitS > 0) this.schedule(waitS);
+    else void this.loop();
   }
 
   stop(): void {
@@ -269,7 +293,7 @@ export class LivePoller {
       });
     } catch {
       // The failure could not be reported either; `failed` has counted it.
-      return backoffS(this.failures, this.timing);
+      return Math.max(0, this.notBeforeS - this.now());
     }
   }
 
@@ -277,9 +301,10 @@ export class LivePoller {
   private failed(result: PollFailure): number {
     this.failures++;
     this.behind = 0;
-    const retryInS = Math.max(
-      backoffS(this.failures, this.timing),
-      result.kind === "error" ? (result.retryAfterS ?? 0) : 0,
+    const retryInS = retryWaitS(
+      this.failures,
+      result.kind === "error" ? result.retryAfterS : undefined,
+      this.timing,
     );
     this.notBeforeS = this.now() + retryInS;
     this.onEvent({ kind: "failure", result, retryInS });

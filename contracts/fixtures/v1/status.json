@@ -9,5 +9,6 @@
   ],
   "last_fetch": { "at": 1797432601.2, "ok": true, "success_at": 1797432601.2 },
   "intervals": { "overview_s": 30, "focus_s": 10 },
+  "rate_limit": { "allowed": 48210, "throttled_client": 37, "throttled_total": 0, "clients": 9, "clients_limit": 4096, "evicted": 0 },
   "build": { "version": "0.1.0", "commit": "efc4736" }
 }

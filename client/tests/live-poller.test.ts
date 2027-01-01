@@ -40,15 +40,20 @@ function setup(
     (e) => events.push(e),
     {
       now: () => 1000,
+      timing: { random: () => 1 },
     },
   );
   return { poller, urls, etags, events, view };
 }
 
-/** A fake clock and timer: `advance` runs the timers that come due. */
+/**
+ * A fake clock and timer: `advance` runs the timers that come due. `random`
+ * 0 is the shortest retry wait (exactly a `Retry-After`), 1 the whole backoff.
+ */
 function clocked(
   responses: ((signal?: AbortSignal) => Response | Promise<Response>)[],
   onEvent: (e: PollEvent) => void = () => {},
+  random = 0,
 ) {
   let nowS = 1000;
   const pending = new Map<number, { at: number; fn: () => void }>();
@@ -68,6 +73,7 @@ function clocked(
     onEvent,
     {
       now: () => nowS,
+      timing: { random: () => random },
       timer: {
         set: (fn, ms) => {
           pending.set(++next, { at: nowS + ms / 1000, fn });
@@ -139,13 +145,14 @@ describe("LivePoller", () => {
     ]);
     expect(await s.poller.pollOnce()).toBe(2);
     expect(await s.poller.pollOnce()).toBe(4);
-    expect(await s.poller.pollOnce()).toBe(budget.error.retry_after_s);
+    // The jitter of the third backoff comes on top of Retry-After.
+    expect(await s.poller.pollOnce()).toBe(budget.error.retry_after_s + 4);
     expect(await s.poller.pollOnce()).toBe(full.next_poll_s);
     expect(await s.poller.pollOnce()).toBe(2);
     const failure = s.events[2];
     expect(failure).toMatchObject({
       kind: "failure",
-      retryInS: budget.error.retry_after_s,
+      retryInS: budget.error.retry_after_s + 4,
     });
     expect(backoffS(10, DEFAULT_POLLER_TIMING)).toBe(60);
   });
@@ -650,6 +657,7 @@ describe("LivePoller", () => {
       const s = clocked(
         [() => json(full, 200, { ETag: '"a"' }), () => json(full)],
         r.onEvent,
+        1,
       );
       s.poller.start();
       await s.settle();
@@ -671,6 +679,7 @@ describe("LivePoller", () => {
       const s = clocked(
         [() => json(full), () => json(full), () => json(full)],
         r.onEvent,
+        1,
       );
       s.poller.start();
       await s.settle();
@@ -695,6 +704,7 @@ describe("LivePoller", () => {
           () => json(full),
         ],
         r.onEvent,
+        1,
       );
       s.poller.start();
       await s.settle();

@@ -34,6 +34,8 @@ import {
 import type { MotionEngine, MotionMode } from "../../motion/engine.ts";
 import { WorkerMotion, type WorkerLike } from "../../motion/worker/client.ts";
 import {
+  browserTimer,
+  DEFAULT_POLLER_TIMING,
   LivePoller,
   type PollEvent,
   type PollerTiming,
@@ -41,6 +43,7 @@ import {
 } from "./poller.ts";
 import { LiveStore, toSample, type LiveChange, type LiveRow } from "./store.ts";
 import { AircraftDetailsCache } from "./aircraft.ts";
+import { Lookups, rateLimited } from "./lookups.ts";
 import { loadTrace } from "./trace.ts";
 import { nextRequestBox } from "./coverage.ts";
 import { FEET_PER_METRE } from "../../domain/earth.ts";
@@ -256,6 +259,7 @@ export class LiveSource implements FlightSource {
   private readonly client: ApiClient;
   private readonly aircraft: AircraftDetailsCache;
   private readonly poller: LivePoller;
+  private readonly lookups: Lookups;
   private readonly byId = new Map<string, LiveFlight>();
   /** The rows with an emergency code, stale or not: few. See `frame`. */
   private emergencies: LiveRow[] = [];
@@ -305,7 +309,15 @@ export class LiveSource implements FlightSource {
     this.fixedPollS = options.fixedPollS ?? false;
     this.client = options.client;
     this.now = options.now ?? (() => Date.now() / 1000);
-    this.aircraft = new AircraftDetailsCache(options.client);
+    this.lookups = new Lookups(
+      { ...DEFAULT_POLLER_TIMING, ...options.poller },
+      options.timer ?? browserTimer,
+      this.now,
+    );
+    this.aircraft = new AircraftDetailsCache({
+      aircraft: (id) =>
+        this.lookups.run("details", () => this.client.aircraft(id)),
+    });
     const ports = (options.wrap ?? ((p) => p))({
       api: options.client,
       onPoll: (e) => this.onPoll(e),
@@ -438,9 +450,10 @@ export class LiveSource implements FlightSource {
     this.poller.refresh();
   }
 
-  /** The page is hidden: no request starts until `resume()` (F-25). */
+  /** The page is hidden: no poll or retry starts until `resume()` (F-25). */
   pause(): void {
     this.poller.hide();
+    this.lookups.hide();
   }
 
   /**
@@ -468,6 +481,7 @@ export class LiveSource implements FlightSource {
       this.poller.snapshot();
     }
     this.poller.show();
+    this.lookups.show();
   }
 
   subscribe(listener: () => void): () => void {
@@ -475,7 +489,9 @@ export class LiveSource implements FlightSource {
     if (this.listeners.size === 1) this.poller.start();
     return () => {
       this.listeners.delete(listener);
-      if (this.listeners.size === 0) this.poller.stop();
+      if (this.listeners.size > 0) return;
+      this.poller.stop();
+      this.lookups.stop();
     };
   }
 
@@ -486,7 +502,12 @@ export class LiveSource implements FlightSource {
   }
 
   trace(icao24: string): Promise<TraceResult> {
-    return loadTrace(this.client, icao24);
+    return loadTrace(
+      {
+        trace: (id) => this.lookups.run("trace", () => this.client.trace(id)),
+      },
+      icao24,
+    );
   }
 
   loadedDetails(icao24: string): AircraftDetails | undefined {
@@ -503,7 +524,7 @@ export class LiveSource implements FlightSource {
   onPoll(e: PollEvent): void {
     if (e.kind === "not-modified") {
       // Same data as before: restore its status after a failure.
-      if (this.state.status === "error")
+      if (this.state.status === "error" || this.state.status === "limited")
         this.publish({
           status: this.serverStatus,
           tier: this.state.tier,
@@ -514,15 +535,17 @@ export class LiveSource implements FlightSource {
     }
     if (e.kind === "failure") {
       const r = e.result;
-      const what =
-        r.kind === "network"
+      const limited = rateLimited(r);
+      const what = limited
+        ? "Too many requests from your network"
+        : r.kind === "network"
           ? `Network error: ${r.message}`
           : r.code === "unknown"
             ? `Server error (HTTP ${r.status})`
             : `${r.message} (${r.code})`;
       this.publish({
         ...this.state,
-        status: "error",
+        status: limited ? "limited" : "error",
         message: `${what}. Retry in ${Math.round(e.retryInS)} s.`,
       });
       return;

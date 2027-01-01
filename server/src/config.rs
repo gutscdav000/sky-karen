@@ -24,6 +24,11 @@
 //! | `LIVE_CREDIT_RESERVE` | no | OpenSky states credits that scheduled polls never use, below the daily budget (default 400) |
 //! | `LIVE_IDLE_TIMEOUT_SECS` | no | Seconds after which an unseen viewer stops counting, a positive integer (default 90); never less than 1.25 times the current overview interval |
 //! | `LIVE_MAX_POSITION_AGE_SECS` | no | Oldest position the store accepts, in seconds, a positive integer (default 60) |
+//! | `RATE_LIMIT_CLIENT` | no | Requests of one client address, as `<per minute>:<burst>` (default `300:120`) |
+//! | `RATE_LIMIT_CLIENT_LOOKUPS` | no | Details and history requests of one client address (default `60:60`) |
+//! | `RATE_LIMIT_TOTAL` | no | Requests of all clients together (default `3000:600`) |
+//! | `RATE_LIMIT_TOTAL_LOOKUPS` | no | Details and history requests of all clients together (default `600:300`) |
+//! | `RATE_LIMIT_MAX_CLIENTS` | no | Most client addresses the limits track at once (default 4096) |
 //! | `HTTP_BIND_ADDR` | no | Address the HTTP server listens on (default `127.0.0.1:8080`) |
 //! | `ENRICHMENT_DATA_DIR` | no | Folder of static enrichment data from `just enrichment-data` (default `data`, relative to the working directory, so `server/data` under `just serve`) |
 //! | `LOG_FORMAT` | no | `text` (default) or `json` |
@@ -47,7 +52,7 @@ use url::Url;
 use jiff::SignedDuration;
 use secrecy::SecretString;
 use sky_karen::adsblol::{self, ApiKey};
-use sky_karen::api::{RoutesetCacheSettings, TraceCacheSettings};
+use sky_karen::api::{Rate, RateLimits, RoutesetCacheSettings, TraceCacheSettings};
 use sky_karen::live::LiveConfig;
 use sky_karen::live::governor::{GovernorConfig, MIN_INTERVAL};
 use sky_karen::net::BaseUrl;
@@ -71,6 +76,8 @@ pub(crate) struct Config {
     pub trace_cache: TraceCacheSettings,
     /// Live polling and store settings. Every value in it is already checked.
     pub live: LiveConfig,
+    /// How many requests the HTTP API answers.
+    pub rate_limits: RateLimits,
     /// Where the HTTP server listens.
     pub http_bind_addr: SocketAddr,
     /// The folder `just enrichment-data` fills: aircraft, routes, airports.
@@ -194,6 +201,7 @@ impl Config {
             ..trace_defaults
         };
         let live = read_live(&mut reader);
+        let rate_limits = read_rate_limits(&mut reader);
         let http_bind_addr = reader
             .optional_parsed("HTTP_BIND_ADDR", parse_socket_addr)
             .unwrap_or_else(default_http_bind_addr);
@@ -222,6 +230,7 @@ impl Config {
                 routeset_cache,
                 trace_cache,
                 live,
+                rate_limits,
                 http_bind_addr,
                 enrichment_data_dir,
                 logging: LoggingConfig { format, filter },
@@ -344,6 +353,31 @@ fn read_live<F: Fn(&str) -> Result<String, VarError>>(reader: &mut Reader<F>) ->
         reader.problem("LIVE_*", error.to_string());
     }
     live
+}
+
+/// The request limits: defaults, with each variable that is set applied.
+fn read_rate_limits<F: Fn(&str) -> Result<String, VarError>>(reader: &mut Reader<F>) -> RateLimits {
+    let defaults = RateLimits::default();
+    let mut rate = |name, default| reader.optional_parsed(name, parse_rate).unwrap_or(default);
+    RateLimits {
+        client: rate("RATE_LIMIT_CLIENT", defaults.client),
+        client_lookups: rate("RATE_LIMIT_CLIENT_LOOKUPS", defaults.client_lookups),
+        total: rate("RATE_LIMIT_TOTAL", defaults.total),
+        total_lookups: rate("RATE_LIMIT_TOTAL_LOOKUPS", defaults.total_lookups),
+        max_clients: reader
+            .optional_parsed("RATE_LIMIT_MAX_CLIENTS", parse_capacity)
+            .unwrap_or(defaults.max_clients),
+    }
+}
+
+/// `<requests per minute>:<burst>`, both positive integers.
+fn parse_rate(value: &str) -> Result<Rate, String> {
+    value
+        .split_once(':')
+        .and_then(|(per_minute, burst)| Rate::new(per_minute.parse().ok()?, burst.parse().ok()?))
+        .ok_or_else(|| {
+            format!("expected <requests per minute>:<burst> such as 300:120, got {value:?}")
+        })
 }
 
 fn parse_secs(value: &str) -> Result<SignedDuration, String> {
@@ -553,6 +587,11 @@ mod tests {
             ("ROUTESET_CACHE_TTL_SECS", "3600"),
             ("ROUTESET_CACHE_CAPACITY", "32"),
             ("TRACE_CACHE_CAPACITY", "16"),
+            ("RATE_LIMIT_CLIENT", "10:20"),
+            ("RATE_LIMIT_CLIENT_LOOKUPS", "1:2"),
+            ("RATE_LIMIT_TOTAL", "100:200"),
+            ("RATE_LIMIT_TOTAL_LOOKUPS", "30:40"),
+            ("RATE_LIMIT_MAX_CLIENTS", "50"),
             ("HTTP_BIND_ADDR", "0.0.0.0:9000"),
             ("ENRICHMENT_DATA_DIR", "/srv/sky-karen/data"),
             ("LOG_FORMAT", "json"),
@@ -585,6 +624,17 @@ mod tests {
         assert_eq!(config.routeset_cache.capacity.get(), 32);
         assert_eq!(config.trace_cache.capacity.get(), 16);
         assert_eq!(config.trace_cache.ttl, TraceCacheSettings::default().ttl);
+        let rate = |per_minute, burst| Rate::new(per_minute, burst).unwrap();
+        assert_eq!(
+            config.rate_limits,
+            RateLimits {
+                client: rate(10, 20),
+                client_lookups: rate(1, 2),
+                total: rate(100, 200),
+                total_lookups: rate(30, 40),
+                max_clients: NonZeroUsize::new(50).unwrap(),
+            }
+        );
         assert_eq!(config.http_bind_addr.to_string(), "0.0.0.0:9000");
         assert_eq!(
             config.enrichment_data_dir,
@@ -608,10 +658,21 @@ mod tests {
         assert_eq!(config.adsblol.routeset_timeout, None);
         assert_eq!(config.routeset_cache, RoutesetCacheSettings::default());
         assert_eq!(config.trace_cache, TraceCacheSettings::default());
+        assert_eq!(config.rate_limits, RateLimits::default());
         assert_eq!(config.http_bind_addr.to_string(), "127.0.0.1:8080");
         assert_eq!(config.enrichment_data_dir, PathBuf::from("data"));
         assert_eq!(config.logging.format, LogFormat::Text);
         assert_eq!(config.logging.filter.to_string(), DEFAULT_LOG_FILTER);
+    }
+
+    #[test]
+    fn a_rate_limit_needs_a_positive_rate_and_burst() {
+        for value in ["300", "0:5", "5:0", "-1:5", "5:5:5", "a:b", ":"] {
+            let mut vars = required();
+            vars.push(("RATE_LIMIT_CLIENT", value));
+            let error = load(&vars).unwrap_err();
+            assert_eq!(variables(&error), ["RATE_LIMIT_CLIENT"], "{value}");
+        }
     }
 
     #[test]

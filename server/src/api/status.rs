@@ -6,6 +6,7 @@
 //! is wired, such as in tests.
 
 use std::num::NonZeroU32;
+use std::time::Instant;
 
 use axum::Json;
 use axum::extract::State;
@@ -15,6 +16,7 @@ use jiff::Timestamp;
 use serde::Serialize;
 
 use super::AppState;
+use super::rate_limit::RateLimitStats;
 
 /// Something that knows the current server status, such as the governor.
 ///
@@ -144,7 +146,9 @@ pub(super) async fn get_status(State(state): State<AppState>) -> Response {
     if let Some(trace) = &state.trace {
         status.budgets.push(trace.budget());
     }
-    let body = StatusBody::new(Timestamp::now(), &status, &state.build);
+    let mut body = StatusBody::new(Timestamp::now(), &status, &state.build);
+    let limiter = state.rate_limit.as_deref();
+    body.rate_limit = limiter.map(|limiter| limiter.stats(Instant::now()).into());
     let mut response = Json(body).into_response();
     response
         .headers_mut()
@@ -160,6 +164,9 @@ struct StatusBody<'a> {
     budgets: Vec<BudgetBody<'a>>,
     last_fetch: LastFetchBody,
     intervals: IntervalsBody,
+    /// Absent where nothing is limited.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rate_limit: Option<RateLimitBody>,
     build: BuildBody<'a>,
 }
 
@@ -189,6 +196,29 @@ struct LastFetchBody {
 struct IntervalsBody {
     overview_s: NonZeroU32,
     focus_s: NonZeroU32,
+}
+
+#[derive(Debug, Serialize)]
+struct RateLimitBody {
+    allowed: u64,
+    throttled_client: u64,
+    throttled_total: u64,
+    clients: usize,
+    clients_limit: usize,
+    evicted: u64,
+}
+
+impl From<RateLimitStats> for RateLimitBody {
+    fn from(stats: RateLimitStats) -> Self {
+        Self {
+            allowed: stats.allowed,
+            throttled_client: stats.throttled_client,
+            throttled_total: stats.throttled_total,
+            clients: stats.clients,
+            clients_limit: stats.clients_limit,
+            evicted: stats.evicted,
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -228,6 +258,7 @@ impl<'a> StatusBody<'a> {
                 overview_s: status.intervals.overview_s,
                 focus_s: status.intervals.focus_s,
             },
+            rate_limit: None,
             build: BuildBody {
                 version: &build.version,
                 commit: build.commit.as_deref(),

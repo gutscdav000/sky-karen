@@ -4,6 +4,7 @@
 //! directly. [`serve`] runs it on a listener until a shutdown signal.
 
 mod aircraft;
+mod client_ip;
 mod error;
 mod live;
 mod meta;
@@ -17,6 +18,7 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::http::Uri;
+use axum::middleware::from_fn_with_state;
 use axum::routing::get;
 use tokio::net::TcpListener;
 use tower_http::compression::CompressionLayer;
@@ -25,6 +27,7 @@ use tower_http::trace::TraceLayer;
 use crate::enrichment::{RoutePlausibility, StaticData};
 
 pub use aircraft::{LiveFlight, LiveLookup, NoLiveData, source};
+pub(crate) use client_ip::client_ip;
 pub use error::ApiError;
 pub use live::{LiveFeed, LiveResponse, VIEWER_ID_HEADER, server_status};
 pub use meta::{LiveMeta, live_meta};
@@ -36,6 +39,11 @@ pub use status::{
 };
 pub use trace::{LiveTrail, TraceCacheSettings, TraceSource};
 
+// Route patterns that `rate_limit` tells apart.
+const STATUS_PATH: &str = "/api/v1/status";
+const AIRCRAFT_PATH: &str = "/api/v1/aircraft/{icao24}";
+const TRACE_PATH: &str = "/api/v1/aircraft/{icao24}/trace";
+
 /// What the handlers share.
 #[derive(Clone)]
 pub struct AppState {
@@ -46,6 +54,7 @@ pub struct AppState {
     routeset: Option<Arc<routeset::RoutesetLookup>>,
     trace: Option<Arc<trace::TraceLookup>>,
     trail: Option<Arc<dyn LiveTrail>>,
+    rate_limit: Option<Arc<RateLimiter>>,
 }
 
 impl AppState {
@@ -63,6 +72,7 @@ impl AppState {
             routeset: None,
             trace: None,
             trail: None,
+            rate_limit: None,
         }
     }
 
@@ -124,9 +134,12 @@ impl AppState {
         self
     }
 
-    /// Refuses requests over the limits of `limiter`.
+    /// Answers a request over the limits of `limiter` with `429
+    /// rate_limited`, before its handler runs, and adds the limiter's counts
+    /// to `/status`. Without this call, nothing is limited.
     #[must_use]
-    pub fn with_rate_limit(self, _limiter: RateLimiter) -> Self {
+    pub fn with_rate_limit(mut self, limiter: RateLimiter) -> Self {
+        self.rate_limit = Some(Arc::new(limiter));
         self
     }
 }
@@ -151,14 +164,20 @@ pub fn router(state: AppState) -> Router {
 /// layer: [`router`] adds the plain one, and the telemetry module adds one
 /// that joins the client's trace.
 pub fn routes(state: AppState) -> Router {
-    Router::new()
+    let rate_limit = state.rate_limit.clone();
+    let routes = Router::new()
         .route("/api/v1/live", get(live::get_live))
-        .route("/api/v1/status", get(status::get_status))
-        .route("/api/v1/aircraft/{icao24}", get(aircraft::get_aircraft))
-        .route("/api/v1/aircraft/{icao24}/trace", get(trace::get_trace))
+        .route(STATUS_PATH, get(status::get_status))
+        .route(AIRCRAFT_PATH, get(aircraft::get_aircraft))
+        .route(TRACE_PATH, get(trace::get_trace))
         .fallback(unknown_route)
         .with_state(state)
-        .layer(CompressionLayer::new().gzip(true))
+        .layer(CompressionLayer::new().gzip(true));
+    match rate_limit {
+        // Around everything above, so a new route is limited by default.
+        Some(limiter) => routes.layer(from_fn_with_state(limiter, rate_limit::enforce)),
+        None => routes,
+    }
 }
 
 async fn unknown_route(uri: Uri) -> ApiError {

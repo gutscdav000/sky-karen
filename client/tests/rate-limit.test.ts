@@ -77,6 +77,8 @@ function page(
     now: () => nowS,
   });
   async function advance(s: number) {
+    // Requests already started get their answer, and set their timers, first.
+    await settle();
     const end = nowS + s;
     for (;;) {
       const due = [...pending].filter(([, t]) => t.at <= end);
@@ -131,7 +133,7 @@ describe("polling under a rate limit", () => {
     answers.push(limited(1));
     await p.advance(full.next_poll_s);
     // A scheduled poll, limited again: back to the first, shortest wait.
-    expect(p.live.slice(4)).toEqual([40, 41]);
+    expect(p.live.slice(4, 6)).toEqual([40, 41]);
     stop();
   });
 
@@ -250,6 +252,28 @@ describe("aircraft lookups under a rate limit", () => {
       "unavailable",
       "found",
     ]);
+  });
+
+  test("the newest lookup wins when both are refused out of order, and none outlives the source", async () => {
+    const answers: ((r: Response) => void)[] = [];
+    const p = page({
+      lookup: () => new Promise<Response>((done) => answers.push(done)),
+    });
+    const stop = p.source.subscribe(() => {});
+    const old = p.source.details("000001");
+    const newest = p.source.details("3c6444");
+    answers[0](limited(5));
+    await settle();
+    answers[1](limited(5));
+    expect((await old).kind).toBe("unavailable");
+    await p.advance(10);
+    expect(p.lookups.slice(2).map((l) => l.path)).toEqual(["aircraft/3c6444"]);
+    // The source closes while that retry is under way: it is the last one.
+    stop();
+    answers[2](limited(5));
+    expect((await newest).kind).toBe("unavailable");
+    await p.advance(600);
+    expect(p.lookups).toHaveLength(3);
   });
 
   test("a hidden page does not retry a lookup until it is shown", async () => {

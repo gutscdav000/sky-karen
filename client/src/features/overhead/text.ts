@@ -98,6 +98,7 @@ export function overheadStatus(s: {
     s.held ||
     feed?.status === "stale" ||
     feed?.status === "error" ||
+    feed?.status === "limited" ||
     feed?.ready === false;
   const empty = waiting
     ? "Waiting for the first live data…"

@@ -216,6 +216,7 @@
     white-space: nowrap;
   }
   #feed.degraded,
+  #feed.limited,
   #feed.stale {
     color: #ffc16a;
   }

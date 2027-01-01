@@ -284,15 +284,26 @@ function randomViewerId(): string {
 const ERROR_CODES: readonly string[] = [
   "bad_request",
   "not_found",
+  "rate_limited",
   "upstream_unavailable",
   "budget_exhausted",
 ];
 
-/** The `Retry-After` header as a positive number of seconds, if present. */
-function retryAfterHeader(response: Response): number | undefined {
-  const value = Number(response.headers.get("Retry-After") ?? NaN);
-  return value > 0 ? value : undefined;
+/**
+ * The longest wait taken from a response: a day, as long as the server's
+ * budgets run. `setTimeout` runs at once if its delay is above 24.8 days.
+ */
+export const MAX_RETRY_AFTER_S = 86_400;
+
+/** A wait in seconds from a header or a body, if it is a positive number. */
+function retryAfter(value: unknown): number | undefined {
+  const seconds = Number(value ?? NaN);
+  return seconds > 0 ? Math.min(seconds, MAX_RETRY_AFTER_S) : undefined;
 }
+
+/** The `Retry-After` header as a positive number of seconds, if present. */
+const retryAfterHeader = (response: Response): number | undefined =>
+  retryAfter(response.headers.get("Retry-After"));
 
 function errorResult(response: Response, body: unknown): ApiError {
   const error = (body as { error?: Record<string, unknown> } | undefined)
@@ -305,10 +316,8 @@ function errorResult(response: Response, body: unknown): ApiError {
     typeof error?.message === "string" && error.message
       ? error.message
       : `HTTP ${response.status}`;
-  const fromBody = Number(error?.retry_after_s);
-  const fromHeader = Number(response.headers.get("Retry-After"));
   const retryAfterS =
-    fromBody > 0 ? fromBody : fromHeader > 0 ? fromHeader : undefined;
+    retryAfter(error?.retry_after_s) ?? retryAfterHeader(response);
   return {
     kind: "error",
     status: response.status,

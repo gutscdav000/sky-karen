@@ -15,6 +15,7 @@ import { share } from "./share.mjs";
 import { filters } from "./filters.mjs";
 import { emergency } from "./emergency.mjs";
 import { night } from "./night.mjs";
+import { rateLimit } from "./rate-limit.mjs";
 import { launchBrowser, testPage } from "./harness.mjs";
 import assert from "node:assert/strict";
 import { preview } from "vite";
@@ -29,6 +30,7 @@ const groups = {
     flightPanels,
     overhead,
     airportBoard,
+    rateLimit,
   ],
   globe: [share, filters, emergency, night, fusion],
 };
