@@ -1,6 +1,6 @@
 // How the page behaves when the server answers 429: it never asks before
 // `Retry-After`, backs off with jitter up to a cap, and says what is going on.
-import { describe, expect, test } from "vitest";
+import { beforeAll, describe, expect, test } from "vitest";
 import { ApiClient, MAX_RETRY_AFTER_S } from "../src/api/client.ts";
 import type { LiveResponse } from "../src/api/types.ts";
 import {
@@ -11,9 +11,11 @@ import {
 import { LOOKUP_TRIES } from "../src/data/live/lookups.ts";
 import { LiveSource } from "../src/data/live/source.ts";
 import { loadingText } from "../src/features/live-loading/loading.ts";
+import { RouteSelection } from "../src/features/route-line/selection.ts";
 import { feedBadge } from "../src/features/playback/feed.ts";
 import fullJson from "../../contracts/fixtures/v1/live-full.json";
 import aircraft from "../../contracts/fixtures/v1/aircraft.json";
+import traceJson from "../../contracts/fixtures/v1/trace.json";
 
 const full = fullJson as LiveResponse;
 const START_S = full.server_time;
@@ -152,6 +154,28 @@ describe("polling under a rate limit", () => {
     expect(p.live).toEqual([0]);
     await p.advance(0.1);
     expect(p.live).toEqual([0, 10]);
+    again();
+  });
+
+  test("resubscribing while a retry is under way does not start a second loop", async () => {
+    let answer!: (r: Response) => void;
+    const answers: (Response | Promise<Response>)[] = [
+      limited(1),
+      new Promise<Response>((done) => (answer = done)),
+    ];
+    const p = page({ live: () => answers.shift()! });
+    const stop = p.source.subscribe(() => {});
+    await p.advance(1);
+    expect(p.live).toEqual([0, 1]);
+    stop();
+    await p.advance(1);
+    const again = p.source.subscribe(() => {});
+    await p.advance(1);
+    expect(p.live).toEqual([0, 1]);
+    // Its answer schedules the next poll, and only one.
+    answer(json(full));
+    await p.advance(full.next_poll_s);
+    expect(p.live).toEqual([0, 1, 3 + full.next_poll_s]);
     again();
   });
 
@@ -323,5 +347,202 @@ describe("aircraft lookups under a rate limit", () => {
     });
     await p.advance(60);
     expect(p.lookups).toHaveLength(1);
+  });
+});
+
+describe("the wait that aircraft lookups share", () => {
+  /** Details are refused for `detailsS`, history for `traceS`; then both answer. */
+  function refuseBoth(traceS: number, detailsS: number) {
+    const first = new Set<string>();
+    return page(
+      {
+        lookup: (path) => {
+          const isTrace = path.endsWith("/trace");
+          if (!first.has(path)) {
+            first.add(path);
+            return limited(isTrace ? traceS : detailsS);
+          }
+          return json(isTrace ? traceJson : aircraft);
+        },
+      },
+      () => 0.5,
+    );
+  }
+
+  test.each([
+    // The second refusal in a row waits max(2, Retry-After) + 2 × 0.5.
+    { name: "a longer one", detailsS: 10, untilS: 11 },
+    { name: "an equal one", detailsS: 1, untilS: 3 },
+  ])(
+    "$name that comes later also holds back a lookup that waits already",
+    async ({ detailsS, untilS }) => {
+      const p = refuseBoth(1, detailsS);
+      // Both under way at once; the first refusal alone would wait 1.5 s.
+      const trace = p.source.trace("3c6444");
+      const details = p.source.details("3c6444");
+      await p.advance(untilS - 0.1);
+      expect(p.lookups).toHaveLength(2);
+      await p.advance(0.1);
+      expect((await trace).kind).toBe("found");
+      expect((await details).kind).toBe("found");
+      for (const { at } of p.lookups.slice(2)) expect(at).toBe(untilS);
+      expect(p.lookups).toHaveLength(4);
+    },
+  );
+
+  test("a lookup gives up if the wait became too long for it", async () => {
+    const answers: ((r: Response) => void)[] = [];
+    const p = page({
+      lookup: () => new Promise<Response>((done) => answers.push(done)),
+    });
+    const trace = p.source.trace("3c6444");
+    const details = p.source.details("3c6444");
+    answers[0](limited(1));
+    await settle();
+    answers[1](limited(3600));
+    await p.advance(2);
+    expect(await trace).toMatchObject({
+      kind: "unavailable",
+      retryAfterS: 3599,
+    });
+    expect((await details).kind).toBe("unavailable");
+    expect(p.lookups).toHaveLength(2);
+    expect(p.timers()).toBe(0);
+  });
+});
+
+describe("retries for an aircraft that is no longer selected", () => {
+  let Explorer: typeof import("../src/state/explorer.svelte.ts").Explorer;
+  beforeAll(async () => {
+    // The Explorer reads media queries when it is made.
+    globalThis.matchMedia ??= (() => ({
+      matches: false,
+      addEventListener() {},
+      removeEventListener() {},
+    })) as unknown as typeof matchMedia;
+    ({ Explorer } = await import("../src/state/explorer.svelte.ts"));
+  });
+
+  const ID = "3c6444";
+
+  /** A page whose first request of `refused` gets a 429 for 5 s. */
+  function refuseOnce(refused: "details" | "trace") {
+    let left = 1;
+    return page({
+      lookup: (path) => {
+        const isTrace = path.endsWith("/trace");
+        if (isTrace === (refused === "trace") && left-- > 0) return limited(5);
+        return json(isTrace ? traceJson : aircraft);
+      },
+    });
+  }
+
+  function routes(source: LiveSource) {
+    return new RouteSelection(
+      {
+        details: (id, wanted) => source.details(id, wanted),
+        trace: (id, wanted) => source.trace(id, wanted),
+      },
+      () => {},
+    );
+  }
+
+  test.each(["details", "trace"] as const)(
+    "%s: none after the selection is cleared",
+    async (kind) => {
+      const p = refuseOnce(kind);
+      const selection = routes(p.source);
+      selection.select(ID);
+      await p.advance(1);
+      const before = p.lookups.length;
+      selection.select(undefined);
+      await p.advance(60);
+      expect(p.lookups).toHaveLength(before);
+      expect(p.timers()).toBe(0);
+      // Selected again later, the aircraft is asked for again.
+      selection.select(ID);
+      await p.advance(0);
+      expect(selection.state?.trace?.kind).toBe("found");
+    },
+  );
+
+  test.each(["details", "trace"] as const)(
+    "%s: one if it is selected again before the wait ends",
+    async (kind) => {
+      const p = refuseOnce(kind);
+      const selection = routes(p.source);
+      selection.select(ID);
+      await p.advance(1);
+      selection.select(undefined);
+      await p.advance(1);
+      selection.select(ID);
+      await p.advance(60);
+      expect(selection.state?.trace?.kind).toBe("found");
+      // Details, history, and one retry.
+      expect(p.lookups).toHaveLength(3);
+    },
+  );
+
+  test("details: the card's wait ends only when the card lets go too", async () => {
+    for (const cardOpen of [true, false]) {
+      const p = refuseOnce("details");
+      const selection = routes(p.source);
+      const card = p.source.details(ID, () => cardOpen);
+      selection.select(ID);
+      await p.advance(1);
+      selection.select(undefined);
+      await p.advance(60);
+      expect((await card).kind).toBe(cardOpen ? "found" : "unavailable");
+      expect(p.lookups).toHaveLength(cardOpen ? 2 : 1);
+    }
+  });
+
+  /** The app with `ID` selected and its history refused for 5 s. */
+  async function appWithRefusedTrace() {
+    const p = refuseOnce("trace");
+    const app = new Explorer(p.source);
+    const stop = app.connect();
+    await p.advance(0);
+    app.select(app.flights.find((f) => f.icao24 === ID)!);
+    void app.loadDetails(ID);
+    await p.advance(1);
+    const traces = () => p.lookups.filter((l) => l.path.endsWith("/trace"));
+    expect(traces()).toHaveLength(1);
+    return { p, app, stop, traces };
+  }
+
+  test("the app: closing the selection ends the retry", async () => {
+    const { p, app, stop, traces } = await appWithRefusedTrace();
+    app.deselect();
+    await p.advance(20);
+    expect(traces()).toHaveLength(1);
+    stop();
+  });
+
+  test("the app: flight mode keeps the retry it took over, until it ends", async () => {
+    for (const leave of [false, true]) {
+      const { p, app, stop, traces } = await appWithRefusedTrace();
+      app.track(ID);
+      app.deselect();
+      if (leave) app.untrack();
+      await p.advance(20);
+      expect(traces()).toHaveLength(leave ? 1 : 2);
+      if (!leave) expect(app.trace?.result?.kind).toBe("found");
+      app.untrack();
+      stop();
+    }
+  });
+
+  test("the app: a retry that flight mode asked for ends with it", async () => {
+    const p = refuseOnce("trace");
+    const app = new Explorer(p.source);
+    const stop = app.connect();
+    await p.advance(0);
+    app.track(ID);
+    await p.advance(1);
+    app.untrack();
+    await p.advance(20);
+    expect(p.lookups.map((l) => l.path)).toEqual([`aircraft/${ID}/trace`]);
+    stop();
   });
 });

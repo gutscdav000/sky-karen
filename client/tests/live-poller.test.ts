@@ -740,21 +740,22 @@ describe("LivePoller", () => {
     test("stop and start during a request: one poll per interval afterwards", async () => {
       const answers: ((r: Response) => void)[] = [];
       const hung = () => new Promise<Response>((done) => answers.push(done));
-      const s = clocked([hung, hung, () => json(full), () => json(full)]);
+      const s = clocked([hung, () => json(full), () => json(full)]);
       s.poller.start();
       await s.settle();
       s.poller.stop();
       s.poller.start();
       await s.settle();
-      expect(s.urls).toHaveLength(2); // start() polls at once
+      // The request under way serves the new start: no second one beside it.
+      expect(s.urls).toHaveLength(1);
       for (const done of answers) done(json(full));
       await s.settle();
       await s.advance(full.next_poll_s - 0.1);
-      expect(s.urls).toHaveLength(2);
+      expect(s.urls).toHaveLength(1);
       await s.advance(0.1);
-      expect(s.urls).toHaveLength(3);
+      expect(s.urls).toHaveLength(2);
       await s.advance(full.next_poll_s - 0.1);
-      expect(s.urls).toHaveLength(3);
+      expect(s.urls).toHaveLength(2);
     });
   });
 });
