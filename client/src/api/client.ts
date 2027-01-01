@@ -18,6 +18,7 @@ export interface LiveRequest extends LiveQuery {
   etag?: string;
   /** Aborts the request; the result is then `network`. */
   signal?: AbortSignal;
+  onHeaders?: OnHeaders;
 }
 
 /** An HTTP error, or a body that is not a valid response. */
@@ -31,6 +32,21 @@ export interface ApiError {
   retryAfterS?: number;
 }
 
+/** A request without a usable answer. */
+export interface NetworkFailure {
+  kind: "network";
+  message: string;
+  /** The `Retry-After` header in seconds, if at least the headers came. */
+  retryAfterS?: number;
+}
+
+/**
+ * Gets what the headers alone say about a refusal, or about any answer with a
+ * `Retry-After`, before the body is read: it is the result if the body never
+ * ends.
+ */
+export type OnHeaders = (result: ApiError | NetworkFailure) => void;
+
 export type LiveResult =
   | {
       kind: "data";
@@ -41,17 +57,13 @@ export type LiveResult =
     }
   | { kind: "not-modified"; retryAfterS?: number }
   | ApiError
-  | { kind: "network"; message: string };
+  | NetworkFailure;
 
 export type AircraftResult =
-  | { kind: "data"; body: AircraftResponse }
-  | ApiError
-  | { kind: "network"; message: string };
+  { kind: "data"; body: AircraftResponse } | ApiError | NetworkFailure;
 
 export type TraceApiResult =
-  | { kind: "data"; body: TraceResponse }
-  | ApiError
-  | { kind: "network"; message: string };
+  { kind: "data"; body: TraceResponse } | ApiError | NetworkFailure;
 
 /**
  * Client for the sky-karen HTTP API (contracts/api-v1.openapi.yaml). It never
@@ -82,41 +94,23 @@ export class ApiClient {
       "X-Viewer-Id": this.viewerId,
     };
     if (request.etag) headers["If-None-Match"] = request.etag;
-    let response: Response;
-    try {
-      response = await this.fetch(
-        `${this.base}/live${query ? `?${query}` : ""}`,
-        { headers, ...(request.signal ? { signal: request.signal } : {}) },
-      );
-    } catch (e) {
-      return { kind: "network", message: String((e as Error)?.message ?? e) };
-    }
-    const retryAfterS = retryAfterHeader(response);
-    const retry = retryAfterS === undefined ? {} : { retryAfterS };
+    const answer = await this.get(`/live${query ? `?${query}` : ""}`, {
+      headers,
+      signal: request.signal,
+      onHeaders: request.onHeaders,
+    });
+    if ("kind" in answer) return answer;
+    const { response, body, retry } = answer;
     if (response.status === 304) return { kind: "not-modified", ...retry };
-    let body: unknown;
-    try {
-      body = await response.json();
-    } catch {
-      body = undefined;
-    }
-    if (response.ok) {
-      const problem = liveProblem(body);
-      if (problem)
-        return {
-          kind: "error",
-          status: 0,
-          code: "unknown",
-          message: `invalid /live response: ${problem}`,
-        };
-      return {
-        kind: "data",
-        body: body as LiveResponse,
-        etag: response.headers.get("ETag"),
-        ...retry,
-      };
-    }
-    return errorResult(response, body);
+    if (!response.ok) return errorResult(response, body);
+    const problem = liveProblem(body);
+    if (problem) return invalid("/live", problem, retry);
+    return {
+      kind: "data",
+      body: body as LiveResponse,
+      etag: response.headers.get("ETag"),
+      ...retry,
+    };
   }
 
   /**
@@ -126,34 +120,17 @@ export class ApiClient {
   async aircraft(
     icao24: string,
     signal?: AbortSignal,
+    onHeaders?: OnHeaders,
   ): Promise<AircraftResult> {
-    let response: Response;
-    try {
-      response = await this.fetch(
-        `${this.base}/aircraft/${encodeURIComponent(icao24)}`,
-        {
-          headers: { Accept: "application/json" },
-          ...(signal ? { signal } : {}),
-        },
-      );
-    } catch (e) {
-      return { kind: "network", message: String((e as Error)?.message ?? e) };
-    }
-    let body: unknown;
-    try {
-      body = await response.json();
-    } catch {
-      body = undefined;
-    }
+    const answer = await this.get(`/aircraft/${encodeURIComponent(icao24)}`, {
+      signal,
+      onHeaders,
+    });
+    if ("kind" in answer) return answer;
+    const { response, body, retry } = answer;
     if (!response.ok) return errorResult(response, body);
     const problem = aircraftProblem(body);
-    if (problem)
-      return {
-        kind: "error",
-        status: 0,
-        code: "unknown",
-        message: `invalid /aircraft response: ${problem}`,
-      };
+    if (problem) return invalid("/aircraft", problem, retry);
     return { kind: "data", body: body as AircraftResponse };
   }
 
@@ -162,37 +139,77 @@ export class ApiClient {
    * A 404 is code `not_found`; a 503 carries `retryAfterS`. Aborting
    * `signal` gives `network`.
    */
-  async trace(icao24: string, signal?: AbortSignal): Promise<TraceApiResult> {
+  async trace(
+    icao24: string,
+    signal?: AbortSignal,
+    onHeaders?: OnHeaders,
+  ): Promise<TraceApiResult> {
+    const answer = await this.get(
+      `/aircraft/${encodeURIComponent(icao24)}/trace`,
+      { signal, onHeaders },
+    );
+    if ("kind" in answer) return answer;
+    const { response, body, retry } = answer;
+    if (!response.ok) return errorResult(response, body);
+    const problem = traceProblem(body);
+    if (problem) return invalid("/trace", problem, retry);
+    return { kind: "data", body: body as TraceResponse };
+  }
+
+  /** One GET: the response and its JSON body, undefined if it has none. */
+  private async get(
+    path: string,
+    options: {
+      headers?: Record<string, string>;
+      signal?: AbortSignal;
+      onHeaders?: OnHeaders;
+    },
+  ): Promise<
+    | { response: Response; body: unknown; retry: { retryAfterS?: number } }
+    | NetworkFailure
+  > {
+    const { headers = { Accept: "application/json" }, signal } = options;
     let response: Response;
     try {
-      response = await this.fetch(
-        `${this.base}/aircraft/${encodeURIComponent(icao24)}/trace`,
-        {
-          headers: { Accept: "application/json" },
-          ...(signal ? { signal } : {}),
-        },
-      );
+      response = await this.fetch(`${this.base}${path}`, {
+        headers,
+        ...(signal ? { signal } : {}),
+      });
     } catch (e) {
       return { kind: "network", message: String((e as Error)?.message ?? e) };
     }
+    const retryAfterS = retryAfterHeader(response);
+    const retry = retryAfterS === undefined ? {} : { retryAfterS };
+    if (response.status === 304) return { response, body: undefined, retry };
+    if (!response.ok) options.onHeaders?.(errorResult(response, undefined));
+    else if (retryAfterS !== undefined)
+      options.onHeaders?.({
+        kind: "network",
+        message: "the answer did not end",
+        retryAfterS,
+      });
     let body: unknown;
     try {
       body = await response.json();
     } catch {
       body = undefined;
     }
-    if (!response.ok) return errorResult(response, body);
-    const problem = traceProblem(body);
-    if (problem)
-      return {
-        kind: "error",
-        status: 0,
-        code: "unknown",
-        message: `invalid /trace response: ${problem}`,
-      };
-    return { kind: "data", body: body as TraceResponse };
+    return { response, body, retry };
   }
 }
+
+/** A 200 whose body is not what the contract says. */
+const invalid = (
+  path: string,
+  problem: string,
+  retry: { retryAfterS?: number },
+): ApiError => ({
+  kind: "error",
+  status: 0,
+  code: "unknown",
+  message: `invalid ${path} response: ${problem}`,
+  ...retry,
+});
 
 const isNumberOrNull = (v: unknown) => v === null || typeof v === "number";
 const isNames = (v: unknown) =>

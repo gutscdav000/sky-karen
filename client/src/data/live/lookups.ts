@@ -12,12 +12,12 @@
 // at a time, and waits on while the page is hidden. When its turn comes, it asks
 // only if something still wants the answer: a closed selection costs nothing.
 // A request without an answer is aborted after LOOKUP_TIMEOUT_S, and the
-// lookup fails: it is not asked again, as it may have reached a provider.
-import type { ApiError } from "../../api/client.ts";
+// lookup fails: it is not asked again, as it may have reached a provider. If
+// the headers had come, they count: a 429 whose body stalls is still a 429.
+import type { ApiError, NetworkFailure, OnHeaders } from "../../api/client.ts";
 import {
   answerWithin,
   retryWaitS,
-  type NoAnswer,
   type PollerTiming,
   type Timer,
 } from "./poller.ts";
@@ -31,6 +31,12 @@ export const MAX_WAIT_S = 30;
  * the server waits for ADSB.lol, so its own answer comes first.
  */
 export const LOOKUP_TIMEOUT_S = 35;
+
+/**
+ * What the page says after a 429. It does not say whose requests were too
+ * many: the server limits each network, and also all visitors together.
+ */
+export const RATE_LIMITED_TEXT = "The server limits requests right now";
 
 /** Whether the server refused the request because of a rate limit. */
 export const rateLimited = (r: {
@@ -68,29 +74,36 @@ export class Lookups {
    * The answer to `ask`, asked again after each 429. If it gives up, the last
    * 429, with the seconds until a lookup can succeed. `wanted` is read when a
    * wait ends: if it is false, the lookup gives up instead of asking. `ask`
-   * passes its signal to the request.
+   * passes its signal and its `onHeaders` to the request.
    */
   async run<R extends { kind: string }>(
     kind: string,
-    ask: (signal: AbortSignal) => Promise<R>,
+    ask: (signal: AbortSignal, onHeaders: OnHeaders) => Promise<R>,
     wanted: () => boolean = () => true,
-  ): Promise<R | ApiError | NoAnswer> {
+  ): Promise<R | ApiError | NetworkFailure> {
     const id = Symbol(kind);
     this.newest.set(kind, id);
     this.waiting.get(kind)?.end(false);
     for (let tries = 1; ; tries++) {
       if (this.waitS() > 0 && !(await this.turn(kind, id, wanted)))
         return this.refusal();
-      const result = await answerWithin(LOOKUP_TIMEOUT_S, this.timer, ask);
+      const result = await answerWithin(
+        LOOKUP_TIMEOUT_S,
+        this.timer,
+        this.now,
+        (signal, onHeaders) =>
+          ask(signal, (headers) => {
+            // Other lookups wait from now on, not only once the body is read.
+            if (rateLimited(headers)) this.holdFor(headers.retryAfterS ?? 0);
+            onHeaders(headers);
+          }),
+      );
       if (!rateLimited(result)) {
         this.failures = 0;
         return result;
       }
       this.failures++;
-      this.notBeforeS = Math.max(
-        this.notBeforeS,
-        this.now() + retryWaitS(this.failures, result.retryAfterS, this.timing),
-      );
+      this.holdFor(retryWaitS(this.failures, result.retryAfterS, this.timing));
       if (tries === LOOKUP_TRIES) return this.refusal();
     }
   }
@@ -112,6 +125,11 @@ export class Lookups {
   stop(): void {
     this.newest.clear();
     for (const w of [...this.waiting.values()]) w.end(false);
+  }
+
+  /** No lookup for the next `waitS` seconds, or longer if that is so already. */
+  private holdFor(waitS: number): void {
+    this.notBeforeS = Math.max(this.notBeforeS, this.now() + waitS);
   }
 
   private waitS(): number {
@@ -156,7 +174,7 @@ export class Lookups {
       kind: "error",
       status: 429,
       code: "rate_limited",
-      message: "Too many requests from your network",
+      message: RATE_LIMITED_TEXT,
       retryAfterS: Math.max(1, Math.ceil(this.waitS())),
     };
   }

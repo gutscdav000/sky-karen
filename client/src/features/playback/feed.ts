@@ -37,7 +37,7 @@ export function feedBadge(feed: FeedState): FeedBadge | null {
       return {
         kind: "limited",
         text: "Retrying",
-        help: feed.message ?? "Too many requests from your network.",
+        help: feed.message ?? "The server limits requests right now.",
       };
     case "stale":
       return {

@@ -107,6 +107,8 @@ export class Explorer {
   private traceRequest = 0;
   /** The next trace refresh while flight mode stays open. */
   private refreshTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The refresh scheduled last, until it starts or is cancelled. */
+  private refresh: symbol | undefined;
   /** Flight mode with a found trace: the scrub state, updated by tick. */
   scrub = $state.raw<ScrubView | undefined>();
   /** Flight mode: the join to the live position while the aircraft is live; set by tick. */
@@ -308,7 +310,13 @@ export class Explorer {
   }
   /** Follow source updates until the returned function is called. */
   connect() {
-    return this.source.subscribe(() => this.update());
+    const stop = this.source.subscribe(() => this.update());
+    return () => {
+      stop();
+      this.cancelRefresh();
+      // An answer still under way must not schedule another refresh.
+      this.traceRequest++;
+    };
   }
   /** Read the source again. The selection follows its aircraft, or clears when it is gone. */
   update() {
@@ -474,8 +482,7 @@ export class Explorer {
       this.scrub = undefined;
       this.join = undefined;
       this.departed = undefined;
-      clearTimeout(this.refreshTimer);
-      this.refreshTimer = undefined;
+      this.cancelRefresh();
     }
   }
   /** True if "View flight history" can enter flight mode now. */
@@ -496,13 +503,13 @@ export class Explorer {
    * Flight mode only: request the trace of the tracked aircraft (again). A
    * refresh keeps the shown trace, the camera and the scrub position, and a
    * failed refresh keeps the old trace. While a trace is shown, it refreshes
-   * every TRACE_REFRESH_S. With `reuse`, a fresh answer that the selection
-   * already loaded (or is loading) takes the place of a new request.
+   * every TRACE_REFRESH_S; see `scheduleRefresh`. With `reuse`, a fresh answer
+   * that the selection already loaded (or is loading) takes the place of a new
+   * request.
    */
   loadTrace(refresh = false, reuse = false) {
     const mode = this.mode;
-    clearTimeout(this.refreshTimer);
-    this.refreshTimer = undefined;
+    this.cancelRefresh();
     if (mode.kind !== "flight" || !this.source.trace) return;
     const { icao24 } = mode;
     const request = ++this.traceRequest;
@@ -520,11 +527,31 @@ export class Explorer {
         this.holdCamera = false;
       }
       if (this.shownTrace)
-        this.refreshTimer = setTimeout(
-          () => this.loadTrace(true),
-          TRACE_REFRESH_S * 1000,
+        this.scheduleRefresh(
+          result.kind === "unavailable" ? result.retryAfterS : undefined,
         );
     });
+  }
+  /**
+   * Refresh the trace after TRACE_REFRESH_S, or after the Retry-After of a
+   * failed refresh if that is longer. While the page is hidden, the refresh
+   * waits until it is shown.
+   */
+  private scheduleRefresh(retryAfterS = 0) {
+    this.cancelRefresh();
+    const refresh = (this.refresh = Symbol());
+    this.refreshTimer = setTimeout(
+      async () => {
+        await this.source.whenVisible?.();
+        if (this.refresh === refresh) this.loadTrace(true);
+      },
+      Math.max(TRACE_REFRESH_S, retryAfterS) * 1000,
+    );
+  }
+  private cancelRefresh() {
+    clearTimeout(this.refreshTimer);
+    this.refreshTimer = undefined;
+    this.refresh = undefined;
   }
   /**
    * One trace request, for flight mode and the route line, which share its

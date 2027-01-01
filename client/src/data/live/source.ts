@@ -43,7 +43,7 @@ import {
 } from "./poller.ts";
 import { LiveStore, toSample, type LiveChange, type LiveRow } from "./store.ts";
 import { AircraftDetailsCache } from "./aircraft.ts";
-import { Lookups, rateLimited } from "./lookups.ts";
+import { Lookups, RATE_LIMITED_TEXT, rateLimited } from "./lookups.ts";
 import { loadTrace } from "./trace.ts";
 import { nextRequestBox } from "./coverage.ts";
 import { FEET_PER_METRE } from "../../domain/earth.ts";
@@ -303,6 +303,10 @@ export class LiveSource implements FlightSource {
   /** Inside `frame`: tell listeners later; see `emit`. */
   private inFrame = false;
   private emitQueued = false;
+  /** Between `pause()` and `resume()`. */
+  private paused = false;
+  /** Ends the wait of each `whenVisible()` under way. */
+  private readonly onVisible: (() => void)[] = [];
 
   constructor(options: LiveSourceOptions) {
     this.label = options.label;
@@ -318,7 +322,7 @@ export class LiveSource implements FlightSource {
       aircraft: (id, wanted) =>
         this.lookups.run(
           "details",
-          (signal) => this.client.aircraft(id, signal),
+          (signal, onHeaders) => this.client.aircraft(id, signal, onHeaders),
           wanted,
         ),
     });
@@ -456,6 +460,7 @@ export class LiveSource implements FlightSource {
 
   /** The page is hidden: no poll or retry starts until `resume()` (F-25). */
   pause(): void {
+    this.paused = true;
     this.poller.hide();
     this.lookups.hide();
   }
@@ -486,6 +491,13 @@ export class LiveSource implements FlightSource {
     }
     this.poller.show();
     this.lookups.show();
+    this.paused = false;
+    for (const go of this.onVisible.splice(0)) go();
+  }
+
+  whenVisible(): Promise<void> {
+    if (!this.paused) return Promise.resolve();
+    return new Promise((resolve) => this.onVisible.push(resolve));
   }
 
   subscribe(listener: () => void): () => void {
@@ -511,7 +523,7 @@ export class LiveSource implements FlightSource {
         trace: (id) =>
           this.lookups.run(
             "trace",
-            (signal) => this.client.trace(id, signal),
+            (signal, onHeaders) => this.client.trace(id, signal, onHeaders),
             wanted,
           ),
       },
@@ -546,7 +558,7 @@ export class LiveSource implements FlightSource {
       const r = e.result;
       const limited = rateLimited(r);
       const what = limited
-        ? "Too many requests from your network"
+        ? RATE_LIMITED_TEXT
         : r.kind === "network"
           ? `Network error: ${r.message}`
           : r.code === "unknown"

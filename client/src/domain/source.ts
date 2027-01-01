@@ -149,6 +149,11 @@ export interface FlightSource {
    * once if its data is old.
    */
   resume?(): void;
+  /**
+   * Live sources only: resolves at once, or at `resume()` while the page is
+   * hidden. Wait for it before a request that the user did not ask for.
+   */
+  whenVisible?(): Promise<void>;
   /** Live sources only: where the motion model runs, `main` or `worker`. */
   motionMode?(): "main" | "worker";
   /** The current flights. The array is replaced, not mutated, on update. */

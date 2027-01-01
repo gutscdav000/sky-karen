@@ -46,6 +46,7 @@ export async function loadTrace(
       kind: "unavailable",
       reason: "error",
       message: `Network error: ${r.message}`,
+      ...(r.retryAfterS === undefined ? {} : { retryAfterS: r.retryAfterS }),
     };
   if (r.code === "not_found") return { kind: "none" };
   const reason =

@@ -829,10 +829,14 @@ describe("the history refresh of flight mode", () => {
     }
   });
 
-  test("ends when the app disconnects", async () => {
-    const p = await flightMode();
-    p.stop();
-    await p.advance(2000);
-    expect(p.at()).toEqual([0]);
+  test("ends when the app disconnects, also during a request", async () => {
+    for (const during of [false, true]) {
+      const p = await flightMode();
+      if (during) p.app.loadTrace(true);
+      p.stop();
+      await p.advance(2000);
+      expect(p.at()).toEqual(during ? [0, 0] : [0]);
+      vi.restoreAllMocks();
+    }
   });
 });
