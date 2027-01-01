@@ -45,7 +45,10 @@ const settle = () => new Promise((r) => setTimeout(r, 0));
 function page(
   answer: {
     live?: () => Response | Promise<Response>;
-    lookup?: (path: string) => Response | Promise<Response>;
+    lookup?: (
+      path: string,
+      signal?: AbortSignal | null,
+    ) => Response | Promise<Response>;
   },
   random = () => 0,
 ) {
@@ -64,7 +67,7 @@ function page(
   const lookups: { path: string; at: number }[] = [];
   const source = new LiveSource({
     label: "test",
-    client: new ApiClient("/api/v1", async (url) => {
+    client: new ApiClient("/api/v1", async (url, init) => {
       const at = nowS - START_S;
       const path = url.replace("/api/v1/", "");
       if (path.startsWith("live")) {
@@ -72,7 +75,7 @@ function page(
         return answer.live?.() ?? json({ ...full, server_time: nowS });
       }
       lookups.push({ path, at });
-      return answer.lookup?.(path) ?? json(aircraft);
+      return answer.lookup?.(path, init?.signal) ?? json(aircraft);
     }),
     poller: { random },
     timer,
@@ -325,6 +328,61 @@ describe("aircraft lookups under a rate limit", () => {
       kind: "unavailable",
     });
     expect(p.lookups).toHaveLength(1);
+  });
+
+  /** A server that accepts the request and then sends nothing. */
+  const noAnswer = () => new Promise<Response>(() => {});
+  /** A server that sends the headers, and then never the end of the body. */
+  const noBody = () => new Response(new ReadableStream());
+
+  test.each([
+    { kind: "details", stall: "answer", hang: noAnswer },
+    { kind: "details", stall: "body", hang: noBody },
+    { kind: "trace", stall: "answer", hang: noAnswer },
+    { kind: "trace", stall: "body", hang: noBody },
+  ] as const)(
+    "$kind: a retry whose $stall never comes is aborted after 35 s, and the lookup fails",
+    async ({ kind, hang }) => {
+      const signals: (AbortSignal | null | undefined)[] = [];
+      const p = page({
+        lookup: (_, signal) => {
+          signals.push(signal);
+          return signals.length === 1 ? limited(2) : hang();
+        },
+      });
+      let result: unknown;
+      void p.source[kind]("3c6444").then((r) => (result = r));
+      // The server itself waits up to 30 s for ADSB.lol: no less than that.
+      await p.advance(2 + 34.9);
+      expect(p.lookups.map((l) => l.at)).toEqual([0, 2]);
+      expect(result).toBeUndefined();
+      expect(signals[1]?.aborted).toBe(false);
+      await p.advance(0.1);
+      expect(signals[1]?.aborted).toBe(true);
+      expect(result).toMatchObject({
+        kind: "unavailable",
+        message: "Network error: no answer after 35 s",
+      });
+      // Not asked again: the request may have reached ADSB.lol.
+      await p.advance(600);
+      expect(p.lookups).toHaveLength(2);
+      expect(p.timers()).toBe(0);
+    },
+  );
+
+  test("a first request without an answer ends too, also while hidden, and the next one asks again", async () => {
+    const answers = [noAnswer()];
+    const p = page({ lookup: () => answers.shift() ?? json(aircraft) });
+    let result: unknown;
+    void p.source.details("3c6444").then((r) => (result = r));
+    await p.advance(1);
+    p.source.pause();
+    await p.advance(34);
+    expect(result).toMatchObject({ kind: "unavailable" });
+    p.source.resume();
+    expect((await p.source.details("3c6444")).kind).toBe("found");
+    // An answered request leaves no timeout behind.
+    expect(p.timers()).toBe(0);
   });
 
   test("other failures are not retried: a retry would cost upstream budget", async () => {
