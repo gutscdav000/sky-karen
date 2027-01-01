@@ -315,8 +315,8 @@ export class LiveSource implements FlightSource {
       this.now,
     );
     this.aircraft = new AircraftDetailsCache({
-      aircraft: (id) =>
-        this.lookups.run("details", () => this.client.aircraft(id)),
+      aircraft: (id, wanted) =>
+        this.lookups.run("details", () => this.client.aircraft(id), wanted),
     });
     const ports = (options.wrap ?? ((p) => p))({
       api: options.client,
@@ -495,16 +495,17 @@ export class LiveSource implements FlightSource {
     };
   }
 
-  details(icao24: string): Promise<DetailsResult> {
+  details(icao24: string, wanted?: () => boolean): Promise<DetailsResult> {
     // With the callsign the feed reports now, so details fetched for an
     // earlier flight of this aircraft are looked up again.
-    return this.aircraft.get(icao24, this.callsignNow(icao24));
+    return this.aircraft.get(icao24, this.callsignNow(icao24), wanted);
   }
 
-  trace(icao24: string): Promise<TraceResult> {
+  trace(icao24: string, wanted?: () => boolean): Promise<TraceResult> {
     return loadTrace(
       {
-        trace: (id) => this.lookups.run("trace", () => this.client.trace(id)),
+        trace: (id) =>
+          this.lookups.run("trace", () => this.client.trace(id), wanted),
       },
       icao24,
     );

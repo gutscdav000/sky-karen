@@ -44,7 +44,10 @@ interface Entry {
   /** The callsign the request was made for, when the caller gave one. */
   callsign: string | undefined;
   result: Promise<DetailsResult>;
+  /** Until the answer: whether each caller still wants it. */
+  wanted: (() => boolean)[];
   details?: AircraftDetails;
+  answered?: boolean;
   /** The callsign the answer is about; it can differ from the one asked for. */
   answeredCallsign?: string;
 }
@@ -58,7 +61,13 @@ export class AircraftDetailsCache {
   /** In request order: the first key is the oldest. */
   private readonly entries = new Map<string, Entry>();
   constructor(
-    private readonly client: Pick<ApiClient, "aircraft">,
+    private readonly client: {
+      /** `wanted`: whether any caller still wants the answer. */
+      aircraft(
+        icao24: string,
+        wanted: () => boolean,
+      ): ReturnType<ApiClient["aircraft"]>;
+    },
     /** Milliseconds; tests move it. */
     private readonly now: () => number = Date.now,
   ) {}
@@ -69,9 +78,14 @@ export class AircraftDetailsCache {
 
   /**
    * The details of `icao24`. With `callsign`, an answer fetched for another
-   * callsign is dropped: the aircraft has started another flight.
+   * callsign is dropped: the aircraft has started another flight. `wanted`
+   * says whether the caller still wants the answer; callers share a request.
    */
-  get(icao24: string, callsign?: string): Promise<DetailsResult> {
+  get(
+    icao24: string,
+    callsign?: string,
+    wanted: () => boolean = () => true,
+  ): Promise<DetailsResult> {
     const kept = this.entries.get(icao24);
     if (
       kept &&
@@ -79,9 +93,16 @@ export class AircraftDetailsCache {
       (callsign === undefined ||
         kept.callsign === undefined ||
         kept.callsign === callsign)
-    )
+    ) {
+      if (!kept.answered) kept.wanted.push(wanted);
       return kept.result;
-    const entry: Entry = { at: this.now(), callsign, result: undefined! };
+    }
+    const entry: Entry = {
+      at: this.now(),
+      callsign,
+      result: undefined!,
+      wanted: [wanted],
+    };
     entry.result = this.load(icao24, entry);
     // Delete first, so a refetched address becomes the newest key.
     this.entries.delete(icao24);
@@ -112,7 +133,11 @@ export class AircraftDetailsCache {
   }
 
   private async load(icao24: string, entry: Entry): Promise<DetailsResult> {
-    const r = await this.client.aircraft(icao24);
+    const r = await this.client.aircraft(icao24, () =>
+      entry.wanted.some((wanted) => wanted()),
+    );
+    entry.answered = true;
+    entry.wanted = [];
     if (r.kind === "data") {
       entry.details = toDetails(r.body);
       entry.answeredCallsign = r.body.callsign?.trim();

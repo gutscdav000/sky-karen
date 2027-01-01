@@ -166,12 +166,13 @@ export class LivePoller {
 
   /**
    * Polls now, or when a backoff or `Retry-After` from before a stop() ends,
-   * then keeps polling until stop(). While hidden, waits for show().
+   * then keeps polling until stop(). While hidden, waits for show(). A
+   * request still under way from before a stop() schedules the next one itself.
    */
   start(): void {
     if (this.running) return;
     this.running = true;
-    if (this.hidden) return;
+    if (this.hidden || this.inFlight) return;
     const waitS = this.notBeforeS - this.now();
     if (waitS > 0) this.schedule(waitS);
     else void this.loop();

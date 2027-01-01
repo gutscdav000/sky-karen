@@ -18,7 +18,7 @@ import {
 import { COMPACT_QUERY } from "../compact.ts";
 import type { TraceState } from "../features/flight-mode/view.ts";
 import { visibleFlights } from "../features/flight-mode/visible.ts";
-import type { Trace } from "../domain/trace.ts";
+import type { Trace, TraceResult } from "../domain/trace.ts";
 import {
   lastTracePoint,
   playScrub,
@@ -204,8 +204,9 @@ export class Explorer {
     this.source = source;
     this.routes = new RouteSelection(
       {
-        details: source.details && ((id) => source.details!(id)),
-        trace: source.trace && ((id) => source.trace!(id)),
+        details:
+          source.details && ((id, wanted) => source.details!(id, wanted)),
+        trace: source.trace && ((id) => this.requestTrace(id)),
       },
       (state) => (this.routeState = state),
     );
@@ -404,7 +405,10 @@ export class Explorer {
    * for a few minutes.
    */
   loadDetails(icao24: string): Promise<DetailsResult> | undefined {
-    const result = this.source.details?.(icao24);
+    const result = this.source.details?.(
+      icao24,
+      () => this.chosen?.icao24 === icao24,
+    );
     result?.then((r) => {
       if (r.kind !== "found" || this.counted.has(r.details)) return;
       this.counted.add(r.details);
@@ -497,17 +501,16 @@ export class Explorer {
    */
   loadTrace(refresh = false, reuse = false) {
     const mode = this.mode;
-    const load = this.source.trace;
     clearTimeout(this.refreshTimer);
     this.refreshTimer = undefined;
-    if (mode.kind !== "flight" || !load) return;
+    if (mode.kind !== "flight" || !this.source.trace) return;
     const { icao24 } = mode;
     const request = ++this.traceRequest;
     const keep = refresh && !!this.shownTrace;
     if (!keep) this.trace = { icao24 };
     // A trace the selection loaded moments ago is not requested again.
     const reused = reuse ? this.routes.reuse(icao24) : undefined;
-    const answer = reused ?? load.call(this.source, icao24);
+    const answer = reused ?? this.requestTrace(icao24);
     if (!reused) this.routes.share(icao24, answer);
     answer.then((result) => {
       if (request !== this.traceRequest || this.mode.kind !== "flight") return;
@@ -522,6 +525,18 @@ export class Explorer {
           TRACE_REFRESH_S * 1000,
         );
     });
+  }
+  /**
+   * One trace request, for flight mode and the route line, which share its
+   * answer: the source may retry it while either still wants it.
+   */
+  private requestTrace(icao24: string): Promise<TraceResult> {
+    return this.source.trace!(
+      icao24,
+      () =>
+        (this.mode.kind === "flight" && this.mode.icao24 === icao24) ||
+        this.routes.wantsTrace(icao24),
+    );
   }
   /**
    * True while a trail coloured by altitude is drawn: the trace in flight

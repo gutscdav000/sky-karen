@@ -9,7 +9,8 @@
 // A lookup that waits gives way to a newer one of its kind, so clicking
 // through aircraft while limited ends in one request, for the last of them.
 // It makes at most LOOKUP_TRIES requests, never waits longer than MAX_WAIT_S
-// at a time, and waits on while the page is hidden.
+// at a time, and waits on while the page is hidden. When its turn comes, it asks
+// only if something still wants the answer: a closed selection costs nothing.
 import type { ApiError } from "../../api/client.ts";
 import { retryWaitS, type PollerTiming, type Timer } from "./poller.ts";
 
@@ -26,6 +27,8 @@ export const rateLimited = (r: {
 
 /** A lookup that waits for its turn. */
 interface Waiting {
+  /** Whether something still wants the answer. */
+  wanted: () => boolean;
   /** Ends the wait: true to ask now, false to give up. */
   end: (ask: boolean) => void;
   handle?: unknown;
@@ -50,17 +53,19 @@ export class Lookups {
 
   /**
    * The answer to `ask`, asked again after each 429. If it gives up, the last
-   * 429, with the seconds until a lookup can succeed.
+   * 429, with the seconds until a lookup can succeed. `wanted` is read when a
+   * wait ends: if it is false, the lookup gives up instead of asking.
    */
   async run<R extends { kind: string }>(
     kind: string,
     ask: () => Promise<R>,
+    wanted: () => boolean = () => true,
   ): Promise<R | ApiError> {
     const id = Symbol(kind);
     this.newest.set(kind, id);
     this.waiting.get(kind)?.end(false);
     for (let tries = 1; ; tries++) {
-      if (this.waitS() > 0 && !(await this.turn(kind, id)))
+      if (this.waitS() > 0 && !(await this.turn(kind, id, wanted)))
         return this.refusal();
       const result = await ask();
       if (!rateLimited(result)) {
@@ -100,12 +105,16 @@ export class Lookups {
   }
 
   /** Resolves when the wait is over: true to ask, false to give up. */
-  private turn(kind: string, id: symbol): Promise<boolean> {
+  private turn(
+    kind: string,
+    id: symbol,
+    wanted: () => boolean,
+  ): Promise<boolean> {
     // A newer lookup, or stop(), may have come during the request.
-    if (this.newest.get(kind) !== id || this.waitS() > MAX_WAIT_S)
-      return Promise.resolve(false);
+    if (this.newest.get(kind) !== id) return Promise.resolve(false);
     return new Promise((resolve) => {
       const waiting: Waiting = {
+        wanted,
         end: (ask) => {
           this.timer.clear(waiting.handle);
           this.waiting.delete(kind);
@@ -118,10 +127,14 @@ export class Lookups {
   }
 
   private schedule(waiting: Waiting): void {
-    waiting.handle = this.timer.set(
-      () => waiting.end(true),
-      this.waitS() * 1000,
-    );
+    const waitS = this.waitS();
+    if (waitS > MAX_WAIT_S) return waiting.end(false);
+    waiting.handle = this.timer.set(() => {
+      if (!waiting.wanted()) waiting.end(false);
+      // Another lookup's 429 can have made the shared wait longer meanwhile.
+      else if (this.waitS() > 0) this.schedule(waiting);
+      else waiting.end(true);
+    }, waitS * 1000);
   }
 
   private refusal(): ApiError {

@@ -15,11 +15,12 @@ export interface RouteSelectionState {
   trace?: TraceResult;
 }
 
+/** `wanted`: whether the selection still wants the answer, for retries. */
 export interface RouteSelectionDeps {
   /** The source's cached details lookup. */
-  details?(icao24: string): Promise<DetailsResult>;
+  details?(icao24: string, wanted: () => boolean): Promise<DetailsResult>;
   /** One trace request (costs one history request on the server). */
-  trace?(icao24: string): Promise<TraceResult>;
+  trace?(icao24: string, wanted: () => boolean): Promise<TraceResult>;
   /** Wall clock, ms. */
   now?(): number;
 }
@@ -61,7 +62,10 @@ export class RouteSelection {
     const request = ++this.request;
     if (!icao24) return this.set(undefined);
     this.set({ icao24 });
-    const details = this.deps.details?.(icao24);
+    const details = this.deps.details?.(
+      icao24,
+      () => this.state?.icao24 === icao24,
+    );
     details?.then((r) => {
       if (request !== this.request) return;
       const route = r.kind === "found" ? r.details.route : null;
@@ -73,6 +77,11 @@ export class RouteSelection {
           this.set({ ...this.state!, trace: result });
       });
     });
+  }
+
+  /** True while the route line of this aircraft can draw its trace. */
+  wantsTrace(icao24: string): boolean {
+    return this.state?.icao24 === icao24 && !!this.state.route;
   }
 
   /** A trace answer still fresh enough to reuse, without a request. */
@@ -103,7 +112,7 @@ export class RouteSelection {
   private trace(icao24: string): Promise<TraceResult> | undefined {
     const reused = this.reuse(icao24);
     if (reused) return reused;
-    const result = this.deps.trace?.(icao24);
+    const result = this.deps.trace?.(icao24, () => this.wantsTrace(icao24));
     if (result) this.keep(icao24, result);
     return result;
   }

@@ -116,14 +116,16 @@ export interface FlightSource {
   focus?(focus: Focus): void;
   /**
    * Live sources only: look up the static details of one aircraft. A source
-   * caches the answer, so calling again for the same address is cheap.
+   * caches the answer, so calling again for the same address is cheap. Once
+   * `wanted` returns false, the source does not retry for this caller.
    */
-  details?(icao24: string): Promise<DetailsResult>;
+  details?(icao24: string, wanted?: () => boolean): Promise<DetailsResult>;
   /**
    * Live sources with a history provider only: the stored positions of one
    * aircraft over about the last 24 hours. Each call makes a request.
+   * Once `wanted` returns false, the source does not retry it.
    */
-  trace?(icao24: string): Promise<TraceResult>;
+  trace?(icao24: string, wanted?: () => boolean): Promise<TraceResult>;
   /**
    * Live sources only: details already loaded, without a request. The route is
    * null if it may belong to an earlier flight of the aircraft.
