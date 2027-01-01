@@ -316,7 +316,11 @@ export class LiveSource implements FlightSource {
     );
     this.aircraft = new AircraftDetailsCache({
       aircraft: (id, wanted) =>
-        this.lookups.run("details", () => this.client.aircraft(id), wanted),
+        this.lookups.run(
+          "details",
+          (signal) => this.client.aircraft(id, signal),
+          wanted,
+        ),
     });
     const ports = (options.wrap ?? ((p) => p))({
       api: options.client,
@@ -505,7 +509,11 @@ export class LiveSource implements FlightSource {
     return loadTrace(
       {
         trace: (id) =>
-          this.lookups.run("trace", () => this.client.trace(id), wanted),
+          this.lookups.run(
+            "trace",
+            (signal) => this.client.trace(id, signal),
+            wanted,
+          ),
       },
       icao24,
     );

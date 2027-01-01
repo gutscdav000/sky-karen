@@ -119,13 +119,22 @@ export class ApiClient {
     return errorResult(response, body);
   }
 
-  /** GET /aircraft/{icao24}: static details and route. A 404 is code `not_found`. */
-  async aircraft(icao24: string): Promise<AircraftResult> {
+  /**
+   * GET /aircraft/{icao24}: static details and route. A 404 is code `not_found`.
+   * Aborting `signal` gives `network`.
+   */
+  async aircraft(
+    icao24: string,
+    signal?: AbortSignal,
+  ): Promise<AircraftResult> {
     let response: Response;
     try {
       response = await this.fetch(
         `${this.base}/aircraft/${encodeURIComponent(icao24)}`,
-        { headers: { Accept: "application/json" } },
+        {
+          headers: { Accept: "application/json" },
+          ...(signal ? { signal } : {}),
+        },
       );
     } catch (e) {
       return { kind: "network", message: String((e as Error)?.message ?? e) };
@@ -150,14 +159,18 @@ export class ApiClient {
 
   /**
    * GET /aircraft/{icao24}/trace: stored positions over about the last 24 h.
-   * A 404 is code `not_found`; a 503 carries `retryAfterS`.
+   * A 404 is code `not_found`; a 503 carries `retryAfterS`. Aborting
+   * `signal` gives `network`.
    */
-  async trace(icao24: string): Promise<TraceApiResult> {
+  async trace(icao24: string, signal?: AbortSignal): Promise<TraceApiResult> {
     let response: Response;
     try {
       response = await this.fetch(
         `${this.base}/aircraft/${encodeURIComponent(icao24)}/trace`,
-        { headers: { Accept: "application/json" } },
+        {
+          headers: { Accept: "application/json" },
+          ...(signal ? { signal } : {}),
+        },
       );
     } catch (e) {
       return { kind: "network", message: String((e as Error)?.message ?? e) };

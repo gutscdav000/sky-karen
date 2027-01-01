@@ -107,6 +107,12 @@ export type PollEvent =
       retryInS: number;
     };
 
+/** A request given up because its answer did not come in time. */
+export interface NoAnswer {
+  kind: "network";
+  message: string;
+}
+
 export interface Timer {
   set(fn: () => void, ms: number): unknown;
   clear(handle: unknown): void;
@@ -116,6 +122,31 @@ export const browserTimer: Timer = {
   set: (fn, ms) => setTimeout(fn, ms),
   clear: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
 };
+
+/**
+ * The answer to `ask`, or a `network` failure after `timeoutS`. The signal
+ * that `ask` gets is then aborted, so the request does not stay open.
+ */
+export async function answerWithin<R>(
+  timeoutS: number,
+  timer: Timer,
+  ask: (signal: AbortSignal) => Promise<R>,
+): Promise<R | NoAnswer> {
+  const abort = new AbortController();
+  let handle: unknown;
+  const timeout = new Promise<NoAnswer>((resolve) => {
+    handle = timer.set(() => {
+      abort.abort();
+      resolve({ kind: "network", message: `no answer after ${timeoutS} s` });
+    }, timeoutS * 1000);
+  });
+  try {
+    // The race also ends a request whose fetch ignores the signal.
+    return await Promise.race([ask(abort.signal), timeout]);
+  } finally {
+    timer.clear(handle);
+  }
+}
 
 export class LivePoller {
   /** The epoch to send as `since`, from the last applied response. */
@@ -313,25 +344,10 @@ export class LivePoller {
   }
 
   /** `client.live`, given up and aborted after `requestTimeoutS`. */
-  private async request(request: LiveRequest): Promise<LiveResult> {
-    const abort = new AbortController();
-    const timeoutS = this.timing.requestTimeoutS;
-    let handle: unknown;
-    const timeout = new Promise<LiveResult>((resolve) => {
-      handle = this.timer.set(() => {
-        abort.abort();
-        resolve({ kind: "network", message: `no answer after ${timeoutS} s` });
-      }, timeoutS * 1000);
-    });
-    try {
-      // The race also ends a request whose fetch ignores the signal.
-      return await Promise.race([
-        this.client.live({ ...request, signal: abort.signal }),
-        timeout,
-      ]);
-    } finally {
-      this.timer.clear(handle);
-    }
+  private request(request: LiveRequest): Promise<LiveResult> {
+    return answerWithin(this.timing.requestTimeoutS, this.timer, (signal) =>
+      this.client.live({ ...request, signal }),
+    );
   }
 
   /** One request. Reports it to onEvent and returns the seconds until the next one. */

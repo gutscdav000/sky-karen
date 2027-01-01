@@ -11,13 +11,26 @@
 // It makes at most LOOKUP_TRIES requests, never waits longer than MAX_WAIT_S
 // at a time, and waits on while the page is hidden. When its turn comes, it asks
 // only if something still wants the answer: a closed selection costs nothing.
+// A request without an answer is aborted after LOOKUP_TIMEOUT_S, and the
+// lookup fails: it is not asked again, as it may have reached a provider.
 import type { ApiError } from "../../api/client.ts";
-import { retryWaitS, type PollerTiming, type Timer } from "./poller.ts";
+import {
+  answerWithin,
+  retryWaitS,
+  type NoAnswer,
+  type PollerTiming,
+  type Timer,
+} from "./poller.ts";
 
 /** The most requests for one lookup, the first included. */
 export const LOOKUP_TRIES = 4;
 /** The longest a lookup waits for its turn; if it takes longer, it fails now. */
 export const MAX_WAIT_S = 30;
+/**
+ * Give up on one request without an answer after this long. More than the 30 s
+ * the server waits for ADSB.lol, so its own answer comes first.
+ */
+export const LOOKUP_TIMEOUT_S = 35;
 
 /** Whether the server refused the request because of a rate limit. */
 export const rateLimited = (r: {
@@ -54,20 +67,21 @@ export class Lookups {
   /**
    * The answer to `ask`, asked again after each 429. If it gives up, the last
    * 429, with the seconds until a lookup can succeed. `wanted` is read when a
-   * wait ends: if it is false, the lookup gives up instead of asking.
+   * wait ends: if it is false, the lookup gives up instead of asking. `ask`
+   * passes its signal to the request.
    */
   async run<R extends { kind: string }>(
     kind: string,
-    ask: () => Promise<R>,
+    ask: (signal: AbortSignal) => Promise<R>,
     wanted: () => boolean = () => true,
-  ): Promise<R | ApiError> {
+  ): Promise<R | ApiError | NoAnswer> {
     const id = Symbol(kind);
     this.newest.set(kind, id);
     this.waiting.get(kind)?.end(false);
     for (let tries = 1; ; tries++) {
       if (this.waitS() > 0 && !(await this.turn(kind, id, wanted)))
         return this.refusal();
-      const result = await ask();
+      const result = await answerWithin(LOOKUP_TIMEOUT_S, this.timer, ask);
       if (!rateLimited(result)) {
         this.failures = 0;
         return result;
