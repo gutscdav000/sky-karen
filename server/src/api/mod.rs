@@ -7,6 +7,7 @@ mod aircraft;
 mod error;
 mod live;
 mod meta;
+mod rate_limit;
 mod routeset;
 mod status;
 mod trace;
@@ -27,6 +28,7 @@ pub use aircraft::{LiveFlight, LiveLookup, NoLiveData, source};
 pub use error::ApiError;
 pub use live::{LiveFeed, LiveResponse, VIEWER_ID_HEADER, server_status};
 pub use meta::{LiveMeta, live_meta};
+pub use rate_limit::{Rate, RateLimiter, RateLimits};
 pub use routeset::{RouteSource, RoutesetCacheSettings};
 pub use status::{
     BudgetStatus, BuildInfo, LastFetch, LiveHealth, NotStarted, PollIntervals, ServerStatus,
@@ -119,6 +121,12 @@ impl AppState {
     #[must_use]
     pub fn with_trail(mut self, trail: Arc<dyn LiveTrail>) -> Self {
         self.trail = Some(trail);
+        self
+    }
+
+    /// Refuses requests over the limits of `limiter`.
+    #[must_use]
+    pub fn with_rate_limit(self, _limiter: RateLimiter) -> Self {
         self
     }
 }

@@ -1,0 +1,303 @@
+// How the page behaves when the server answers 429: it never asks before
+// `Retry-After`, backs off with jitter up to a cap, and says what is going on.
+import { describe, expect, test } from "vitest";
+import { ApiClient, MAX_RETRY_AFTER_S } from "../src/api/client.ts";
+import type { LiveResponse } from "../src/api/types.ts";
+import {
+  DEFAULT_POLLER_TIMING,
+  retryWaitS,
+  type Timer,
+} from "../src/data/live/poller.ts";
+import { LOOKUP_TRIES } from "../src/data/live/lookups.ts";
+import { LiveSource } from "../src/data/live/source.ts";
+import { loadingText } from "../src/features/live-loading/loading.ts";
+import { feedBadge } from "../src/features/playback/feed.ts";
+import fullJson from "../../contracts/fixtures/v1/live-full.json";
+import aircraft from "../../contracts/fixtures/v1/aircraft.json";
+
+const full = fullJson as LiveResponse;
+const START_S = full.server_time;
+
+const json = (
+  body: unknown,
+  status = 200,
+  headers: Record<string, string> = {},
+) => new Response(JSON.stringify(body), { status, headers });
+
+const limited = (retryAfterS: number) =>
+  json(
+    {
+      error: {
+        code: "rate_limited",
+        message: "too many requests from this network",
+        retry_after_s: retryAfterS,
+      },
+    },
+    429,
+    { "Retry-After": String(retryAfterS) },
+  );
+
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+/** A live source on a fake server and clock. `live` and `lookup` answer. */
+function page(
+  answer: {
+    live?: () => Response | Promise<Response>;
+    lookup?: (path: string) => Response | Promise<Response>;
+  },
+  random = () => 0,
+) {
+  let nowS = START_S;
+  let next = 0;
+  const pending = new Map<number, { at: number; fn: () => void }>();
+  const timer: Timer = {
+    set: (fn, ms) => {
+      pending.set(++next, { at: nowS + ms / 1000, fn });
+      return next;
+    },
+    clear: (h) => void pending.delete(h as number),
+  };
+  /** When each request started, seconds since the start. */
+  const live: number[] = [];
+  const lookups: { path: string; at: number }[] = [];
+  const source = new LiveSource({
+    label: "test",
+    client: new ApiClient("/api/v1", async (url) => {
+      const at = nowS - START_S;
+      const path = url.replace("/api/v1/", "");
+      if (path.startsWith("live")) {
+        live.push(at);
+        return answer.live?.() ?? json({ ...full, server_time: nowS });
+      }
+      lookups.push({ path, at });
+      return answer.lookup?.(path) ?? json(aircraft);
+    }),
+    poller: { random },
+    timer,
+    now: () => nowS,
+  });
+  async function advance(s: number) {
+    const end = nowS + s;
+    for (;;) {
+      const due = [...pending].filter(([, t]) => t.at <= end);
+      if (!due.length) break;
+      const [h, t] = due.reduce((a, b) => (b[1].at < a[1].at ? b : a));
+      pending.delete(h);
+      nowS = Math.max(nowS, t.at);
+      t.fn();
+      await settle();
+    }
+    nowS = end;
+    await settle();
+  }
+  return { source, live, lookups, advance, timers: () => pending.size };
+}
+
+describe("retryWaitS", () => {
+  const wait = (failures: number, retryAfterS: number | undefined, r: number) =>
+    retryWaitS(failures, retryAfterS, {
+      ...DEFAULT_POLLER_TIMING,
+      random: () => r,
+    });
+
+  test("doubles, with jitter over the upper half, up to the cap", () => {
+    expect([1, 2, 3, 4, 5, 6, 50].map((n) => wait(n, undefined, 1))).toEqual([
+      2, 4, 8, 16, 32, 60, 60,
+    ]);
+    expect([1, 2, 3, 50].map((n) => wait(n, undefined, 0))).toEqual([
+      1, 2, 4, 30,
+    ]);
+  });
+
+  test("is never below Retry-After, and spreads pages that share one", () => {
+    expect(wait(1, 20, 0)).toBe(20);
+    expect(wait(1, 20, 1)).toBe(21);
+    expect(wait(4, 20, 1)).toBe(28);
+    for (let n = 1; n < 12; n++)
+      for (const r of [0, 0.3, 1])
+        for (const after of [1, 7, 90])
+          expect(wait(n, after, r)).toBeGreaterThanOrEqual(after);
+  });
+});
+
+describe("polling under a rate limit", () => {
+  test("waits Retry-After, backs off further on each 429, and resets after a success", async () => {
+    const answers = [limited(3), limited(3), limited(3)];
+    const p = page({ live: () => answers.shift()! });
+    const stop = p.source.subscribe(() => {});
+    await p.advance(20);
+    // Waits: max(1, 3), max(2, 3), max(4, 3).
+    expect(p.live).toEqual([0, 3, 6, 10]);
+    answers.push(limited(1));
+    await p.advance(full.next_poll_s);
+    // A scheduled poll, limited again: back to the first, shortest wait.
+    expect(p.live.slice(4)).toEqual([40, 41]);
+    stop();
+  });
+
+  test("camera moves and resubscribing do not ask before Retry-After ends", async () => {
+    const answers = [limited(10)];
+    const p = page({ live: () => answers.shift()! });
+    const stop = p.source.subscribe(() => {});
+    await settle();
+    for (let i = 0; i < 8; i++) {
+      p.source.focus({ bbox: [i, 40, i + 3, 43], sel: null });
+      await p.advance(1);
+    }
+    stop();
+    const again = p.source.subscribe(() => {});
+    await p.advance(1.9);
+    expect(p.live).toEqual([0]);
+    await p.advance(0.1);
+    expect(p.live).toEqual([0, 10]);
+    again();
+  });
+
+  test("a hidden page does not retry; once shown it still waits out Retry-After", async () => {
+    const answers = [limited(10)];
+    const p = page({ live: () => answers.shift()! });
+    const stop = p.source.subscribe(() => {});
+    await settle();
+    p.source.pause();
+    await p.advance(4);
+    p.source.resume();
+    await p.advance(5.9);
+    expect(p.live).toEqual([0]);
+    await p.advance(0.1);
+    expect(p.live).toEqual([0, 10]);
+    p.source.pause();
+    await p.advance(600);
+    expect(p.live).toHaveLength(2);
+    stop();
+  });
+
+  test("the feed says it slowed down, not that it is offline or full", async () => {
+    const answers = [json(full), limited(7)];
+    const p = page({ live: () => answers.shift()! });
+    const stop = p.source.subscribe(() => {});
+    await p.advance(full.next_poll_s);
+    const feed = p.source.feed();
+    expect(feed.status).toBe("limited");
+    expect(feedBadge(feed)).toEqual({
+      kind: "limited",
+      text: "Retrying",
+      help: "Too many requests from your network. Retry in 7 s.",
+    });
+    expect(loadingText(feed)).toEqual({
+      state: "limited",
+      title: "Too many requests",
+      detail: "Too many requests from your network. Retry in 7 s.",
+    });
+    await p.advance(7);
+    expect(p.source.feed().status).toBe("ok");
+    stop();
+  });
+
+  test("an absurd Retry-After cannot overflow the timer into an immediate retry", async () => {
+    const client = new ApiClient("/api/v1", async () => limited(1e10));
+    expect(await client.live()).toMatchObject({
+      code: "rate_limited",
+      retryAfterS: MAX_RETRY_AFTER_S,
+    });
+    // setTimeout runs at once above 2^31 - 1 ms.
+    expect((MAX_RETRY_AFTER_S + 60) * 1000).toBeLessThan(2 ** 31);
+  });
+});
+
+describe("aircraft lookups under a rate limit", () => {
+  test("a limited lookup is asked again after Retry-After and then answered", async () => {
+    const answers = [limited(5)];
+    const p = page({ lookup: () => answers.shift() ?? json(aircraft) });
+    const result = p.source.details("3c6444");
+    await p.advance(4.9);
+    expect(p.lookups).toHaveLength(1);
+    await p.advance(0.1);
+    expect((await result).kind).toBe("found");
+    expect(p.lookups.map((l) => l.at)).toEqual([0, 5]);
+  });
+
+  test("gives up after a few tries and says when to try again", async () => {
+    const p = page({ lookup: () => limited(2) });
+    const result = p.source.trace("3c6444");
+    await p.advance(600);
+    expect(await result).toMatchObject({
+      kind: "unavailable",
+      reason: "error",
+      retryAfterS: expect.any(Number),
+    });
+    expect(p.lookups).toHaveLength(LOOKUP_TRIES);
+    expect(p.timers()).toBe(0);
+  });
+
+  test("clicking through aircraft while limited sends one request for the last", async () => {
+    const answers = [limited(5)];
+    const p = page({ lookup: () => answers.shift() ?? json(aircraft) });
+    const ids = ["000001", "000002", "000003", "000004", "3c6444"];
+    const results = [];
+    for (const id of ids) {
+      results.push(p.source.details(id));
+      await p.advance(0.5);
+    }
+    await p.advance(60);
+    expect(p.lookups.map((l) => l.path)).toEqual([
+      "aircraft/000001",
+      "aircraft/3c6444",
+    ]);
+    expect((await Promise.all(results)).map((r) => r.kind)).toEqual([
+      "unavailable",
+      "unavailable",
+      "unavailable",
+      "unavailable",
+      "found",
+    ]);
+  });
+
+  test("a hidden page does not retry a lookup until it is shown", async () => {
+    const answers = [limited(5)];
+    const p = page({ lookup: () => answers.shift() ?? json(aircraft) });
+    const result = p.source.details("3c6444");
+    await p.advance(1);
+    p.source.pause();
+    await p.advance(600);
+    expect(p.lookups).toHaveLength(1);
+    p.source.resume();
+    await p.advance(0);
+    expect((await result).kind).toBe("found");
+    expect(p.lookups).toHaveLength(2);
+  });
+
+  test("does not keep the user waiting through a long Retry-After", async () => {
+    const p = page({ lookup: () => limited(3600) });
+    expect(await p.source.trace("3c6444")).toMatchObject({
+      kind: "unavailable",
+      retryAfterS: 3600,
+    });
+    // Nor does another lookup ask the server again meanwhile.
+    expect(await p.source.trace("4ca1b2")).toMatchObject({
+      kind: "unavailable",
+    });
+    expect(p.lookups).toHaveLength(1);
+  });
+
+  test("other failures are not retried: a retry would cost upstream budget", async () => {
+    const p = page({
+      lookup: () =>
+        json(
+          {
+            error: {
+              code: "upstream_unavailable",
+              message: "down",
+              retry_after_s: 1,
+            },
+          },
+          503,
+        ),
+    });
+    expect(await p.source.trace("3c6444")).toMatchObject({
+      kind: "unavailable",
+      reason: "upstream",
+    });
+    await p.advance(60);
+    expect(p.lookups).toHaveLength(1);
+  });
+});
