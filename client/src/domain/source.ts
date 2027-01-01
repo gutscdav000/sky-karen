@@ -31,9 +31,11 @@ export interface Focus {
 export interface FeedState {
   /**
    * `connecting` until the first response; `ok`, `degraded` and `stale` as the
-   * server reports; `error` while requests fail (old aircraft fade out).
+   * server reports; `limited` while the server refuses this network's requests
+   * as too many, and `error` while they fail otherwise (old aircraft fade
+   * out).
    */
-  status: "connecting" | "ok" | "degraded" | "stale" | "error";
+  status: "connecting" | "ok" | "degraded" | "stale" | "limited" | "error";
   /**
    * The server's credit governor tier from the last response. `reduced` and
    * `low` mean slower polling to save credits, which is not a failure.
@@ -42,7 +44,7 @@ export interface FeedState {
   tier?: "full" | "reduced" | "low" | "exhausted" | "not_started";
   /** Data sources that the app must credit while it shows this data. */
   attribution: readonly string[];
-  /** A short text for the last failure, if status is `error`. */
+  /** A short text for the last failure, if status is `error` or `limited`. */
   message?: string;
   /**
    * Live sources: true while up-to-date aircraft are drawn, or the server
@@ -114,14 +116,16 @@ export interface FlightSource {
   focus?(focus: Focus): void;
   /**
    * Live sources only: look up the static details of one aircraft. A source
-   * caches the answer, so calling again for the same address is cheap.
+   * caches the answer, so calling again for the same address is cheap. Once
+   * `wanted` returns false, the source does not retry for this caller.
    */
-  details?(icao24: string): Promise<DetailsResult>;
+  details?(icao24: string, wanted?: () => boolean): Promise<DetailsResult>;
   /**
    * Live sources with a history provider only: the stored positions of one
    * aircraft over about the last 24 hours. Each call makes a request.
+   * Once `wanted` returns false, the source does not retry it.
    */
-  trace?(icao24: string): Promise<TraceResult>;
+  trace?(icao24: string, wanted?: () => boolean): Promise<TraceResult>;
   /**
    * Live sources only: details already loaded, without a request. The route is
    * null if it may belong to an earlier flight of the aircraft.
@@ -145,6 +149,11 @@ export interface FlightSource {
    * once if its data is old.
    */
   resume?(): void;
+  /**
+   * Live sources only: resolves at once, or at `resume()` while the page is
+   * hidden. Wait for it before a request that the user did not ask for.
+   */
+  whenVisible?(): Promise<void>;
   /** Live sources only: where the motion model runs, `main` or `worker`. */
   motionMode?(): "main" | "worker";
   /** The current flights. The array is replaced, not mutated, on update. */

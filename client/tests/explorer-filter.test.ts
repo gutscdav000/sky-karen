@@ -304,7 +304,9 @@ describe("filters on loaded details", () => {
       const body = await (await fetch(url, init)).json();
       return Response.json({ ...body, reg: registration });
     });
-    const cache = new AircraftDetailsCache(client);
+    const cache = new AircraftDetailsCache({
+      aircraft: (id) => client.aircraft(id),
+    });
     const flights = [plane];
     const app = new Explorer({
       label: "test",

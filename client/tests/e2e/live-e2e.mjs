@@ -414,6 +414,100 @@ async function checkAirportBoard(browser, url, errors) {
   );
 }
 
+/** The limiter's counts from /status. */
+async function rateLimits(api) {
+  return (await (await fetch(`${api}/api/v1/status`)).json()).rate_limit;
+}
+
+/**
+ * Brisk normal use on a desktop and a phone at the same time, behind one
+ * address: each selects an aircraft every second and drags the globe between
+ * selections. The server's default limits must refuse nothing.
+ */
+async function checkNormalUse(browser, url, api, errors) {
+  const before = await rateLimits(api);
+  const answers = [];
+  await Promise.all(
+    [{}, { viewport: { width: 390, height: 844 }, hasTouch: true }].map(
+      async (options) => {
+        const { page } = await testPage(browser, url, options);
+        page.on("pageerror", (error) => errors.push(error.message));
+        page.on("response", (r) => {
+          if (r.url().includes("/api/v1/")) answers.push(r.status());
+        });
+        await page.goto(`${url}?source=live&delay=${DELAY_S}&probe`);
+        await page.waitForFunction(() =>
+          globalThis.skyKarenProbe.flights().some((f) => (f.opacity ?? 1) > 0),
+        );
+        const { width, height } = page.viewportSize();
+        for (let i = 0; i < 12; i++) {
+          const callsign = ["AAL100", "DLH4AB", "RYR12KP"][i % 3];
+          await page.locator("input[placeholder]").fill(callsign);
+          await page
+            .locator("#results button", { hasText: callsign })
+            .first()
+            .click();
+          await page.mouse.move(width / 2, height / 2);
+          await page.mouse.down();
+          await page.mouse.move(width / 2 + 60, height / 2 + 20, { steps: 3 });
+          await page.mouse.up();
+          await sleep(1000);
+        }
+        await page.close();
+      },
+    ),
+  );
+  const after = await rateLimits(api);
+  assert.ok(answers.length > 12, `only ${answers.length} requests`);
+  assert.deepEqual(
+    answers.filter((status) => status === 429),
+    [],
+    "normal use was refused",
+  );
+  assert.equal(after.throttled_client, 0);
+  assert.equal(after.throttled_total, 0);
+  step(
+    `normal use, desktop and phone: ${answers.length} requests, ` +
+      `${after.allowed - before.allowed} counted, none refused`,
+  );
+}
+
+/**
+ * A flood of lookups, each for another aircraft: most get 429 with
+ * Retry-After, and ADSB.lol sees no more than the admitted ones.
+ */
+async function checkFlood(api) {
+  const upstream = adsb.requests.length;
+  const startedAt = Date.now();
+  const answers = await Promise.all(
+    Array.from({ length: 300 }, (_, i) =>
+      fetch(`${api}/api/v1/aircraft/${(0xb00000 + i).toString(16)}/trace`).then(
+        async (r) => ({
+          status: r.status,
+          retryAfter: Number(r.headers.get("retry-after")),
+          body: await r.json().catch(() => null),
+        }),
+      ),
+    ),
+  );
+  const refused = answers.filter((a) => a.status === 429);
+  const admitted = answers.length - refused.length;
+  // The default lookup limit: a burst of 60, then one per second.
+  const limit = 60 + Math.ceil((Date.now() - startedAt) / 1000);
+  assert.ok(admitted <= limit, `${admitted} admitted, limit ${limit}`);
+  for (const { retryAfter, body } of refused) {
+    assert.ok(retryAfter >= 1, `Retry-After ${retryAfter}`);
+    assert.equal(body.error.code, "rate_limited");
+  }
+  const asked = adsb.requests.length - upstream;
+  assert.ok(asked <= admitted, `${asked} upstream for ${admitted} admitted`);
+  assert.ok((await rateLimits(api)).throttled_client >= refused.length);
+  step(
+    `flood: ${answers.length} lookups, ${admitted} admitted, ` +
+      `${refused.length} got 429, ${asked} ADSB.lol requests`,
+  );
+}
+
 const stub = await startOpenSkyStub();
 const adsb = await startAdsbLolStub();
 const statesAt = () =>
@@ -593,6 +687,10 @@ try {
   step(
     `ADSB.lol stub: 1 trace request, ${routesets} routeset lookups (no route)`,
   );
+
+  await checkNormalUse(browser, url, api, errors);
+  assert.deepEqual(errors, []);
+  await checkFlood(api);
   console.log("e2e: passed");
 } catch (error) {
   console.error("e2e: FAILED. /api/v1/live responses:\n" + liveLog.join("\n"));

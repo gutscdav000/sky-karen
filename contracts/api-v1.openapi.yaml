@@ -195,6 +195,8 @@ paths:
               $ref: '#/components/headers/ETag'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '429':
+          $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
   /api/v1/aircraft/{icao24}:
@@ -236,6 +238,8 @@ paths:
                   externalValue: fixtures/v1/aircraft-no-route.json
         '400':
           $ref: '#/components/responses/BadRequest'
+        '429':
+          $ref: '#/components/responses/RateLimited'
         '404':
           $ref: '#/components/responses/NotFound'
         '503':
@@ -324,6 +328,8 @@ paths:
                   externalValue: fixtures/v1/trace-live-tail.json
         '400':
           $ref: '#/components/responses/BadRequest'
+        '429':
+          $ref: '#/components/responses/RateLimited'
         '404':
           description: |
             `not_found`: ADSB.lol has no stored positions for this address
@@ -386,6 +392,8 @@ paths:
                 status:
                   summary: Normal operation
                   externalValue: fixtures/v1/status.json
+        '429':
+          $ref: '#/components/responses/RateLimited'
 components:
   headers:
     ETag:
@@ -420,6 +428,24 @@ components:
           examples:
             notFound:
               externalValue: fixtures/v1/error-not_found.json
+    RateLimited:
+      description: |
+        `rate_limited`: this client address, or all clients together, sent
+        too many requests. The server did no other work for the request. The
+        client waits at least `Retry-After`, and longer after each further
+        429. The limits leave room for normal polling, map movement and
+        selection in several pages.
+        The `Retry-After` header and `error.retry_after_s` are always present.
+      headers:
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorRateLimited'
+          examples:
+            rateLimited:
+              externalValue: fixtures/v1/error-rate_limited.json
     Unavailable:
       description: |
         The server cannot answer now. Two codes:
@@ -1003,6 +1029,8 @@ components:
               type: integer
               minimum: 1
               description: Seconds between fetches of the selected aircraft (`sel`).
+        rate_limit:
+          $ref: '#/components/schemas/RateLimitStats'
         build:
           type: object
           description: Server build.
@@ -1014,15 +1042,47 @@ components:
             commit:
               type: [string, 'null']
               description: Git commit of the build. Null if unknown.
+    RateLimitStats:
+      type: object
+      description: |
+        The request limits' counts since the server started. Counts only: no
+        address and no id. Absent where nothing is limited.
+      required: [allowed, throttled_client, throttled_total, clients, clients_limit, evicted]
+      properties:
+        allowed:
+          type: integer
+          minimum: 0
+          description: Requests within every limit.
+        throttled_client:
+          type: integer
+          minimum: 0
+          description: Requests that got 429 because their client address was over its limit.
+        throttled_total:
+          type: integer
+          minimum: 0
+          description: Requests that got 429 because all clients together were over the total.
+        clients:
+          type: integer
+          minimum: 0
+          description: Client addresses tracked now. A client at rest is dropped within about two minutes.
+        clients_limit:
+          type: integer
+          minimum: 1
+          description: Most client addresses tracked at once.
+        evicted:
+          type: integer
+          minimum: 0
+          description: Clients dropped early because the table was full. Rises only under a flood of addresses.
     ErrorCode:
       type: string
       description: |
         Machine-readable error code:
         - `bad_request` (HTTP 400): a parameter is malformed, out of range or unknown.
         - `not_found` (HTTP 404): the resource does not exist.
+        - `rate_limited` (HTTP 429): too many requests; nothing is wrong upstream.
         - `upstream_unavailable` (HTTP 503): the upstream provider failed.
         - `budget_exhausted` (HTTP 503): the upstream credit budget is spent.
-      enum: [bad_request, not_found, upstream_unavailable, budget_exhausted]
+      enum: [bad_request, not_found, rate_limited, upstream_unavailable, budget_exhausted]
     Error:
       type: object
       description: Error body for HTTP 400 and 404.
@@ -1042,6 +1102,26 @@ components:
               type: integer
               minimum: 1
               description: Seconds before a retry can succeed. Optional for 400 and 404.
+    ErrorRateLimited:
+      type: object
+      description: Error body for HTTP 429. `retry_after_s` is always present.
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, retry_after_s]
+          properties:
+            code:
+              type: string
+              const: rate_limited
+            message:
+              type: string
+              minLength: 1
+              description: Description for a human. Do not parse it.
+            retry_after_s:
+              type: integer
+              minimum: 1
+              description: Seconds before a retry can succeed. Same value as the `Retry-After` header.
     ErrorUnavailable:
       type: object
       description: Error body for HTTP 503. `retry_after_s` is always present.

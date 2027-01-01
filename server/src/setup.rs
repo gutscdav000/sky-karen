@@ -18,8 +18,8 @@ use tracing_subscriber::util::SubscriberInitExt as _;
 use crate::config::{Config, LogFormat, LoggingConfig, OpenSkyConfig};
 use sky_karen::adsblol;
 use sky_karen::api::{
-    self, AppState, BuildInfo, LiveFeed, LiveLookup, LiveTrail, RouteSource, RoutesetCacheSettings,
-    TraceCacheSettings, TraceSource,
+    self, AppState, BuildInfo, LiveFeed, LiveLookup, LiveTrail, RateLimiter, RouteSource,
+    RoutesetCacheSettings, TraceCacheSettings, TraceSource,
 };
 use sky_karen::domain::Snapshot;
 use sky_karen::enrichment::{
@@ -103,6 +103,7 @@ pub(crate) fn setup(config: Config) -> Result<App, SetupError> {
     let adsblol = adsblol::Client::new(config.adsblol)?;
     let data = Arc::new(load_static_data(&config.enrichment_data_dir));
     let caches = (config.routeset_cache, config.trace_cache);
+    let limiter = RateLimiter::new(config.rate_limits);
     let (live, router) = match &config.tracing {
         None => {
             let live = Arc::new(build_live(Source::Plain(opensky.clone()), config.live)?);
@@ -115,7 +116,7 @@ pub(crate) fn setup(config: Config) -> Result<App, SetupError> {
             };
             (
                 live.clone(),
-                api::router(app_state(&live, ports, data, caches)),
+                api::router(app_state(&live, ports, data, caches).with_rate_limit(limiter)),
             )
         }
         Some(settings) => {
@@ -133,7 +134,9 @@ pub(crate) fn setup(config: Config) -> Result<App, SetupError> {
                 traces: TracedTraceSource::new(adsblol.clone()),
             };
             let relay = Arc::new(Relay::new(settings).map_err(SetupError::Relay)?);
-            let routes = api::routes(app_state(&live, ports, data, caches)).merge(relay.routes());
+            let state = app_state(&live, ports, data, caches).with_rate_limit(limiter);
+            // The relay is outside the API and has limits of its own.
+            let routes = api::routes(state).merge(relay.routes());
             (live, telemetry::traced_router(routes))
         }
     };

@@ -70,9 +70,10 @@ Two places are not ports and use middleware instead:
 - **The request span.** A `tower-http` `TraceLayer` with our own span
   constructor (`server/src/telemetry/http.rs`). It reads `traceparent` and
   makes the request span a child of the browser's span. It records the
-  visitor's IP as `client.address`: Cloudflare's `CF-Connecting-IP` header in
-  production (the connection itself comes from the proxy), the connection's
-  address in a local run. A handler adds facts
+  visitor's IP as `client.address`, the same address the request limits use
+  (`server/src/api/client_ip.rs`): the one Cloudflare names in production, if
+  the request really came through Cloudflare, the connection's address in a
+  local run. A handler adds facts
   to its response as a plain extension (`LiveResponse` for `/live`: full or
   delta, body size), and the layer records them. Handlers never touch spans.
 - **The exporter.** `tracing-opentelemetry` turns `tracing` spans into

@@ -103,7 +103,9 @@ describe("toDetails", () => {
 describe("AircraftDetailsCache", () => {
   test("fetches an address once while its answer is fresh, also while a request runs", async () => {
     const { calls, client } = fake(() => json(aircraft));
-    const cache = new AircraftDetailsCache(client);
+    const cache = new AircraftDetailsCache({
+      aircraft: (id) => client.aircraft(id),
+    });
     expect(cache.loaded("3c6444")).toBeUndefined();
     const [a, b] = await Promise.all([
       cache.get("3c6444"),
@@ -118,7 +120,9 @@ describe("AircraftDetailsCache", () => {
 
   test("remembers a 404 as unknown aircraft", async () => {
     const { calls, client } = fake(() => json(notFound, 404));
-    const cache = new AircraftDetailsCache(client);
+    const cache = new AircraftDetailsCache({
+      aircraft: (id) => client.aircraft(id),
+    });
     expect(await cache.get("ffffff")).toEqual({ kind: "unknown" });
     expect(await cache.get("ffffff")).toEqual({ kind: "unknown" });
     expect(calls).toHaveLength(1);
@@ -134,7 +138,9 @@ describe("AircraftDetailsCache", () => {
           )
         : json(aircraft),
     );
-    const cache = new AircraftDetailsCache(client);
+    const cache = new AircraftDetailsCache({
+      aircraft: (id) => client.aircraft(id),
+    });
     expect(await cache.get("3c6444")).toMatchObject({ kind: "unavailable" });
     fail = false;
     expect((await cache.get("3c6444")).kind).toBe("found");
@@ -150,7 +156,10 @@ describe("AircraftDetailsCache expiry and bound", () => {
     return {
       calls,
       clock,
-      cache: new AircraftDetailsCache(client, () => clock.ms),
+      cache: new AircraftDetailsCache(
+        { aircraft: (id) => client.aircraft(id) },
+        () => clock.ms,
+      ),
     };
   }
 

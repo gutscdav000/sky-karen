@@ -21,7 +21,8 @@ use serde_json::{Map, Value, json};
 use tower::ServiceExt;
 
 use sky_karen::api::{
-    self, ApiError, AppState, BuildInfo, LiveFlight, LiveLookup, NotStarted, live_meta,
+    self, ApiError, AppState, BuildInfo, LiveFlight, LiveLookup, NotStarted, RateLimiter,
+    RateLimits, live_meta,
 };
 use sky_karen::domain::{Callsign, Icao24, Latitude, Longitude, Position};
 use sky_karen::enrichment::{AircraftDb, AirportDb, RouteDbBuilder, RoutePlausibility, StaticData};
@@ -117,11 +118,13 @@ fn top_and_nested_keys(value: &Value) -> Vec<String> {
 
 fn app() -> axum::Router {
     api::router(
-        AppState::new(Arc::new(NotStarted), BuildInfo::from_crate()).with_aircraft(
-            Arc::new(static_data()),
-            Arc::new(FakeLive),
-            RoutePlausibility::default(),
-        ),
+        AppState::new(Arc::new(NotStarted), BuildInfo::from_crate())
+            .with_aircraft(
+                Arc::new(static_data()),
+                Arc::new(FakeLive),
+                RoutePlausibility::default(),
+            )
+            .with_rate_limit(RateLimiter::new(RateLimits::default())),
     )
 }
 
@@ -399,6 +402,13 @@ async fn every_error_kind_matches_the_contract() {
             "Error",
         ),
         (
+            ApiError::RateLimited {
+                message: "too many requests".into(),
+                retry_after_s: retry,
+            },
+            "ErrorRateLimited",
+        ),
+        (
             ApiError::UpstreamUnavailable {
                 message: "OpenSky did not respond".into(),
                 retry_after_s: retry,
@@ -440,11 +450,11 @@ async fn every_error_kind_matches_the_contract() {
             assert_eq!(keys, expected_keys, "{code} has the fixture's fields");
         }
 
-        if schema == "ErrorUnavailable" {
+        if schema == "Error" {
+            assert_eq!(retry_after, None);
+        } else {
             assert_eq!(retry_after.as_deref(), Some("60"));
             assert_eq!(body["error"]["retry_after_s"], 60);
-        } else {
-            assert_eq!(retry_after, None);
         }
         if let Some(contract) = &contract {
             assert_valid(contract, schema, &body);

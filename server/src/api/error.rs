@@ -9,11 +9,11 @@ use serde::Serialize;
 use thiserror::Error;
 
 /// An error that a handler returns. It renders as the contract's `Error`
-/// (400, 404) or `ErrorUnavailable` (503) body.
+/// (400, 404), `ErrorRateLimited` (429) or `ErrorUnavailable` (503) body.
 ///
-/// The 503 variants always carry a retry delay, so the `Retry-After` header
-/// and `error.retry_after_s` are always present on a 503, as the contract
-/// requires.
+/// The 429 and 503 variants always carry a retry delay, so the `Retry-After`
+/// header and `error.retry_after_s` are always present on those, as the
+/// contract requires.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ApiError {
     /// `400 bad_request`: a parameter is malformed, out of range or unknown.
@@ -23,6 +23,16 @@ pub enum ApiError {
     /// `404 not_found`: the resource or route does not exist.
     #[error("not found: {0}")]
     NotFound(String),
+
+    /// `429 rate_limited`: this client, or all clients together, sent too
+    /// many requests.
+    #[error("rate limited: {message}")]
+    RateLimited {
+        /// Description for a human.
+        message: String,
+        /// Seconds before a retry can succeed.
+        retry_after_s: NonZeroU32,
+    },
 
     /// `503 upstream_unavailable`: the upstream provider failed and the
     /// server has no usable data.
@@ -52,6 +62,7 @@ impl ApiError {
         match self {
             Self::BadRequest(_) => StatusCode::BAD_REQUEST,
             Self::NotFound(_) => StatusCode::NOT_FOUND,
+            Self::RateLimited { .. } => StatusCode::TOO_MANY_REQUESTS,
             Self::UpstreamUnavailable { .. } | Self::BudgetExhausted { .. } => {
                 StatusCode::SERVICE_UNAVAILABLE
             }
@@ -64,6 +75,7 @@ impl ApiError {
         match self {
             Self::BadRequest(_) => "bad_request",
             Self::NotFound(_) => "not_found",
+            Self::RateLimited { .. } => "rate_limited",
             Self::UpstreamUnavailable { .. } => "upstream_unavailable",
             Self::BudgetExhausted { .. } => "budget_exhausted",
         }
@@ -72,7 +84,11 @@ impl ApiError {
     fn parts(&self) -> (&str, Option<NonZeroU32>) {
         match self {
             Self::BadRequest(message) | Self::NotFound(message) => (message, None),
-            Self::UpstreamUnavailable {
+            Self::RateLimited {
+                message,
+                retry_after_s,
+            }
+            | Self::UpstreamUnavailable {
                 message,
                 retry_after_s,
             }

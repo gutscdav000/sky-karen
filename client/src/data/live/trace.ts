@@ -36,7 +36,7 @@ export function toTrace(body: TraceResponse): Trace {
 
 /** Request one trace and map every answer to a TraceResult. */
 export async function loadTrace(
-  client: ApiClient,
+  client: Pick<ApiClient, "trace">,
   icao24: string,
 ): Promise<TraceResult> {
   const r = await client.trace(icao24);
@@ -46,6 +46,7 @@ export async function loadTrace(
       kind: "unavailable",
       reason: "error",
       message: `Network error: ${r.message}`,
+      ...(r.retryAfterS === undefined ? {} : { retryAfterS: r.retryAfterS }),
     };
   if (r.code === "not_found") return { kind: "none" };
   const reason =

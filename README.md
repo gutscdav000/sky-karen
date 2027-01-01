@@ -31,6 +31,25 @@ A route is plausible if the plane is near one of its legs $a \to b$:
 
 Past either end, use the distance to that airport.
 
+### Request limits
+
+Every `/api/v1` request takes a token from each bucket that applies; an empty bucket means `429 rate_limited` with `Retry-After`, before any handler or provider call. Tokens come back at a steady rate. A *lookup* is an aircraft's details or history, the only requests that can reach ADSB.lol.
+
+| Bucket | Per minute | Burst | Variable (`<per minute>:<burst>`) |
+|---|---|---|---|
+| One client, all requests | 300 | 120 | `RATE_LIMIT_CLIENT` |
+| One client, lookups | 60 | 60 | `RATE_LIMIT_CLIENT_LOOKUPS` |
+| All clients, without `/status` | 3000 | 600 | `RATE_LIMIT_TOTAL` |
+| All clients, lookups | 600 | 300 | `RATE_LIMIT_TOTAL_LOOKUPS` |
+
+What normal use needs: an open page polls 2 times a minute, or 12 at the shortest interval; a camera move costs 1 request, a selection 1 and 2 lookups. A person who moves every second and selects every 2 s, 5 people selecting behind one address, and 40 pages behind one address that wake at the same moment all stay within the limits (`normal_use_stays_within_the_default_limits`). About 100 such pages waking at once do not: some wait and retry. One client can use a tenth of the total rate.
+
+- **A client is an address**, IPv6 cut to its `/64`. Forwarded headers count only from the proxy on this machine, and `CF-Connecting-IP` only behind a Cloudflare address ([`client_ip.rs`](server/src/api/client_ip.rs) lists the ranges). `X-Viewer-Id` does not count: the page chooses it.
+- **Memory**: at most `RATE_LIMIT_MAX_CLIENTS` (4096) addresses; one whose buckets are full again is dropped. The state is in the process, and production runs one.
+- **Metrics**: `rate_limit` in `/api/v1/status` counts allowed and throttled requests, tracked clients and evictions, and names no client. If `throttled_client` grows in normal use, raise the client limits; if `throttled_total` grows, look for a flood first.
+
+These limits do not pace OpenSky: the credit governor does, however many requests arrive.
+
 ## Client: draw the past, smoothly
 
 ![Between reports a curve, after the last one dead reckoning, then a fade](assets/readme/motion-timeline.svg)

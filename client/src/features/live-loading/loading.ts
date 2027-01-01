@@ -3,7 +3,7 @@ import type { FeedState } from "../../domain/source.ts";
 /** What the live loading overlay says. */
 export interface LoadingText {
   /** For styling: the feed's situation. */
-  state: "connecting" | "fetching" | "stale" | "error";
+  state: "connecting" | "fetching" | "stale" | "limited" | "error";
   title: string;
   detail: string;
 }
@@ -22,6 +22,12 @@ export function loadingText(feed: FeedState): LoadingText {
         state: "error",
         title: "Live data unavailable",
         detail: feed.message ?? "The server did not answer. Retrying.",
+      };
+    case "limited":
+      return {
+        state: "limited",
+        title: "Too many requests",
+        detail: feed.message ?? "The server asks this page to slow down.",
       };
     case "stale":
       return {

@@ -39,7 +39,7 @@ test('the spec references one fixture per required case', () => {
   for (const name of [
     'live-full', 'live-delta', 'live-stale', 'live-degraded', 'live-emergency', 'aircraft', 'aircraft-no-route',
     'status', 'trace', 'trace-stale-budget', 'trace-stale-upstream', 'error-bad_request', 'error-not_found', 'error-upstream_unavailable',
-    'error-budget_exhausted',
+    'error-budget_exhausted', 'error-rate_limited',
   ]) {
     assert.ok(files.includes(`fixtures/v1/${name}.json`), `missing ${name}`);
   }
@@ -136,6 +136,10 @@ test('aircraft: rejects an airport without coordinates', () => {
 
 test('error: rejects a 503 body without retry_after_s', () => {
   assertRejected('fixtures/v1/error-budget_exhausted.json', (d) => delete d.error.retry_after_s, /retry_after_s/);
+});
+
+test('error: rejects a 429 body without retry_after_s', () => {
+  assertRejected('fixtures/v1/error-rate_limited.json', (d) => delete d.error.retry_after_s, /retry_after_s/);
 });
 
 test('error: rejects a code that does not match the HTTP status', () => {

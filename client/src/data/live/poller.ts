@@ -1,5 +1,6 @@
 // Polls GET /api/v1/live: one request at a time, the next one after the
-// server's `next_poll_s`, with exponential backoff while requests fail.
+// server's `next_poll_s`, with exponential backoff while requests fail. The
+// backoff has jitter, so pages that failed together do not return together.
 //
 // While the data is behind (the server says `stale`, or the newest position
 // is older than one poll interval), the next request comes soon instead: 2 s,
@@ -18,9 +19,17 @@
 // `show()` polls at once, or when a backoff or `Retry-After` ends.
 //
 // Nothing ends the loop but `stop()` (B-6): a request without an answer is
-// aborted after `requestTimeoutS`, and an `onEvent` that throws counts as a
-// failed poll. Both wait out the backoff, then poll again.
-import type { LiveApi, LiveRequest, LiveResult } from "../../api/client.ts";
+// aborted after `requestTimeoutS` (a `Retry-After` it already sent still
+// counts), and an `onEvent` that throws counts as a failed poll. Both wait out
+// the backoff, then poll again.
+import type {
+  ApiError,
+  LiveApi,
+  LiveRequest,
+  LiveResult,
+  NetworkFailure,
+  OnHeaders,
+} from "../../api/client.ts";
 import type { LiveResponse } from "../../api/types.ts";
 import type { BBox, Focus } from "../../domain/source.ts";
 
@@ -43,6 +52,8 @@ export interface PollerTiming {
   refreshDebounceS: number;
   /** Give up on a request without an answer after this long, seconds. Default 15. */
   requestTimeoutS: number;
+  /** A number from 0 to 1 for the jitter of retries. Default Math.random. */
+  random: () => number;
 }
 
 export const DEFAULT_POLLER_TIMING: Readonly<PollerTiming> = Object.freeze({
@@ -52,11 +63,26 @@ export const DEFAULT_POLLER_TIMING: Readonly<PollerTiming> = Object.freeze({
   catchUpS: 2,
   refreshDebounceS: 0.4,
   requestTimeoutS: 15,
+  random: Math.random,
 });
 
 /** Seconds to wait after `failures` failed requests in a row (1 or more). */
 export function backoffS(failures: number, t: PollerTiming): number {
   return Math.min(t.backoffMaxS, t.backoffBaseS * 2 ** (failures - 1));
+}
+
+/**
+ * Seconds to wait after `failures` failures in a row, the last of which said
+ * `retryAfterS`: the backoff, its upper half random. Never less than
+ * `retryAfterS`; that wait gets the random half on top.
+ */
+export function retryWaitS(
+  failures: number,
+  retryAfterS: number | undefined,
+  t: PollerTiming,
+): number {
+  const half = backoffS(failures, t) / 2;
+  return Math.max(half, retryAfterS ?? 0) + half * t.random();
 }
 
 /** The `bbox` query value: w,s,e,n with two decimals, as the contract's pattern needs. */
@@ -94,10 +120,52 @@ export interface Timer {
   clear(handle: unknown): void;
 }
 
-const browserTimer: Timer = {
+export const browserTimer: Timer = {
   set: (fn, ms) => setTimeout(fn, ms),
   clear: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
 };
+
+/**
+ * The answer to `ask`, or a failure after `timeoutS`. The signal that `ask`
+ * gets is then aborted, so the request does not stay open. If its headers had
+ * come, the failure is what they said, with what is left of `Retry-After`.
+ */
+export async function answerWithin<R>(
+  timeoutS: number,
+  timer: Timer,
+  /** Wall clock in seconds. */
+  now: () => number,
+  ask: (signal: AbortSignal, onHeaders: OnHeaders) => Promise<R>,
+): Promise<R | ApiError | NetworkFailure> {
+  const abort = new AbortController();
+  let handle: unknown;
+  let headers:
+    { result: ApiError | NetworkFailure; untilS: number } | undefined;
+  const timeout = new Promise<ApiError | NetworkFailure>((resolve) => {
+    handle = timer.set(() => {
+      abort.abort();
+      if (!headers)
+        return resolve({
+          kind: "network",
+          message: `no answer after ${timeoutS} s`,
+        });
+      const { retryAfterS: _, ...result } = headers.result;
+      const leftS = headers.untilS - now();
+      resolve(leftS > 0 ? { ...result, retryAfterS: leftS } : result);
+    }, timeoutS * 1000);
+  });
+  try {
+    // The race also ends a request whose fetch ignores the signal.
+    return await Promise.race([
+      ask(abort.signal, (result) => {
+        headers = { result, untilS: now() + (result.retryAfterS ?? 0) };
+      }),
+      timeout,
+    ]);
+  } finally {
+    timer.clear(handle);
+  }
+}
 
 export class LivePoller {
   /** The epoch to send as `since`, from the last applied response. */
@@ -146,11 +214,18 @@ export class LivePoller {
     this.now = options.now ?? (() => Date.now() / 1000);
   }
 
-  /** Polls now, then keeps polling until stop(). While hidden, waits for show(). */
+  /**
+   * Polls now, or when a backoff or `Retry-After` from before a stop() ends,
+   * then keeps polling until stop(). While hidden, waits for show(). A
+   * request still under way from before a stop() schedules the next one itself.
+   */
   start(): void {
     if (this.running) return;
     this.running = true;
-    if (!this.hidden) void this.loop();
+    if (this.hidden || this.inFlight) return;
+    const waitS = this.notBeforeS - this.now();
+    if (waitS > 0) this.schedule(waitS);
+    else void this.loop();
   }
 
   stop(): void {
@@ -269,7 +344,7 @@ export class LivePoller {
       });
     } catch {
       // The failure could not be reported either; `failed` has counted it.
-      return backoffS(this.failures, this.timing);
+      return Math.max(0, this.notBeforeS - this.now());
     }
   }
 
@@ -277,35 +352,21 @@ export class LivePoller {
   private failed(result: PollFailure): number {
     this.failures++;
     this.behind = 0;
-    const retryInS = Math.max(
-      backoffS(this.failures, this.timing),
-      result.kind === "error" ? (result.retryAfterS ?? 0) : 0,
-    );
+    const retryInS = retryWaitS(this.failures, result.retryAfterS, this.timing);
     this.notBeforeS = this.now() + retryInS;
     this.onEvent({ kind: "failure", result, retryInS });
     return retryInS;
   }
 
   /** `client.live`, given up and aborted after `requestTimeoutS`. */
-  private async request(request: LiveRequest): Promise<LiveResult> {
-    const abort = new AbortController();
-    const timeoutS = this.timing.requestTimeoutS;
-    let handle: unknown;
-    const timeout = new Promise<LiveResult>((resolve) => {
-      handle = this.timer.set(() => {
-        abort.abort();
-        resolve({ kind: "network", message: `no answer after ${timeoutS} s` });
-      }, timeoutS * 1000);
-    });
-    try {
-      // The race also ends a request whose fetch ignores the signal.
-      return await Promise.race([
-        this.client.live({ ...request, signal: abort.signal }),
-        timeout,
-      ]);
-    } finally {
-      this.timer.clear(handle);
-    }
+  private request(request: LiveRequest): Promise<LiveResult> {
+    return answerWithin(
+      this.timing.requestTimeoutS,
+      this.timer,
+      this.now,
+      (signal, onHeaders) =>
+        this.client.live({ ...request, signal, onHeaders }),
+    );
   }
 
   /** One request. Reports it to onEvent and returns the seconds until the next one. */

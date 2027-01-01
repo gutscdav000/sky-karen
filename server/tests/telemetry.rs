@@ -123,13 +123,13 @@ async fn a_live_request_continues_the_browser_trace_and_links_its_poll() {
 
     let request = Request::get("/api/v1/live")
         .header("x-viewer-id", "viewer-1")
-        .header("cf-connecting-ip", "203.0.113.7")
         .header(
             "traceparent",
             format!("00-{BROWSER_TRACE}-{BROWSER_SPAN}-01"),
         )
         .body(Body::empty())
         .unwrap();
+    let request = from_visitor("203.0.113.7", request);
     let response = app.oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     response.into_body().collect().await.unwrap();
@@ -201,8 +201,8 @@ async fn without_a_traceparent_a_request_starts_its_own_trace() {
     )));
 
     let mut request = Request::get("/api/v1/status")
-        // Not an address: ignored, so the connection's address is used.
-        .header("cf-connecting-ip", "not-an-ip")
+        // Not through the local proxy: ignored, the connection's counts.
+        .header("cf-connecting-ip", "203.0.113.7")
         .body(Body::empty())
         .unwrap();
     request
@@ -252,12 +252,22 @@ fn export(headers: &[(&str, &str)], body: Body) -> Request<Body> {
     request.body(body).unwrap()
 }
 
-/// The page's own export, as Cloudflare passes it on for the visitor at `ip`.
+/// `request` from the visitor at `ip`, as Cloudflare and then Caddy on this
+/// machine pass it on.
+fn from_visitor(ip: &str, mut request: Request<Body>) -> Request<Body> {
+    let headers = request.headers_mut();
+    headers.insert("cf-connecting-ip", ip.parse().unwrap());
+    headers.insert("x-forwarded-for", "173.245.48.9".parse().unwrap());
+    request
+        .extensions_mut()
+        .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 5000))));
+    request
+}
+
+/// The page's own export, for the visitor at `ip`.
 fn export_from(ip: &str) -> Request<Body> {
-    export(
-        &[("sec-fetch-site", "same-origin"), ("cf-connecting-ip", ip)],
-        Body::from("{}"),
-    )
+    let headers = [("sec-fetch-site", "same-origin")];
+    from_visitor(ip, export(&headers, Body::from("{}")))
 }
 
 async fn status(relay: &Router, request: Request<Body>) -> StatusCode {
@@ -375,13 +385,8 @@ async fn a_refused_post_is_answered_without_reading_its_body() {
 
     let accepted = posts_until_refused(&relay, |_| "203.0.113.7".to_owned()).await;
     let (body, read) = watched_body(b"{}");
-    let over_limit = export(
-        &[
-            ("sec-fetch-site", "same-origin"),
-            ("cf-connecting-ip", "203.0.113.7"),
-        ],
-        body,
-    );
+    let over_limit = export(&[("sec-fetch-site", "same-origin")], body);
+    let over_limit = from_visitor("203.0.113.7", over_limit);
     assert_eq!(
         status(&relay, over_limit).await,
         StatusCode::TOO_MANY_REQUESTS

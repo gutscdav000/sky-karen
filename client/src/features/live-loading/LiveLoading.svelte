@@ -82,6 +82,7 @@
     background: #ff8a80;
     animation: none;
   }
+  [data-state="limited"] .pulse,
   [data-state="stale"] .pulse {
     background: #ffc16a;
   }
