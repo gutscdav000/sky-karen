@@ -1,6 +1,6 @@
 // How the page behaves when the server answers 429: it never asks before
 // `Retry-After`, backs off with jitter up to a cap, and says what is going on.
-import { beforeAll, describe, expect, test } from "vitest";
+import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { ApiClient, MAX_RETRY_AFTER_S } from "../src/api/client.ts";
 import type { LiveResponse } from "../src/api/types.ts";
 import {
@@ -38,6 +38,13 @@ const limited = (retryAfterS: number) =>
     429,
     { "Retry-After": String(retryAfterS) },
   );
+
+/** A refusal whose headers arrive, and the end of whose body never does. */
+const limitedWithoutBody = (retryAfterS: number, status = 429) =>
+  new Response(new ReadableStream(), {
+    status,
+    headers: { "Retry-After": String(retryAfterS) },
+  });
 
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
@@ -97,7 +104,23 @@ function page(
     nowS = end;
     await settle();
   }
-  return { source, live, lookups, advance, timers: () => pending.size };
+  return {
+    source,
+    live,
+    lookups,
+    advance,
+    timer,
+    timers: () => pending.size,
+  };
+}
+
+/** The Explorer reads media queries when it is made. */
+function stubMatchMedia() {
+  globalThis.matchMedia ??= (() => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  })) as unknown as typeof matchMedia;
 }
 
 describe("retryWaitS", () => {
@@ -210,15 +233,79 @@ describe("polling under a rate limit", () => {
     expect(feedBadge(feed)).toEqual({
       kind: "limited",
       text: "Retrying",
-      help: "Too many requests from your network. Retry in 7 s.",
+      help: "The server limits requests right now. Retry in 7 s.",
     });
     expect(loadingText(feed)).toEqual({
       state: "limited",
       title: "Too many requests",
-      detail: "Too many requests from your network. Retry in 7 s.",
+      detail: "The server limits requests right now. Retry in 7 s.",
     });
     await p.advance(7);
     expect(p.source.feed().status).toBe("ok");
+    stop();
+  });
+
+  test.each([429, 503, 200])(
+    "a %i whose body stalls still keeps the Retry-After of its headers",
+    async (status) => {
+      const answers = [limitedWithoutBody(60, status)];
+      const p = page({ live: () => answers.shift()! });
+      const stop = p.source.subscribe(() => {});
+      await p.advance(20);
+      // Given up after 15 s: 45 of the 60 s are left.
+      expect(p.source.feed()).toMatchObject({
+        status: status === 429 ? "limited" : "error",
+        message: expect.stringMatching(/Retry in 45 s\.$/),
+      });
+      await p.advance(39.9);
+      expect(p.live).toEqual([0]);
+      await p.advance(0.1);
+      expect(p.live).toEqual([0, 60]);
+      stop();
+    },
+  );
+
+  test("a Retry-After that ended while the body stalled leaves only the backoff", async () => {
+    const answers = [limitedWithoutBody(5)];
+    const p = page({ live: () => answers.shift()! });
+    const stop = p.source.subscribe(() => {});
+    await p.advance(16);
+    expect(p.live).toEqual([0, 16]);
+    stop();
+  });
+
+  test("a 200 that cannot be used keeps its Retry-After", async () => {
+    const answers = [json({}, 200, { "Retry-After": "40" })];
+    const p = page({ live: () => answers.shift()! });
+    const stop = p.source.subscribe(() => {});
+    await p.advance(39.9);
+    expect(p.live).toEqual([0]);
+    await p.advance(0.1);
+    expect(p.live).toEqual([0, 40]);
+    stop();
+  });
+
+  test("the page does not say whose limit it was: the server has one for all visitors too", async () => {
+    const total = () =>
+      json(
+        {
+          error: {
+            code: "rate_limited",
+            message: "the server gets too many requests right now",
+            retry_after_s: 60,
+          },
+        },
+        429,
+      );
+    const p = page({ live: total, lookup: total });
+    const stop = p.source.subscribe(() => {});
+    await p.advance(1);
+    const lookup = await p.source.details("3c6444");
+    for (const { message } of [p.source.feed(), lookup as { message: string }])
+      expect(message).toMatch(/^The server limits requests right now/);
+    expect(feedBadge({ ...p.source.feed(), message: undefined })?.help).toBe(
+      "The server limits requests right now.",
+    );
     stop();
   });
 
@@ -370,6 +457,35 @@ describe("aircraft lookups under a rate limit", () => {
     },
   );
 
+  test("a refusal whose body stalls holds every lookup back from its headers on", async () => {
+    const answers = [limitedWithoutBody(40)];
+    const p = page({
+      lookup: (path) =>
+        answers.shift() ?? json(path.endsWith("/trace") ? traceJson : aircraft),
+    });
+    const details = p.source.details("3c6444");
+    await p.advance(15);
+    // Another kind of lookup, while the body of the refusal is under way.
+    const trace = p.source.trace("3c6444");
+    await p.advance(24.9);
+    expect(p.lookups).toHaveLength(1);
+    await p.advance(0.2);
+    expect((await trace).kind).toBe("found");
+    expect((await details).kind).toBe("found");
+    expect(p.lookups.every((l) => l.at === 0 || l.at >= 40)).toBe(true);
+    expect(p.lookups).toHaveLength(3);
+  });
+
+  test("a failed lookup whose body stalls says when to try again", async () => {
+    const p = page({ lookup: () => limitedWithoutBody(900, 503) });
+    const trace = p.source.trace("3c6444");
+    await p.advance(35);
+    expect(await trace).toMatchObject({
+      kind: "unavailable",
+      retryAfterS: 900 - 35,
+    });
+  });
+
   test("a first request without an answer ends too, also while hidden, and the next one asks again", async () => {
     const answers = [noAnswer()];
     const p = page({ lookup: () => answers.shift() ?? json(aircraft) });
@@ -472,12 +588,7 @@ describe("the wait that aircraft lookups share", () => {
 describe("retries for an aircraft that is no longer selected", () => {
   let Explorer: typeof import("../src/state/explorer.svelte.ts").Explorer;
   beforeAll(async () => {
-    // The Explorer reads media queries when it is made.
-    globalThis.matchMedia ??= (() => ({
-      matches: false,
-      addEventListener() {},
-      removeEventListener() {},
-    })) as unknown as typeof matchMedia;
+    stubMatchMedia();
     ({ Explorer } = await import("../src/state/explorer.svelte.ts"));
   });
 
@@ -602,5 +713,126 @@ describe("retries for an aircraft that is no longer selected", () => {
     await p.advance(20);
     expect(p.lookups.map((l) => l.path)).toEqual([`aircraft/${ID}/trace`]);
     stop();
+  });
+});
+
+describe("the history refresh of flight mode", () => {
+  let Explorer: typeof import("../src/state/explorer.svelte.ts").Explorer;
+  beforeAll(async () => {
+    stubMatchMedia();
+    ({ Explorer } = await import("../src/state/explorer.svelte.ts"));
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  const ID = "3c6444";
+  const unavailable = (retryAfterS: number) =>
+    json(
+      {
+        error: {
+          code: "upstream_unavailable",
+          message: "down",
+          retry_after_s: retryAfterS,
+        },
+      },
+      503,
+    );
+
+  /** Flight mode with a found history; then `later` answers, then it is found again. */
+  async function flightMode(...later: (() => Response)[]) {
+    const answers = [() => json(traceJson), ...later];
+    const p = page({
+      lookup: () => (answers.shift() ?? (() => json(traceJson)))(),
+    });
+    // The Explorer's refresh timer runs on the clock of the page.
+    const { setTimeout: set, clearTimeout: clear } = globalThis;
+    const ours = new Set<unknown>();
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+      fn: () => void,
+      ms = 0,
+    ) => {
+      if (ms < 1000) return set(fn, ms);
+      const handle = p.timer.set(fn, ms);
+      ours.add(handle);
+      return handle;
+    }) as typeof setTimeout);
+    vi.spyOn(globalThis, "clearTimeout").mockImplementation(((h: never) =>
+      ours.has(h) ? p.timer.clear(h) : clear(h)) as typeof clearTimeout);
+    const app = new Explorer(p.source);
+    const stop = app.connect();
+    await p.advance(0);
+    app.track(ID);
+    await p.advance(0);
+    expect(app.shownTrace).toBeDefined();
+    return { ...p, app, stop, at: () => p.lookups.map((l) => l.at) };
+  }
+
+  test("comes every 5 minutes, and not before a failed one's Retry-After ends", async () => {
+    const p = await flightMode(() => unavailable(900));
+    await p.advance(1199.9);
+    expect(p.at()).toEqual([0, 300]);
+    expect(p.app.shownTrace).toBeDefined();
+    await p.advance(0.1);
+    expect(p.at()).toEqual([0, 300, 1200]);
+    // Found again: back to every 5 minutes.
+    await p.advance(300);
+    expect(p.at()).toEqual([0, 300, 1200, 1500]);
+    p.stop();
+  });
+
+  test("a short Retry-After does not make it come sooner", async () => {
+    const p = await flightMode(() => unavailable(10));
+    await p.advance(900);
+    expect(p.at()).toEqual([0, 300, 600, 900]);
+    p.stop();
+  });
+
+  test("waits while the page is hidden, and comes once when it is shown", async () => {
+    const p = await flightMode();
+    p.source.pause();
+    await p.advance(2000);
+    expect(p.at()).toEqual([0]);
+    p.source.resume();
+    await p.advance(0);
+    expect(p.at()).toEqual([0, 2000]);
+    await p.advance(299);
+    expect(p.at()).toHaveLength(2);
+    p.stop();
+  });
+
+  test("a page shown again still waits for the Retry-After", async () => {
+    const p = await flightMode(() => unavailable(900));
+    await p.advance(301);
+    p.source.pause();
+    await p.advance(400);
+    p.source.resume();
+    await p.advance(498);
+    expect(p.at()).toEqual([0, 300]);
+    await p.advance(1);
+    expect(p.at()).toEqual([0, 300, 1200]);
+    p.stop();
+  });
+
+  test("a page shown after flight mode ended, or began again, asks nothing for the old one", async () => {
+    for (const again of [false, true]) {
+      const p = await flightMode();
+      p.source.pause();
+      await p.advance(400);
+      p.app.untrack();
+      if (again) p.app.track(ID);
+      await p.advance(0);
+      const before = p.lookups.length;
+      p.source.resume();
+      await p.advance(200);
+      expect(p.lookups).toHaveLength(before);
+      p.stop();
+      vi.restoreAllMocks();
+    }
+  });
+
+  test("ends when the app disconnects", async () => {
+    const p = await flightMode();
+    p.stop();
+    await p.advance(2000);
+    expect(p.at()).toEqual([0]);
   });
 });

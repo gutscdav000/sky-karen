@@ -79,7 +79,7 @@ async function onScreen(browser, url, screen, options) {
     await notice.waitFor();
     assert.match(
       await notice.innerText(),
-      /Too many requests\s+Too many requests from your network\. Retry in \d s\./,
+      /Too many requests\s+The server limits requests right now\. Retry in \d s\./,
     );
     const box = await notice.boundingBox();
     const { width, height } = page.viewportSize();
